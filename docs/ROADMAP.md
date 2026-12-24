@@ -8,17 +8,7 @@ Documentos, esqueleto, Docker Compose, schema e migrations com anti-conflito e i
 
 ## Fase 2: Backend da agenda
 
-- Motor de disponibilidade: funcionamento, feriados, turnos, pausas, bloqueios, buffers, duração, antecedência e agendamentos existentes, com "qualquer profissional".
-- Criar, remarcar e cancelar em transação, com política do negócio, auditoria, outbox e idempotência.
-- Erro da constraint (`23P01`) traduzido em "horário ocupado" com alternativas. `40P01` recebe o mesmo tratamento: ainda pode ocorrer em transação que trave duas agendas.
-- Bloqueio, turno e pausa chamam `app.lock_agenda` na transação. Quem trava mais de uma agenda pede sempre na mesma ordem.
-- Processo `worker` com BullMQ: despacho do outbox, lembretes e lista de espera. `available_at` é o prazo de quem pegou o evento.
-- API do painel e da página pública, com limite de requisições e código por telefone.
-- `/health` passa a cobrir a fila.
-
-**Pronto quando:** N requisições simultâneas pela API para o mesmo horário resultam em um agendamento e N−1 respostas com alternativas; o worker morto no meio não perde nem duplica.
-
-**A decidir na fase:** com que frequência varrer o outbox e o que acontece com agendamentos dentro de um bloqueio criado depois deles.
+Motor de disponibilidade, agendar, remarcar e cancelar em transação, bloqueios e turnos, lista de espera, lembretes, processo `worker` e a API do painel e da página pública. Sem telas novas.
 
 ## Fase 3: IA, WhatsApp e fila
 
@@ -29,21 +19,29 @@ Documentos, esqueleto, Docker Compose, schema e migrations com anti-conflito e i
 - Menu por palavras-chave sem IA, retries, `dead` e circuit breaker.
 - Cadastro do número de WhatsApp pela plataforma, fora do painel do negócio.
 - Uma mensagem de cada conversa por vez, para a segunda resposta não sair antes da primeira.
+- Aviso ao cliente quando a equipe marca, remarca ou cancela. Hoje só saem lembrete, oferta da lista de espera e código por telefone.
+- Resposta ao lembrete que pede confirmação muda a situação do agendamento.
 
 **Pronto quando:** uma conversa simulada agenda, remarca e cancela; com a IA desligada nada se perde; saída inválida não chega à agenda. Os testes cobrem também o horário ocupado no meio da conversa e o cliente que some e volta depois.
 
 **Riscos conhecidos:**
-- **Nono dígito.** O `wa_id` da Meta pode vir sem o 9 para celulares brasileiros. Sem normalizar, o mesmo cliente vira dois cadastros.
+- **Nono dígito.** O `wa_id` da Meta pode vir sem o 9 para celulares brasileiros. Sem normalizar, o mesmo cliente vira dois cadastros. Vale também para o telefone digitado na página pública (`customers/phone.ts`).
 - **Cliente sem telefone.** Quem usa nome de usuário no WhatsApp pode chegar só com um [ID da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids), que muda se a pessoa trocar de número. O modelo já aceita; falta decidir quando pedir o telefone e como juntar dois cadastros da mesma pessoa.
 - **Janela de 24 horas.** Fora dela o WhatsApp só aceita modelos aprovados pela Meta. Lembretes e ofertas da lista de espera dependem disso. A análise de cada modelo leva [até 24 horas](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-review/), segundo a Meta; a verificação da empresa é um processo à parte, com prazo próprio. Vale começar os dois antes da Fase 3.
 - **Pedido para não receber mensagens.** "PARAR" precisa silenciar lembretes. Entra como coluna em `customers`.
+- **Mensagem repetida.** Se o worker morre logo depois de enviar, a mensagem sai de novo com a mesma chave. Falta descobrir se a Meta descarta a cópia ou se o adapter precisa fazer isso.
+- **Erro que não adianta repetir.** Número inválido não pode gastar 12 tentativas, e a mensagem de erro da Meta não pode levar o telefone para o log.
+- **ID de mensagem da Meta.** O `wamid` traz o telefone do cliente codificado. Fica só em `messages`, nunca em log nem na fila.
+- **Oferta de madrugada.** Um cancelamento às 3h gera oferta às 3h. Falta um horário de silêncio por negócio.
+- **Preço do código.** Cada código por telefone é uma mensagem paga. Conferir o preço do modelo de autenticação e se os limites atuais bastam.
 
 ## Fase 4: Painel e página pública
 
 - **Dashboard do dia:** agendamentos, confirmações pendentes, faltas e ocupação por profissional.
 - **Agenda visual** de dia e de semana, por profissional, com criar, editar e cancelar.
 - **Inbox:** categoria, prioridade, situação, histórico completo, rascunho da IA editável e botão de assumir ou devolver para a IA.
-- **Cadastros:** serviços, profissionais, horários, bloqueios e políticas.
+- **Situação do atendimento:** confirmar, concluir e marcar falta.
+- **Cadastros:** serviços, profissionais, horários, bloqueios, lembretes e políticas.
 - **Configurações da IA:** nome do assistente, tom de voz, limiares, mensagens padrão e automação ligada ou desligada por categoria.
 - **Página pública** por slug: serviço, profissional, horário livre real, dados do cliente e confirmação. Sem cadastro, com código por telefone quando necessário.
 - **Página de status interna** e alerta do que virou `dead`.
@@ -52,6 +50,11 @@ Documentos, esqueleto, Docker Compose, schema e migrations com anti-conflito e i
 **Regras que a fase precisa cumprir:**
 - **Equipe por convite,** e senha redefinida pela própria pessoa ([decisão 26](DECISIONS.md#26-ninguém-entra-na-equipe-sem-convite)). O envio de e-mail fica atrás de interface própria, com adapter `fake`.
 - **Sempre um dono ativo.** Nenhuma mudança de papel ou desativação deixa o negócio sem `owner`.
+- **Mudou quando dá para atender, trava e avisa.** Alterar funcionamento, feriado, serviço ou quem o executa trava as agendas e publica a liberação para a lista de espera, como `weekly-schedule.ts` já faz com os turnos.
+- **Quem foi atingido aparece.** Bloqueio e turno novos devolvem os agendamentos em `affected`: a tela precisa mostrá-los.
+- **Resumo antes do botão** na página pública ([decisão 40](DECISIONS.md#40-na-página-pública-o-sim-é-o-pedido-de-marcar)), e uma saída "não é você?" que encerra a visita em aparelho emprestado.
+- **Uma `Idempotency-Key` por intenção.** A tela só a repete ao tentar de novo o mesmo pedido.
+- **Lembrete novo vale para o que for marcado depois.** Se a tela prometer mais, os já marcados precisam ganhar os deles.
 - **Link antigo reservado.** Quem troca o slug não pode perder o anterior para um concorrente: o QR code impresso continua por aí.
 
 ## Fase 5: Qualidade
@@ -61,13 +64,15 @@ Documentos, esqueleto, Docker Compose, schema e migrations com anti-conflito e i
 - E2E dos fluxos críticos e carga leve no webhook e na disponibilidade.
 - Avisos de vulnerabilidade nas dependências (Dependabot). Os lembretes do próprio Next ficam desligados porque criam arquivo no repositório.
 - Revisão de segurança: política de conteúdo (CSP) com nonce e aviso quando uma conta sofre tentativas de muitos endereços.
-- LGPD: exportação, anonimização e retenção de cada coluna listada em [DATA_MODEL](DATA_MODEL.md#dados-pessoais-lgpd); limpeza de sessões e códigos vencidos e de logins sem nenhum vínculo.
+- LGPD: exportação, anonimização e retenção de cada coluna listada em [DATA_MODEL](DATA_MODEL.md#dados-pessoais-lgpd); limpeza de sessões, códigos e chaves de idempotência vencidos, de eventos concluídos do outbox e de logins sem nenhum vínculo.
 
 ## Fase 6: Entrega
 
 Dockerfile de produção, guia de deploy, runbook de incidentes (IA caiu, fila travada, WhatsApp fora) e checklist de go-live.
 
 O checklist inclui conferir `TRUSTED_PROXY_COUNT` contra o proxy real. Errado, ele falha calado: para menos, um visitante tranca o login de todos; para mais, qualquer um forja o próprio endereço.
+
+O worker sobe junto: hoje ele roda com `tsx`, que é dependência de desenvolvimento, e precisa entrar no build. O Redis de produção precisa de `maxmemory-policy noeviction`, exigência do BullMQ.
 
 ## O MVP está pronto quando
 

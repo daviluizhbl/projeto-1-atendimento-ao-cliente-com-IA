@@ -196,3 +196,70 @@ Basta um entre nome, telefone e ID do WhatsApp (`whatsapp_user_id`).
 O amarelo marca apenas o que espera uma ação da equipe. A fonte (Asap) vem do pacote npm.
 
 **Por quê:** o painel é lido de relance, no balcão e no celular, e destaque usado em tudo não destaca nada. Buscar a fonte no Google a cada build faria o CI depender de um site externo.
+
+## Agenda, espera e envios
+
+### 33. Varredura do outbox a cada segundo; a fila só distribui
+
+O worker lê no Postgres o que já pode ser processado e põe no BullMQ apenas os IDs.
+
+**Por quê:** lembrete e prazo de oferta precisam de "a partir de quando", e `available_at` responde isso junto com o que falhou e o que alguém largou no meio. Com uma fonte só da verdade, perder o Redis não perde nada.
+**Quanto custa:** com 330 mil eventos na tabela, cada varredura lê poucos blocos de um índice que só cobre o que falta.
+**Descartado:** job com atraso no Redis (some com ele e teria de ser cancelado a cada remarcação) e `LISTEN/NOTIFY` (o aviso se perde se ninguém estiver ouvindo, então a varredura seria necessária do mesmo jeito).
+**Custo aceito:** até um segundo de atraso em cada envio.
+
+### 34. Efeito no banco uma vez; envio, ao menos uma
+
+São 12 tentativas em cerca de uma hora. Depois o evento vira `dead`.
+
+**Por quê:** nenhuma transação cobre o Postgres e o WhatsApp ao mesmo tempo. Entre perder um lembrete e arriscar repeti-lo quando o processo morre no instante do envio, repetir é o mal menor, e a chave igual permite ao provedor descartar a cópia.
+**Por que parar:** uma falha que dura mais de uma hora precisa de gente, e lembrete atrasado perde o sentido.
+**Depois de uma parada longa,** só sai o lembrete mais próximo do horário, não todos os que venceram.
+
+### 35. Agendamento dentro de um bloqueio novo continua valendo
+
+Vale também para turno e pausa trocados. A resposta lista os atingidos.
+
+**Por quê:** só a equipe sabe se liga, remarca ou atende assim mesmo, e um bloqueio com a data errada não pode cancelar clientes.
+**Descartado:** recusar o bloqueio enquanto houver agendamento. Quem ficou doente precisa fechar a agenda agora, não depois de remarcar todo mundo.
+
+### 36. O cliente segue a grade; a equipe encaixa
+
+O cliente marca nos horários oferecidos e com a antecedência do serviço. A equipe marca em qualquer minuto livre do expediente, inclusive um atendimento que já começou, e muda ou cancela quando quiser.
+
+**Por quê:** a grade evita buracos de dez minutos que ninguém preenche. No balcão, quem decide isso é a pessoa.
+**Nem a equipe marca fora do expediente:** é preciso abrir o turno, para a agenda não mentir sobre quem trabalha quando.
+**A grade recomeça a cada volta ao trabalho.** Depois de uma pausa que termina às 13:10, com passo de 15 minutos, vêm 13:10, 13:25 e assim por diante.
+**Sem profissional escolhido,** o horário vai para quem tem o dia mais vazio.
+
+### 37. `Idempotency-Key` obrigatória em tudo o que cria
+
+Marcar, remarcar, bloquear, entrar na espera e aceitar oferta. Sem o cabeçalho, 400.
+
+**Por quê:** no celular a resposta se perde e a pessoa toca de novo; sem a chave, seriam dois horários. É obrigatória para que uma tela nova não possa esquecê-la.
+**Como:** vale por operação e por pessoa, durante 24 horas. Repetir com os mesmos dados devolve o que já foi criado; com outros dados, 422. A chave é gravada na transação do pedido: se ele falhar, ela não fica gasta.
+
+### 38. Lista de espera: uma oferta por pessoa, por ordem de chegada
+
+- Só entra quem não tem horário livre no período que quer.
+- Cada horário aberto vai a uma pessoa por vez. Recusado ou vencido, vai à próxima.
+- Quem não quis um horário não recebe de novo o que se sobrepõe a ele, com o mesmo profissional.
+- Quem marca por conta própria um horário que servia sai da lista.
+
+**Por quê:** avisar todo mundo ao mesmo tempo poria cinco pessoas correndo atrás da mesma vaga, e quatro ficariam com a decepção.
+**Custo aceito:** com 30 minutos por oferta, um horário aberto em cima da hora pode acabar antes de chegar a quem o queria.
+
+### 39. Código por telefone em vez de cadastro
+
+Na página pública, seis dígitos mandados pelo canal do negócio abrem uma visita de uma hora.
+
+**Por quê:** sem provar que o telefone é seu, qualquer um cancelaria o horário dos outros. E ninguém cria senha para cortar o cabelo.
+**Fora do outbox:** a pessoa está na tela esperando, e o código ficaria gravado no banco.
+**Contra adivinhação:** cinco palpites por código e cinco códigos por hora dão, no máximo, 25 chances em um milhão por hora.
+**Nada revela quem é cliente:** a resposta é igual para telefone conhecido e desconhecido, e o nome do cadastro não aparece, porque um número pode ter mudado de dono.
+**Um telefone não toma a agenda:** com dez horários futuros, o próximo é com a equipe.
+**Custo aceito:** alguém pode gastar os cinco códigos por hora do telefone de outra pessoa, que nesse tempo só marca pelo estabelecimento. E um negócio sem canal de mensagem ligado mostra os horários, mas não marca pelo link.
+
+### 40. Na página pública, o "sim" é o pedido de marcar
+
+**Por quê:** a regra é nunca escrever na agenda sem o cliente confirmar o resumo. Na página, o resumo é a tela e o "sim" é o botão, que manda o pedido. A tela da Fase 4 precisa mostrar serviço, profissional, dia, hora e preço antes dele. No WhatsApp, o resumo e a resposta são mensagens (Fase 3).
