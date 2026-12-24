@@ -709,6 +709,25 @@ describe("responder à oferta", () => {
     });
   });
 
+  it("três silêncios não tiram da lista quem acabou de responder", async () => {
+    const { tenantId, entryId, ignore } = await createSilent();
+    const setNotice = (id: string, notifiedAt: Date | null) =>
+      adminDb.waitlistOffer.update({ where: { id }, data: { notifiedAt } });
+    await ignore();
+    await ignore();
+
+    // O terceiro aviso só foi anotado depois do prazo; a quarta oferta não teve aviso.
+    const third = await pendingOfferOf(entryId);
+    await setNotice(third.id, null);
+    const { now } = await ignore();
+    await setNotice(third.id, now);
+    const fourth = await pendingOfferOf(entryId);
+    await setNotice(fourth.id, null);
+
+    await decline(tenantId, fourth.id, now);
+    expect(await entryOf(entryId)).toMatchObject({ status: "waiting" });
+  });
+
   it("a oferta de outra pessoa ou de outro negócio não existe", async () => {
     const { tenantId, entryId, offer } = await createOffer();
     const other = await createOpenBusiness();

@@ -112,7 +112,7 @@ async function endOffer(
 
   await settleOffer(db, offer, outcome, actor);
   await releaseOffered(db, offer, now);
-  if (await stoppedAnswering(db, tenantId, entryId)) {
+  if (outcome === "expired" && (await stoppedAnswering(db, tenantId, entryId))) {
     await closeEntry(db, { ...entry, pendingOffer: null }, "expired", actor, now);
     return true;
   }
