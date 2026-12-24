@@ -25,3 +25,7 @@ export function createRedis(url: string): Redis {
 }
 
 export const getRedis = (): Redis => singleton("redis", () => createRedis(getEnv().REDIS_URL));
+
+/** Falso quando já se sabe que a conexão caiu. Enquanto conecta pela primeira vez, vale esperar. */
+export const isRedisReachable = (): boolean =>
+  !["close", "reconnecting", "end"].includes(getRedis().status);
