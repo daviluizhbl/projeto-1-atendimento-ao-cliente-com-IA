@@ -122,7 +122,8 @@ describe("withTenant", () => {
     expect(promoted.role).toBe("admin");
   });
 
-  it("apaga a saída de uma execução da IA no prazo, sem reescrever o resto do registro", async () => {
+  it("apaga o texto da mensagem e a saída da IA no prazo, sem reescrever o registro da IA", async () => {
+    expect(await asMe("UPDATE messages SET body = NULL")).toBe(1);
     expect(await asMe("UPDATE ai_runs SET output = NULL")).toBe(1);
     await expectDatabaseError(asMe("UPDATE ai_runs SET model = 'x'"), PG.permissionDenied);
   });
