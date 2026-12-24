@@ -1,12 +1,10 @@
 import { z } from "zod";
 import { phoneSchema } from "@/server/modules/customers/phone";
-import type { DeliveryUpdate, InboundMessage } from "../provider";
+import { MAX_TEXT, type DeliveryUpdate, type InboundMessage } from "../provider";
 import { nameOf, problemOf } from "./error-codes";
 
 // O que a Meta manda ao webhook. Ela acrescenta campos sem avisar: o que não se conhece é
 // ignorado, e um item ilegível não derruba os outros do lote.
-
-const MAX_TEXT = 4096;
 
 /** O que chegou para um dos números. */
 export interface WebhookBatch {

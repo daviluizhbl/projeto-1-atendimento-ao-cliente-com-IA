@@ -1,11 +1,12 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { isNotConnectionError, Queue, Worker } from "bullmq";
+import { createInterpreterFromEnv } from "@/server/modules/ai/interpreter";
 import { findDueEvents, type EventRef } from "@/server/modules/outbox/due-events";
 import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
 import { getEnv } from "@/server/platform/config/env";
 import { getLogger } from "@/server/platform/logging/logger";
 import { createConsumerRedis, createRedis } from "@/server/platform/redis";
-import { handlers } from "./handlers";
+import { createHandlers } from "./handlers";
 
 const QUEUE = "outbox";
 /** Uma consulta barata por um índice só do que falta: um segundo a mais ninguém percebe. */
@@ -34,8 +35,10 @@ export interface RunningWorker {
  */
 export function startWorker(options: WorkerOptions = {}): RunningWorker {
   const { sweepMs = SWEEP_MS, lockMs = LOCK_MS, ...overrides } = options;
+  const env = getEnv();
+  const { REDIS_URL } = env;
+  const handlers = createHandlers(createInterpreterFromEnv(env));
   const processing: Processing = { handlers, ...overrides };
-  const { REDIS_URL } = getEnv();
   const producer = createRedis(REDIS_URL);
   const consumer = createConsumerRedis(REDIS_URL);
 

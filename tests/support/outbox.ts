@@ -1,8 +1,11 @@
 import type { MessagingProvider, OutboundMessage } from "@/server/modules/messaging/provider";
 import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
-import { handlers } from "@/worker/handlers";
+import { createHandlers } from "@/worker/handlers";
 import { adminDb } from "./fixtures";
 import { NOW } from "./scheduling";
+
+/** Quem cuida dos eventos com a IA desligada. */
+export const handlers = createHandlers(null);
 
 /** Provedor que só anota o que mandaria. */
 export function recordingProvider() {

@@ -32,8 +32,7 @@ import {
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { untilBlocking, untilQueuedFor } from "../support/locks";
-import { handlers } from "@/worker/handlers";
-import { processEvents, recordingProvider } from "../support/outbox";
+import { handlers, processEvents, recordingProvider } from "../support/outbox";
 import {
   allowed,
   at,

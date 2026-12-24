@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findByName, plain } from "./plain-text";
+import { findByName, plain, readName } from "./plain-text";
 
 describe("plain", () => {
   it.each([
@@ -38,4 +38,19 @@ describe("findByName", () => {
   it.each(["barba", "manicure", "", "de"])("%s: na dúvida, nenhum", (typed) => {
     expect(findByName(services, typed)).toBeNull();
   });
+
+  it.each([
+    ["Quero corte, por favor", "Corte"],
+    ["pode ser corte e barba", "Corte + barba"],
+    ["terapia", "Barba terapia"],
+  ])("%s: a frase toda é o nome", (typed, expected) => {
+    expect(readName(services, typed)?.name).toBe(expected);
+  });
+
+  it.each(["não quero corte", "corte com o Rafael", "corte ou hidratação", "por favor", ""])(
+    "%s: diz mais que um nome, ou não diz nenhum",
+    (typed) => {
+      expect(readName(services, typed)).toBeNull();
+    },
+  );
 });

@@ -1,4 +1,5 @@
 import type { Actor } from "@/server/modules/audit/record-audit";
+import { MAX_TEXT } from "@/server/modules/messaging/provider";
 import { findDestination, type Draft } from "@/server/modules/messaging/send-message";
 import { publish } from "@/server/modules/outbox/events";
 import type {
@@ -7,6 +8,7 @@ import type {
   ReceivedEvent,
 } from "@/server/modules/outbox/process-event";
 import type { TenantDb } from "@/server/platform/db";
+import { handOver } from "./handoff";
 import { lockConversation } from "./open-conversation";
 
 interface OutgoingText {
@@ -30,10 +32,14 @@ export async function queueMessage(
       status: "queued",
       authorType: author.type,
       authorId: author.id,
-      body: text,
+      body: text.slice(0, MAX_TEXT),
       createdAt: now,
     },
     select: { id: true },
+  });
+  await db.conversation.update({
+    where: { tenantId_id: { tenantId, id: conversationId } },
+    data: { lastMessageAt: now },
   });
   await publishQueued(db, tenantId, conversationId, id);
   return id;
@@ -115,7 +121,7 @@ export async function settleMessage(
 /** A resposta não chegou. Se quem respondia era o robô, alguém da equipe precisa ver. */
 export async function failMessage(
   db: TenantDb,
-  { tenantId, payload: { messageId: id } }: QueuedMessage,
+  { tenantId, payload: { messageId: id }, now }: QueuedMessage,
   { code }: DeliveryFailure,
 ): Promise<void> {
   const { conversationId } = await db.message.findUniqueOrThrow({
@@ -123,12 +129,9 @@ export async function failMessage(
     select: { conversationId: true },
   });
   await markFailed(db, tenantId, id, code);
-  const { status } = await lockConversation(db, tenantId, conversationId);
-  if (status !== "automated") return;
-  await db.conversation.update({
-    where: { tenantId_id: { tenantId, id: conversationId } },
-    data: { status: "waiting_human" },
-  });
+  const conversation = await lockConversation(db, tenantId, conversationId);
+  if (conversation.status !== "automated") return;
+  await handOver(db, conversation, { reason: "delivery_failed" }, now);
 }
 
 /** Vale para a resposta de uma conversa e para o aviso que entrou no histórico. */

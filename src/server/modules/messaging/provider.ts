@@ -1,5 +1,8 @@
 import type { MessagingProviderKind } from "@/generated/prisma/enums";
 
+/** O maior texto que o WhatsApp aceita em uma mensagem. */
+export const MAX_TEXT = 4_096;
+
 /** Um dos dois basta: quem usa nome de usuário no WhatsApp pode não ter telefone. */
 export interface Contact {
   phone: string | null;

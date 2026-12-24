@@ -1,4 +1,4 @@
-import { plain } from "./plain-text";
+import { FILLERS, plain } from "./plain-text";
 import { addDaysToDate, weekdayOf } from "./time";
 
 /** O dia e a hora que uma pessoa escreveu. */
@@ -62,13 +62,6 @@ export function findWhen(text: string, today: string): When & { rest: string } {
   const times = extract(dates.rest, TIMES, today);
   return { ...single("date", dates.found), ...single("time", times.found), rest: times.rest };
 }
-
-/** O que acompanha um dia ou uma hora sem mudar o sentido. */
-const FILLERS = new Set([
-  ...["a", "as", "o", "de", "da", "do", "dia", "na", "no", "para", "pra", "em", "por", "favor"],
-  ...["pode", "ser", "que", "vem", "proxima", "proximo", "essa", "esse", "nessa", "nesse"],
-  ...["quero", "tem", "horario", "entao", "manha", "tarde", "noite"],
-]);
 
 /** O dia e a hora de uma resposta que não diz mais nada. "Não posso sexta" é nulo. */
 export function readWhen(text: string, today: string): When | null {

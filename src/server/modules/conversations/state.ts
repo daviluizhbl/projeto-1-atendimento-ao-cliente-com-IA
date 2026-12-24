@@ -9,6 +9,8 @@ const money = z.int().min(0);
 
 const goal = z.enum(["book", "reschedule", "cancel"]);
 
+export const MAX_OPTIONS = 20;
+
 /** O que o cliente quer e o que ele já escolheu. */
 const planSchema = z.strictObject({
   goal,
@@ -23,6 +25,9 @@ const planSchema = z.strictObject({
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
     .optional(),
 });
+
+/** Uma linha de uma lista numerada: o plano que passa a valer, ou alguém da equipe. */
+const optionSchema = z.union([planSchema, z.strictObject({ goal: z.literal("human") })]);
 
 const asked = {
   /** A mensagem que fez a pergunta: só vale um "sim" escrito depois dela. */
@@ -56,15 +61,20 @@ const pendingSchema = z.discriminatedUnion("kind", [
 
 const stateSchema = z.strictObject({
   plan: planSchema.optional(),
-  /** O que cada número da última lista quer dizer: o plano que passa a valer. */
-  options: z.array(planSchema).max(20).optional(),
+  /** O que cada número da última lista quer dizer. */
+  options: z.array(optionSchema).max(MAX_OPTIONS).optional(),
   pending: pendingSchema.optional(),
 });
 
 export type Goal = z.infer<typeof goal>;
 export type Plan = z.infer<typeof planSchema>;
+export type Option = z.infer<typeof optionSchema>;
 export type Pending = z.infer<typeof pendingSchema>;
 export type ConversationState = z.infer<typeof stateSchema>;
+
+type WithoutMessage<Kind> = Kind extends unknown ? Omit<Kind, "messageId"> : never;
+/** Uma pergunta que ainda vai ser feita: a mensagem dela só existe quando for gravada. */
+export type Question = WithoutMessage<Pending>;
 
 export const readState = (stored: unknown): ConversationState =>
   stateSchema.safeParse(stored).data ?? {};

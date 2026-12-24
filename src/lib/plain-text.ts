@@ -11,6 +11,13 @@ export const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** O que acompanha um nome, um dia ou uma hora sem mudar o sentido. */
+export const FILLERS: ReadonlySet<string> = new Set([
+  ...["a", "as", "o", "de", "da", "do", "dia", "na", "no", "para", "pra", "em", "por", "favor"],
+  ...["pode", "ser", "que", "vem", "proxima", "proximo", "essa", "esse", "nessa", "nesse"],
+  ...["quero", "queria", "prefiro", "tem", "horario", "entao", "manha", "tarde", "noite"],
+]);
+
 /** Palavras que não ajudam a distinguir um nome de outro. */
 const EMPTY_WORDS = new Set(["a", "o", "as", "os", "e", "com", "de", "da", "do", "um", "uma"]);
 
@@ -40,6 +47,16 @@ export function findByName<Item extends { name: string }>(
   const longest = Math.max(...cited.map(({ words }) => words.length));
   if (cited.length > 0) return only(cited.filter(({ words }) => words.length === longest));
   return only(named.filter(({ words }) => includesAll(words, typed)));
+}
+
+/** O item citado, se a pessoa não disse mais nada: "quero corte, por favor". */
+export function readName<Item extends { name: string }>(
+  items: readonly Item[],
+  text: string,
+): Item | null {
+  const typed = wordsOf(text).filter((word) => !FILLERS.has(word));
+  const found = findByName(items, typed.join(" "));
+  return found && includesAll(wordsOf(found.name), typed) ? found : null;
 }
 
 const only = <Item>(found: readonly { item: Item }[]): Item | null =>

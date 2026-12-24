@@ -4,7 +4,7 @@
  */
 import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { handlers } from "@/worker/handlers";
+import { createHandlers } from "@/worker/handlers";
 import { startWorker } from "@/worker/start-worker";
 
 const { WORKER_NOTES = "", WORKER_HANGS_AT, WORKER_SEND_MS = "0" } = process.env;
@@ -18,6 +18,7 @@ async function hangAt(point: string): Promise<void> {
   await new Promise(() => {});
 }
 
+const handlers = createHandlers(null);
 const release = handlers["agenda.released"].finish;
 
 startWorker({

@@ -91,6 +91,22 @@ export async function expireOffer(
   await endOffer(db, await findOffer(db, tenantId, offerId), "expired", SYSTEM, now);
 }
 
+/** A oferta como se conta a quem a recebeu, com o preço de agora. */
+export const describeOffer = (tenantId: string, id: string) =>
+  withTenant(tenantId, async (db) => {
+    const { entry, status, ...offer } = await db.waitlistOffer.findFirstOrThrow({
+      where: { tenantId, id },
+      select: {
+        status: true,
+        startsAt: true,
+        expiresAt: true,
+        professional: { select: { id: true, name: true } },
+        entry: { select: { service: { select: { id: true, name: true, priceCents: true } } } },
+      },
+    });
+    return { ...offer, isOpen: status === "pending", service: entry.service };
+  });
+
 type Offer = Awaited<ReturnType<typeof findOffer>>;
 
 async function findOffer(db: TenantDb, tenantId: string, id: string) {

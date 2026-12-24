@@ -12,9 +12,8 @@ import { processEvent, type Processing } from "@/server/modules/outbox/process-e
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { withTenant } from "@/server/platform/db";
 import { currentRequestContext, runInRequestContext } from "@/server/platform/request-context";
-import { handlers } from "@/worker/handlers";
 import { addMinutes, adminDb, createOpenBusiness } from "../support/fixtures";
-import { recordingProvider } from "../support/outbox";
+import { handlers, recordingProvider } from "../support/outbox";
 import { allowed, at, bookFor, staffActor, storedEvents } from "../support/scheduling";
 
 const DUE = addMinutes(at("10:00"), -24 * 60);
