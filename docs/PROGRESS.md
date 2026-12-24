@@ -31,7 +31,7 @@ Como funciona está em [ARCHITECTURE](ARCHITECTURE.md#como-um-horário-é-marcad
 
 | O quê | Resultado |
 | --- | --- |
-| Testes unitários e de integração, com Postgres e Redis reais | 595 passam, em 41 arquivos |
+| Testes unitários e de integração, com Postgres e Redis reais | 612 passam, em 42 arquivos |
 | Testes contra o build de produção, por HTTP e no navegador | 36 passam |
 | 2, 10 e 100 clientes pedindo o mesmo horário ao mesmo tempo, pela API | um marca; os outros recebem 409 com alternativas |
 | 20 pedidos simultâneos por HTTP, no build de produção | um marca, 19 recebem alternativas |
@@ -40,8 +40,8 @@ Como funciona está em [ARCHITECTURE](ARCHITECTURE.md#como-um-horário-é-marcad
 | Worker morto à força antes de enviar, depois de enviar e antes de gravar | nada se perde; nada se repete no banco; o reenvio leva a mesma chave |
 | Redis fora ou apagado no meio | os eventos esperam no banco e saem quando ele volta |
 | Um negócio usando os IDs de outro em cada rota, em cada tabela e no worker | não lê, não altera e não recebe pista de que existem |
-| Caos, fora da suíte: 3.993 operações aleatórias simultâneas, com 14 workers mortos no meio | nenhum impasse, nenhum erro 500, nenhum dado contraditório no fim |
-| 139 proteções quebradas de propósito, uma por vez | todas acusadas por algum teste |
+| Caos, fora da suíte: 3.556 operações aleatórias simultâneas, com 14 workers mortos no meio | nenhum impasse, nenhum erro 500, nenhum dado contraditório no fim |
+| 165 proteções quebradas de propósito, uma por vez | todas acusadas por algum teste |
 | Motor de horários contra uma versão ingênua, minuto a minuto | iguais em 200 agendas sorteadas |
 | 330 mil eventos na tabela do worker | a varredura de cada segundo lê 3 blocos |
 
