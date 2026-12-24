@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import type { AppointmentStatus, MemberRole } from "@/generated/prisma/enums";
 import { hashPassword } from "@/server/modules/auth/passwords";
@@ -14,7 +14,8 @@ export const PASSWORD = "uma-senha-qualquer";
 
 const unique = (): string => randomUUID().slice(0, 8);
 
-let nextPhone = Date.now() % 1_000_000_000;
+// Sorteado, e não pelo relógio: dois arquivos de teste começam quase no mesmo instante.
+let nextPhone = randomInt(999_000_000);
 export const uniquePhone = (): string => `+5511${String(nextPhone++).padStart(9, "0")}`;
 
 export type BusinessFixture = Awaited<ReturnType<typeof createBusiness>>;

@@ -301,11 +301,12 @@ describe("agendar", () => {
 describe("cliente do agendamento", () => {
   it("é encontrado pelo telefone, e o nome já cadastrado não muda", async () => {
     const business = await createOpenBusiness();
+    const { tenantId } = business;
     const phone = uniquePhone();
     await bookFor(business, { customer: { name: "João", phone } });
     await bookFor(business, { startsAt: at("11:00"), customer: { name: "Outro nome", phone } });
 
-    const customers = await adminDb.customer.findMany({ where: { phone } });
+    const customers = await adminDb.customer.findMany({ where: { tenantId, phone } });
     expect(customers).toMatchObject([{ name: "João" }]);
     const appointments = await adminDb.appointment.findMany({
       where: { customerId: customers[0]?.id },
@@ -315,10 +316,10 @@ describe("cliente do agendamento", () => {
 
   it("que só tinha telefone ganha o nome quando se apresenta", async () => {
     const business = await createOpenBusiness();
-    const phone = uniquePhone();
-    await adminDb.customer.create({ data: { tenantId: business.tenantId, phone } });
-    await bookFor(business, { customer: { name: "Bia", phone } });
-    expect(await adminDb.customer.findMany({ where: { phone } })).toMatchObject([{ name: "Bia" }]);
+    const mine = { tenantId: business.tenantId, phone: uniquePhone() };
+    await adminDb.customer.create({ data: mine });
+    await bookFor(business, { customer: { name: "Bia", phone: mine.phone } });
+    expect(await adminDb.customer.findMany({ where: mine })).toMatchObject([{ name: "Bia" }]);
   });
 
   it("pode ter só nome, no balcão", async () => {

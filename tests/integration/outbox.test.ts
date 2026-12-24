@@ -254,17 +254,15 @@ describe("processar um evento do outbox", () => {
   });
 
   it("carrega o correlation ID da requisição que o originou", async () => {
-    const business = await createOpenBusiness();
-    const correlationId = `teste-${business.tenantId}`;
-    await runInRequestContext({ correlationId }, () => bookFor(business));
-    const [event] = await storedEvents(business.tenantId, "reminder.due");
+    const correlationId = `teste-${randomUUID()}`;
+    const { event } = await runInRequestContext({ correlationId }, createDueReminder);
 
     const seen: (string | undefined)[] = [];
     const resolveProvider = providerThat(async () => {
       seen.push(currentRequestContext()?.correlationId);
       return { externalId: "teste" };
     });
-    if (event) await processEvent(event, at24h({ resolveProvider }));
+    await processEvent(event, at24h({ resolveProvider }));
     expect(seen).toEqual([correlationId]);
   });
 });

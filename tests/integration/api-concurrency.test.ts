@@ -130,7 +130,8 @@ describe("pedidos simultâneos para o mesmo horário", () => {
       ),
     );
     expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([201]));
-    expect(await adminDb.customer.count({ where: { phone: who.phone } })).toBe(1);
+    const { tenantId } = business;
+    expect(await adminDb.customer.count({ where: { tenantId, phone: who.phone } })).toBe(1);
   });
 });
 

@@ -296,7 +296,9 @@ describe("cliente marcando pelo link", () => {
     const booked = await bookAs(visitor, "10:00");
     expect(booked.status).toBe(201);
     const { id } = booked.body.appointment;
-    const customer = await adminDb.customer.findFirstOrThrow({ where: { phone: visitor.phone } });
+    const customer = await adminDb.customer.findFirstOrThrow({
+      where: { tenantId: business.tenantId, phone: visitor.phone },
+    });
     expect(customer.name).toBe("Bia");
     expect(await adminDb.appointment.findUnique({ where: { id } })).toMatchObject({
       customerId: customer.id,
