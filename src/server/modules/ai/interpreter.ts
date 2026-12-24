@@ -147,6 +147,8 @@ function read({
   stopReason,
 }: RawInterpretation): Pick<Run, "status" | "output" | "errorCode"> {
   if (text === null) return { status: "invalid_output", errorCode: stopReason ?? "empty" };
+  // O Postgres não guarda o caractere nulo, e nenhuma resposta honesta o traz.
+  if (text.includes("\\u0000")) return { status: "invalid_output", errorCode: "null_character" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);

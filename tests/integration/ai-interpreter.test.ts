@@ -99,6 +99,11 @@ describe("interpretar uma mensagem", () => {
     ["texto que não é JSON", { text: "Claro! Marquei para você." }, "not_json"],
     ["JSON fora do schema", { text: '{"intent":"book"}' }, "schema_mismatch"],
     ["recusa do modelo", { stopReason: "refusal" }, "refusal"],
+    [
+      "caractere que o banco não guarda",
+      { text: JSON.stringify(interpretation({ draft_reply: "Oi\0" })) },
+      "null_character",
+    ],
   ])("%s: registra, tenta de novo e aproveita a segunda", async (_, bad, errorCode) => {
     const { ask, runs } = await createQuestion([bad, GOOD]);
     expect(await ask()).toMatchObject({ kind: "understood" });
