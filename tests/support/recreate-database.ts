@@ -19,9 +19,11 @@ export async function recreateDatabase(env: IsolatedEnv): Promise<void> {
   try {
     await client.query(`DROP DATABASE IF EXISTS ${escapeIdentifier(database)} WITH (FORCE)`);
     await client.query(`CREATE DATABASE ${escapeIdentifier(database)}`);
-    // Fuso errado de propósito: se a conexão do app deixar de forçar UTC, os testes quebram.
+    // Fuso errado de propósito, no nível que só a própria conexão vence: se ela deixar de
+    // forçar UTC, os testes quebram, seja qual for a configuração do servidor.
     await client.query(
-      `ALTER DATABASE ${escapeIdentifier(database)} SET timezone TO 'America/Sao_Paulo'`,
+      `ALTER ROLE CURRENT_USER IN DATABASE ${escapeIdentifier(database)}
+         SET timezone TO 'America/Sao_Paulo'`,
     );
   } finally {
     await client.end();
