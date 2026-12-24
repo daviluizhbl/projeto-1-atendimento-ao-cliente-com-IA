@@ -28,6 +28,9 @@ playwright-report/
 *.log
 npm-debug.log*
 
+# cópias de trabalho dos subagentes
+.claude/worktrees/
+
 # sistema e editores
 .DS_Store
 *.pem

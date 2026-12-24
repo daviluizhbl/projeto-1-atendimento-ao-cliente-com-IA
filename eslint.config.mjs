@@ -31,6 +31,7 @@ export default defineConfig([
     ".next/**",
     "next-env.d.ts",
     "src/generated/**",
+    ".claude/worktrees/**",
     "playwright-report/**",
     "test-results/**",
   ]),
