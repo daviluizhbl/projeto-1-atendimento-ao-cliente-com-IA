@@ -17,8 +17,9 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   typedRoutes: true,
   poweredByHeader: false,
-  // As regras para agentes ficam em CLAUDE.md; sem isto, `next dev` cria um AGENTS.md.
+  // As regras para agentes ficam em CLAUDE.md; sem estas duas, `next dev` cria um AGENTS.md.
   agentRules: false,
+  experimental: { agentUpgrade: false },
   turbopack: {
     rules: { "*.css": { loaders: ["@tailwindcss/turbopack"], as: "*.css" } },
   },
