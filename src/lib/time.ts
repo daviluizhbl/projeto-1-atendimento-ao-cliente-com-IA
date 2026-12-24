@@ -13,7 +13,9 @@ export interface InstantRange {
  */
 export function localDayRange(instant: Date, timezone: string): InstantRange {
   const start = startOfDay(new TZDate(instant, timezone));
-  return { start: toInstant(start), end: toInstant(addDays(start, 1)) };
+  // startOfDay de novo: onde o horário de verão começa à meia-noite, o dia abre à 01:00, e
+  // somar um dia a isso cairia à 01:00 do dia seguinte.
+  return { start: toInstant(start), end: toInstant(startOfDay(addDays(start, 1))) };
 }
 
 /** Data local no formato AAAA-MM-DD. */

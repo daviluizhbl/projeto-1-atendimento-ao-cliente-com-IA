@@ -32,6 +32,14 @@ describe("localDayRange", () => {
       "2026-11-02T05:00:00.000Z",
     ]);
   });
+
+  it("horário de verão que começa à meia-noite não empurra o fim do dia para a 01:00", () => {
+    // Foi assim no Brasil até 2018 e é assim no Chile: o dia abre à 01:00 e tem 23 h.
+    expect(range("2018-11-04T15:00:00Z", SAO_PAULO)).toEqual([
+      "2018-11-04T03:00:00.000Z",
+      "2018-11-05T02:00:00.000Z",
+    ]);
+  });
 });
 
 describe("localDate", () => {
@@ -48,6 +56,11 @@ describe("instantAt", () => {
 
   it("1440 é a meia-noite do fim do dia, inclusive na virada do ano", () => {
     expect(instantAt("2026-12-31", 1440, SAO_PAULO).toISOString()).toBe("2027-01-01T03:00:00.000Z");
+  });
+
+  it("o fim de um dia é o começo do seguinte, mesmo quando a meia-noite não existe", () => {
+    const [opening] = range("2018-11-04T15:00:00Z", SAO_PAULO);
+    expect(instantAt("2018-11-03", 1440, SAO_PAULO).toISOString()).toBe(opening);
   });
 
   it("09:00 continua 09:00 no relógio depois da mudança para o horário de verão", () => {
