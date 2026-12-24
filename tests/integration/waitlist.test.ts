@@ -257,6 +257,7 @@ describe("horário liberado", () => {
     });
     expect(messages).toEqual([
       {
+        from: business.channel.externalId,
         to: { phone: customer.phone, whatsappUserId: null },
         idempotencyKey: expect.any(String),
         content: {
@@ -267,6 +268,7 @@ describe("horário liberado", () => {
           professionalName: professional.name,
           startsAt: at("10:00"),
           expiresAt: offer.expiresAt,
+          priceCents: service.priceCents,
         },
       },
     ]);

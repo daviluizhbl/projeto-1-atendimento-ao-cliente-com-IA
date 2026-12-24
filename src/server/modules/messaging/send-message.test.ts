@@ -9,7 +9,9 @@ import {
 } from "./send-message";
 
 const DRAFT: Draft = {
+  channelId: "canal",
   provider: "fake",
+  from: "numero-do-negocio",
   to: { phone: "+5511900000001", whatsappUserId: null },
   content: { kind: "verification_code", businessName: "Negócio de teste", code: "123456" },
 };

@@ -45,6 +45,13 @@ export class TooManyAppointmentsError extends AppError {
   }
 }
 
+/** Entre o resumo e o "sim", alguém mudou o preço: a pessoa confirmou outro valor. */
+export class PriceChangedError extends AppError {
+  constructor() {
+    super("price_changed", 409, "O preço deste serviço mudou. Confira antes de marcar.");
+  }
+}
+
 export class SameSlotError extends AppError {
   constructor() {
     super("same_slot", 422, "O agendamento já está neste horário.");

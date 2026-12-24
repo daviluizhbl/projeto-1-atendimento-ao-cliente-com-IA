@@ -2,6 +2,19 @@ import { z } from "zod";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1"]);
 
+/** No .env, deixar em branco é o mesmo que não definir. */
+const blankable = <Schema extends z.ZodType>(schema: Schema) =>
+  z.preprocess((value) => (value === "" ? undefined : value), schema);
+
+const secret = blankable(
+  z.string().min(16, "curta demais: copie o valor inteiro do painel do provedor").optional(),
+);
+
+/** Dólares por milhão de tokens. */
+const price = blankable(
+  z.coerce.number("use um número, ex.: 3.50").min(0, "use um número, ex.: 3.50").optional(),
+);
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -24,6 +37,31 @@ const envSchema = z
       error: "use o formato postgresql://usuario:senha@host:5432/banco",
     }),
     REDIS_URL: z.url({ protocol: /^rediss?$/, error: "use o formato redis://host:6379" }),
+
+    WHATSAPP_APP_SECRET: secret,
+    WHATSAPP_VERIFY_TOKEN: secret,
+    WHATSAPP_ACCESS_TOKEN: secret,
+    WHATSAPP_API_VERSION: blankable(
+      z
+        .string()
+        .regex(/^v\d+\.\d+$/, "use o formato v27.0")
+        .default("v27.0"),
+    ),
+
+    AI_PROVIDER: blankable(
+      z
+        .enum(["off", "fake", "anthropic", "openai"], {
+          error: "use off, fake, anthropic ou openai",
+        })
+        .default("off"),
+    ),
+    AI_MODEL: blankable(z.string().optional()),
+    /** Cada versão nova do prompt entra aqui e em modules/ai/prompts.ts. */
+    AI_PROMPT_VERSION: blankable(z.enum(["v1"], { error: "use v1" }).default("v1")),
+    AI_INPUT_PRICE_PER_MTOK: price,
+    AI_OUTPUT_PRICE_PER_MTOK: price,
+    ANTHROPIC_API_KEY: secret,
+    OPENAI_API_KEY: secret,
   })
   .refine(
     ({ NODE_ENV, APP_URL }) => {
@@ -34,7 +72,22 @@ const envSchema = z
     },
     // Sem https o cookie de sessão não pode ser Secure e viaja em texto aberto.
     { path: ["APP_URL"], error: "em produção precisa ser https" },
-  );
+  )
+  .refine((env) => !isRealAi(env) || env.AI_MODEL, {
+    path: ["AI_MODEL"],
+    error: "informe o modelo do provedor de IA escolhido",
+  })
+  .refine((env) => env.AI_PROVIDER !== "anthropic" || env.ANTHROPIC_API_KEY, {
+    path: ["ANTHROPIC_API_KEY"],
+    error: "obrigatória com AI_PROVIDER=anthropic",
+  })
+  .refine((env) => env.AI_PROVIDER !== "openai" || env.OPENAI_API_KEY, {
+    path: ["OPENAI_API_KEY"],
+    error: "obrigatória com AI_PROVIDER=openai",
+  });
+
+const isRealAi = ({ AI_PROVIDER }: { AI_PROVIDER: string }): boolean =>
+  AI_PROVIDER === "anthropic" || AI_PROVIDER === "openai";
 
 export type Env = z.infer<typeof envSchema>;
 

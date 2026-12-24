@@ -134,7 +134,8 @@ async function requireRoomToWait(
   const { tenantId, actor, customerId, serviceId, from, until } = wait;
   // Dois pedidos simultâneos do mesmo cliente: o segundo só procura depois do primeiro gravar.
   const [customer] = await db.$queryRaw<{ reachable: boolean }[]>`
-    SELECT num_nonnulls(phone, whatsapp_user_id) > 0 AS reachable FROM customers
+    SELECT num_nonnulls(phone, whatsapp_user_id) > 0 AND opted_out_at IS NULL AS reachable
+    FROM customers
     WHERE tenant_id = ${tenantId}::uuid AND id = ${customerId}::uuid
     FOR NO KEY UPDATE`;
   if (!customer?.reachable) throw new CustomerUnreachableError();

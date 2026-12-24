@@ -79,7 +79,30 @@ async function createTarget(phone: string) {
       expiresAt: endsAt,
     },
   });
-  return { ...business, customer, appointment, reminder, timeBlock, entry, offer };
+  const conversation = await adminDb.conversation.create({
+    data: { tenantId, channelId: business.channel.id, customerId: customer.id },
+  });
+  const message = await adminDb.message.create({
+    data: {
+      tenantId,
+      conversationId: conversation.id,
+      direction: "outbound",
+      status: "queued",
+      authorType: "system",
+      body: "Olá!",
+    },
+  });
+  return {
+    ...business,
+    customer,
+    appointment,
+    reminder,
+    timeBlock,
+    entry,
+    offer,
+    conversation,
+    message,
+  };
 }
 
 /** Tudo o que o banco guarda de um negócio, tabela por tabela. */
@@ -301,10 +324,23 @@ it("a mesma chave de idempotência em dois negócios são dois pedidos", async (
 });
 
 it("evento do worker com os IDs de outro negócio não alcança nada lá", async () => {
+  // O que os testes de cima geraram aqui não interessa.
+  await processEvents(mine.tenantId, new Date());
+  const { id: eventId } = await adminDb.outboxEvent.create({
+    data: {
+      tenantId: theirs.tenantId,
+      type: "message.queued",
+      payload: { messageId: theirs.message.id },
+      dedupeKey: "de lá",
+      status: "done",
+    },
+  });
   const before = await snapshot(theirs.tenantId);
   const { from, until } = window;
   const [reminderId, offerId, entryId] = [theirs.reminder.id, theirs.offer.id, theirs.entry.id];
   const professionalId = theirs.professional.id;
+  const [appointmentId, conversationId] = [theirs.appointment.id, theirs.conversation.id];
+  const failure = { eventId, code: "meta_131026", unreachable: true };
   await withTenant(mine.tenantId, (db) =>
     publish(db, mine.tenantId, [
       { type: "reminder.due", subject: "x", payload: { reminderId } },
@@ -313,6 +349,10 @@ it("evento do worker com os IDs de outro negócio não alcança nada lá", async
       { type: "waitlist.offer_expired", subject: "x", payload: { offerId } },
       { type: "waitlist.returned", subject: "x", payload: { entryId } },
       { type: "waitlist.entry_expired", subject: "x", payload: { entryId } },
+      { type: "appointment.changed", subject: "x", payload: { appointmentId, change: "booked" } },
+      { type: "conversation.received", subject: "x", payload: { conversationId } },
+      { type: "message.queued", subject: "x", payload: { messageId: theirs.message.id } },
+      { type: "delivery.failed", subject: "x", payload: failure },
     ]),
   );
   expect(await processEvents(mine.tenantId, new Date())).toEqual([]);

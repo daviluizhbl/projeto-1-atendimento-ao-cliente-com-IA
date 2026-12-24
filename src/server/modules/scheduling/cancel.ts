@@ -7,6 +7,7 @@ import {
   type AppointmentSummary,
 } from "./appointments";
 import { loadBusiness } from "./business";
+import { publishChange } from "./change-notice";
 import { publishRelease } from "./release";
 import { skipReminders } from "./reminders";
 
@@ -40,6 +41,7 @@ export function cancelAppointment(
       const occupant = `appointment:${appointmentId}`;
       const released = { professionalId, from: blockedFrom, until: blockedUntil, occupant };
       await publishRelease(db, tenantId, [released], now);
+      await publishChange(db, tenantId, actor, appointmentId, "cancelled");
       await recordAudit(db, tenantId, actor, {
         entityType: "appointment",
         entityId: appointmentId,

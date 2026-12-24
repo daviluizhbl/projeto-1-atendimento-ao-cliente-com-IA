@@ -11,7 +11,7 @@ export type TenantDb = Omit<Prisma.TransactionClient, "session">;
  */
 export type SystemDb = Pick<
   Prisma.TransactionClient,
-  "tenant" | "user" | "membership" | "session" | "$queryRaw"
+  "tenant" | "user" | "membership" | "session" | "messagingChannel" | "$queryRaw"
 >;
 
 /**
@@ -28,7 +28,7 @@ export function withTenant<T>(tenantId: string, work: (db: TenantDb) => Promise<
   });
 }
 
-/** Para o que vem antes de conhecer o negócio: sessão, link público e varredura do outbox. */
+/** Para o que vem antes de conhecer o negócio: sessão, link público, webhook e outbox. */
 export function withSystem<T>(work: (db: SystemDb) => Promise<T>): Promise<T> {
   return transaction(async (tx) => {
     await tx.$queryRaw`SELECT set_config('role', 'agendaia_system', true)`;

@@ -11,7 +11,8 @@ const QUEUE = "outbox";
 /** Uma consulta barata por um índice só do que falta: um segundo a mais ninguém percebe. */
 const SWEEP_MS = 1_000;
 const BATCH = 100;
-const CONCURRENCY = 5;
+/** Quase todo o tempo é espera, da IA ou do WhatsApp: uma conversa lenta não segura as outras. */
+const CONCURRENCY = 10;
 /** Sem notícia de quem pegou um job por este tempo, o BullMQ o devolve à fila. */
 const LOCK_MS = 30_000;
 

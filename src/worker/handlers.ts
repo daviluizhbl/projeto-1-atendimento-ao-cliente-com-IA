@@ -1,19 +1,46 @@
-import type { EventHandlers } from "@/server/modules/outbox/process-event";
-import { composeReminder, settleReminder } from "@/server/modules/scheduling/reminder-delivery";
+import { markFailed } from "@/server/modules/conversations/outgoing";
+import {
+  composeMessage,
+  failMessage,
+  settleMessage,
+} from "@/server/modules/conversations/outgoing";
+import { recordChange, recordOffer, recordReminder } from "@/server/modules/conversations/notices";
+import { undoDelivery, type EventHandlers } from "@/server/modules/outbox/process-event";
+import { composeChangeNotice } from "@/server/modules/scheduling/change-notice";
+import {
+  composeReminder,
+  failReminder,
+  settleReminder,
+} from "@/server/modules/scheduling/reminder-delivery";
 import { expireEntry } from "@/server/modules/scheduling/waitlist/entries";
-import { composeOffer, recordNotice } from "@/server/modules/scheduling/waitlist/offer-delivery";
+import {
+  composeOffer,
+  recordNotice,
+  undoNotice,
+} from "@/server/modules/scheduling/waitlist/offer-delivery";
 import { offerOpenTime } from "@/server/modules/scheduling/waitlist/offer-open-time";
 import { expireOffer } from "@/server/modules/scheduling/waitlist/offers";
+import { untilQuietEnds } from "@/server/modules/scheduling/waitlist/quiet-hours";
 import { searchAgain } from "@/server/modules/scheduling/waitlist/search-again";
 
 /** Quem cuida de cada tipo de evento. */
 export const handlers: EventHandlers = {
   "reminder.due": {
     compose: composeReminder,
-    finish: (db, event, sent) => settleReminder(db, event, sent ? "sent" : "skipped"),
-    abandon: (db, event) => settleReminder(db, event, "failed"),
+    finish: async (db, event, delivery) => {
+      await settleReminder(db, event, delivery);
+      if (delivery) await recordReminder(db, event, delivery);
+    },
+    abandon: failReminder,
+  },
+  "appointment.changed": {
+    compose: composeChangeNotice,
+    finish: async (db, event, delivery) => {
+      if (delivery) await recordChange(db, event, delivery);
+    },
   },
   "agenda.released": {
+    postpone: untilQuietEnds,
     finish: (db, { tenantId, payload: { professionalId, from, until }, now }) =>
       offerOpenTime(
         db,
@@ -24,17 +51,33 @@ export const handlers: EventHandlers = {
   },
   "waitlist.offered": {
     compose: composeOffer,
-    finish: async (db, event, sent) => {
-      if (sent) await recordNotice(db, event);
+    finish: async (db, event, delivery) => {
+      if (!delivery) return;
+      await recordNotice(db, event, delivery.sentAt);
+      await recordOffer(db, event, delivery);
     },
+    abandon: undoNotice,
   },
   "waitlist.offer_expired": {
     finish: (db, { tenantId, payload, now }) => expireOffer(db, tenantId, payload.offerId, now),
   },
   "waitlist.returned": {
+    postpone: untilQuietEnds,
     finish: (db, { tenantId, payload, now }) => searchAgain(db, tenantId, payload.entryId, now),
   },
   "waitlist.entry_expired": {
     finish: (db, { tenantId, payload, now }) => expireEntry(db, tenantId, payload.entryId, now),
+  },
+  "conversation.received": {},
+  "message.queued": {
+    compose: composeMessage,
+    finish: settleMessage,
+    abandon: failMessage,
+  },
+  "delivery.failed": {
+    finish: async (db, event) => {
+      await markFailed(db, event.tenantId, event.payload.eventId, event.payload.code);
+      await undoDelivery(db, event, handlers);
+    },
   },
 };

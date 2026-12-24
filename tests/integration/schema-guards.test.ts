@@ -51,6 +51,7 @@ describe("convenções do schema", () => {
       ORDER BY 1`);
     expect(others).toEqual([
       "memberships system_access {agendaia_system}",
+      "messaging_channels system_access {agendaia_system}",
       "outbox_events system_access {agendaia_system}",
       "sessions system_access {agendaia_system}",
       "tenants system_access {agendaia_system}",
@@ -84,7 +85,8 @@ describe("convenções do schema", () => {
       FROM pg_class c, aclexplode(c.relacl) a
       WHERE c.relnamespace = 'public'::regnamespace AND a.grantee <> c.relowner
         AND a.privilege_type NOT IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')`);
-    expect(excessive).toEqual([]);
+    // Só para numerar os eventos: não dá para ler nem voltar a sequência.
+    expect(excessive).toEqual(["outbox_events_sequence_seq USAGE agendaia_tenant"]);
   });
 
   it("toda chave estrangeira entre tabelas de negócio inclui tenant_id", async () => {

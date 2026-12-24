@@ -1,9 +1,11 @@
 import type { MessagingProviderKind } from "@/generated/prisma/enums";
+import { getEnv } from "@/server/platform/config/env";
 import type { TenantDb } from "@/server/platform/db";
 import { AppError } from "@/server/platform/errors";
 import { getLogger } from "@/server/platform/logging/logger";
 import { fakeProvider } from "./fake-provider";
 import type { Contact, MessageContent, MessagingProvider } from "./provider";
+import { createCloudProvider } from "./whatsapp/cloud-provider";
 
 const SEND_LIMIT_MS = 10_000;
 
@@ -20,7 +22,10 @@ export class MessagingUnavailableError extends AppError {
 
 /** Por onde e para quem mandar. */
 export interface Destination {
+  channelId: string;
   provider: MessagingProviderKind;
+  /** O número do negócio, como o provedor o conhece. */
+  from: string;
   to: Contact;
 }
 
@@ -29,27 +34,34 @@ export interface Draft extends Destination {
   content: MessageContent;
 }
 
-/** Nulo se o negócio não tem canal ligado ou se não há como falar com o cliente. */
+/**
+ * Nulo se o negócio não tem canal ligado ou se não há como falar com o cliente. Uma resposta
+ * sai pelo canal da conversa (`channelId`); o resto, pelo primeiro do negócio.
+ */
 export async function findDestination(
   db: TenantDb,
   tenantId: string,
   { phone, whatsappUserId }: Contact,
+  channelId?: string,
 ): Promise<Destination | null> {
   if (!phone && !whatsappUserId) return null;
   const channel = await db.messagingChannel.findFirst({
-    where: { tenantId, active: true },
+    where: { tenantId, id: channelId, active: true },
     orderBy: { createdAt: "asc" },
-    select: { provider: true },
+    select: { id: true, provider: true, externalId: true },
   });
-  return channel && { provider: channel.provider, to: { phone, whatsappUserId } };
+  if (!channel) return null;
+  const { id, provider, externalId } = channel;
+  return { channelId: id, provider, from: externalId, to: { phone, whatsappUserId } };
 }
 
 export type ProviderFor = (kind: MessagingProviderKind) => MessagingProvider;
 
-/** O adapter da Meta chega na Fase 3. */
 export const providerFor: ProviderFor = (kind) => {
-  if (kind !== "fake") throw new MessagingUnavailableError();
-  return fakeProvider;
+  if (kind === "fake") return fakeProvider;
+  const { WHATSAPP_ACCESS_TOKEN: accessToken, WHATSAPP_API_VERSION: version } = getEnv();
+  if (!accessToken) throw new MessagingUnavailableError();
+  return createCloudProvider({ accessToken, version });
 };
 
 /** Ninguém respondeu a tempo: não se sabe se a mensagem saiu. */
@@ -61,19 +73,20 @@ const expiryOf = (signal: AbortSignal) =>
     signal.addEventListener("abort", () => reject(signal.reason as Error));
   });
 
-/** Lança se a mensagem não sair. Repetir com a mesma chave não a entrega duas vezes. */
+/** Lança se a mensagem não sair. Devolve o ID que o provedor deu a ela. */
 export async function sendMessage(
-  { provider: kind, to, content }: Draft,
+  { provider: kind, from, to, content }: Draft,
   idempotencyKey: string,
   resolveProvider: ProviderFor = providerFor,
-): Promise<void> {
+): Promise<{ externalId: string | null }> {
   const signal = AbortSignal.timeout(SEND_LIMIT_MS);
   // Se o provedor não desistir, desistimos dele: cinco envios presos parariam o worker. O
   // prazo entra depois do envio: se este falhar na hora, não sobra rejeição sem dono.
-  await Promise.race([
-    resolveProvider(kind).send({ to, idempotencyKey, content }, signal),
+  const receipt = await Promise.race([
+    resolveProvider(kind).send({ from, to, idempotencyKey, content }, signal),
     expiryOf(signal),
   ]);
   // Sem o ID que o provedor devolveu: o da Meta traz o telefone do cliente, codificado.
   getLogger().info({ provider: kind, kind: content.kind, idempotencyKey }, "mensagem enviada");
+  return receipt;
 }

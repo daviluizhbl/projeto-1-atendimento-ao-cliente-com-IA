@@ -23,12 +23,18 @@ interface Answer {
   authorize: (entry: { customerId: string }) => void;
 }
 
+interface Acceptance extends Answer {
+  source: AppointmentSource;
+  /** O preço que estava na oferta. Se já for outro, não marca. */
+  expectedPriceCents?: number;
+}
+
 /**
  * Aceitar passa pelo agendamento normal: a oferta não reserva o horário. Se alguém o marcou
  * antes, a pessoa volta para a lista e recebe outras opções.
  */
 export async function acceptOffer(
-  { tenantId, offerId, actor, authorize, source }: Answer & { source: AppointmentSource },
+  { tenantId, offerId, actor, authorize, source, expectedPriceCents }: Acceptance,
   key: RequestKey,
   now = new Date(),
 ): Promise<AppointmentSummary> {
@@ -49,7 +55,8 @@ export async function acceptOffer(
         }
         await settleOffer(db, offer, "accepted", actor);
         await closeEntry(db, { ...current, pendingOffer: null }, "booked", actor, now);
-        return book(db, { tenantId, actor, source, ...wish, customer: { id: customerId } }, now);
+        const customer = { id: customerId };
+        return book(db, { tenantId, actor, source, ...wish, customer, expectedPriceCents }, now);
       });
       return describeAppointment(db, tenantId, id);
     });

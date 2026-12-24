@@ -12,6 +12,7 @@ import {
   type AppointmentSummary,
 } from "./appointments";
 import type { AppointmentChange } from "./cancel";
+import { publishChange } from "./change-notice";
 import { assignHost, claimSlot, lockPlace } from "./claim-slot";
 import { SameSlotError } from "./errors";
 import { publishRelease } from "./release";
@@ -96,6 +97,7 @@ async function move(
   const { blockedFrom: from, blockedUntil: until } = old;
   const released = { professionalId: old.professionalId, from, until, occupant };
   await publishRelease(db, tenantId, [released], now);
+  await publishChange(db, tenantId, actor, id, "rescheduled");
   await recordAudit(db, tenantId, actor, {
     entityType: "appointment",
     entityId: appointmentId,

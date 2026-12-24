@@ -1,0 +1,145 @@
+import type { Actor } from "@/server/modules/audit/record-audit";
+import { findDestination, type Draft } from "@/server/modules/messaging/send-message";
+import { publish } from "@/server/modules/outbox/events";
+import type {
+  Delivery,
+  DeliveryFailure,
+  ReceivedEvent,
+} from "@/server/modules/outbox/process-event";
+import type { TenantDb } from "@/server/platform/db";
+import { lockConversation } from "./open-conversation";
+
+interface OutgoingText {
+  tenantId: string;
+  conversationId: string;
+  text: string;
+  author: Actor;
+}
+
+/** Grava uma resposta e a põe na fila. Quem chama já travou a conversa. */
+export async function queueMessage(
+  db: TenantDb,
+  { tenantId, conversationId, text, author }: OutgoingText,
+  now: Date,
+): Promise<string> {
+  const { id } = await db.message.create({
+    data: {
+      tenantId,
+      conversationId,
+      direction: "outbound",
+      status: "queued",
+      authorType: author.type,
+      authorId: author.id,
+      body: text,
+      createdAt: now,
+    },
+    select: { id: true },
+  });
+  await publishQueued(db, tenantId, conversationId, id);
+  return id;
+}
+
+/**
+ * O evento leva o ID da mensagem: é a chave que vai ao provedor e volta no aviso de entrega.
+ * As de uma conversa saem uma por vez, na ordem.
+ */
+export const publishQueued = (
+  db: TenantDb,
+  tenantId: string,
+  conversationId: string,
+  messageId: string,
+): Promise<void> =>
+  publish(db, tenantId, [
+    {
+      id: messageId,
+      type: "message.queued",
+      payload: { messageId },
+      subject: messageId,
+      orderingKey: `out:${conversationId}`,
+    },
+  ]);
+
+type QueuedMessage = ReceivedEvent<{ messageId: string }>;
+
+/** Nulo se a mensagem foi descartada na fila ou se não há mais por onde mandá-la. */
+export async function composeMessage(
+  db: TenantDb,
+  { tenantId, payload }: QueuedMessage,
+): Promise<Draft | null> {
+  const { status, body, conversation } = await db.message.findUniqueOrThrow({
+    where: { tenantId_id: { tenantId, id: payload.messageId } },
+    select: {
+      status: true,
+      body: true,
+      conversation: {
+        select: {
+          channelId: true,
+          customer: { select: { phone: true, whatsappUserId: true } },
+          tenant: { select: { status: true } },
+        },
+      },
+    },
+  });
+  // `failed` volta a sair se alguém reenviar o evento abandonado.
+  const isPending = status === "queued" || status === "failed";
+  const { channelId, customer, tenant } = conversation;
+  if (!isPending || body === null || tenant.status !== "active") return null;
+  const destination = await findDestination(db, tenantId, customer, channelId);
+  return destination && { ...destination, content: { kind: "text", text: body } };
+}
+
+export async function settleMessage(
+  db: TenantDb,
+  { tenantId, payload: { messageId: id } }: QueuedMessage,
+  delivery: Delivery | null,
+): Promise<void> {
+  if (!delivery) {
+    await db.message.updateMany({
+      where: { tenantId, id, status: "queued" },
+      data: { status: "failed", errorCode: "channel_off" },
+    });
+    return;
+  }
+  const { sentAt, externalId } = delivery;
+  await db.message.update({
+    where: { tenantId_id: { tenantId, id } },
+    data: { sentAt, externalId, errorCode: null },
+  });
+  // O aviso de entrega pode ter chegado antes de nós: entregue não volta a ser enviada.
+  await db.message.updateMany({
+    where: { tenantId, id, status: { in: ["queued", "failed", "discarded"] } },
+    data: { status: "sent" },
+  });
+}
+
+/** A resposta não chegou. Se quem respondia era o robô, alguém da equipe precisa ver. */
+export async function failMessage(
+  db: TenantDb,
+  { tenantId, payload: { messageId: id } }: QueuedMessage,
+  { code }: DeliveryFailure,
+): Promise<void> {
+  const { conversationId } = await db.message.findUniqueOrThrow({
+    where: { tenantId_id: { tenantId, id } },
+    select: { conversationId: true },
+  });
+  await markFailed(db, tenantId, id, code);
+  const { status } = await lockConversation(db, tenantId, conversationId);
+  if (status !== "automated") return;
+  await db.conversation.update({
+    where: { tenantId_id: { tenantId, id: conversationId } },
+    data: { status: "waiting_human" },
+  });
+}
+
+/** Vale para a resposta de uma conversa e para o aviso que entrou no histórico. */
+export async function markFailed(
+  db: TenantDb,
+  tenantId: string,
+  id: string,
+  errorCode: string,
+): Promise<void> {
+  await db.message.updateMany({
+    where: { tenantId, id, status: { in: ["queued", "sent"] } },
+    data: { status: "failed", errorCode },
+  });
+}

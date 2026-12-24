@@ -143,6 +143,11 @@ const refusals: [rule: string, situation: string, write: () => Promise<unknown>]
     () => adminDb.tenantSettings.update({ where: { tenantId }, data: { slotStepMinutes: 0 } }),
   ],
   [
+    "tenant_settings_valid_quiet_hours",
+    "silêncio que começa às 24:00, que é a meia-noite do dia seguinte",
+    () => adminDb.tenantSettings.update({ where: { tenantId }, data: { quietFromMinute: 1440 } }),
+  ],
+  [
     "ai_settings_valid_confidence",
     "limiares de confiança invertidos",
     () =>

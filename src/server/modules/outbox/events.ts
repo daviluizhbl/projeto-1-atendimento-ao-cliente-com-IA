@@ -19,6 +19,21 @@ export const EVENTS = {
   "waitlist.returned": z.strictObject({ entryId: id }),
   /** A janela em que o cliente queria ser atendido acabou. */
   "waitlist.entry_expired": z.strictObject({ entryId: id }),
+  /** A equipe mexeu em um agendamento: avisar o cliente. */
+  "appointment.changed": z.strictObject({
+    appointmentId: id,
+    change: z.enum(["booked", "rescheduled", "cancelled"]),
+  }),
+  /** Um cliente escreveu e a conversa precisa responder. */
+  "conversation.received": z.strictObject({ conversationId: id }),
+  /** Uma resposta está pronta para sair. O ID do evento é o da mensagem. */
+  "message.queued": z.strictObject({ messageId: id }),
+  /** O provedor aceitou a mensagem de um evento, mas não conseguiu entregá-la. */
+  "delivery.failed": z.strictObject({
+    eventId: id,
+    code: z.string().max(60),
+    unreachable: z.boolean(),
+  }),
 } as const;
 
 export type EventType = keyof typeof EVENTS;
@@ -32,6 +47,14 @@ export type NewEvent = {
     subject: string;
     /** Quando processar. Sem isto, assim que o worker puder. */
     availableAt?: Date;
+    /**
+     * Eventos com a mesma chave são processados um por vez, na ordem em que foram publicados.
+     * Quem publica trava antes a linha que a chave representa: sem isso, dois publicados ao
+     * mesmo tempo poderiam aparecer fora de ordem.
+     */
+    orderingKey?: string;
+    /** Para quem precisa conhecer o ID antes de publicar. */
+    id?: string;
   };
 }[EventType];
 
@@ -44,12 +67,14 @@ export async function publish(
   if (events.length === 0) return;
   const correlationId = currentRequestContext()?.correlationId;
   await db.outboxEvent.createMany({
-    data: events.map(({ type, payload, subject, availableAt }) => ({
+    data: events.map(({ id, type, payload, subject, availableAt, orderingKey }) => ({
+      id,
       tenantId,
       type,
       payload,
       dedupeKey: `${type}:${subject}`,
       availableAt,
+      orderingKey,
       correlationId,
     })),
     skipDuplicates: true,

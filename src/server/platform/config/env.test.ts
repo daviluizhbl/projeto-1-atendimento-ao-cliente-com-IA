@@ -10,7 +10,41 @@ const valid = {
 
 describe("parseEnv", () => {
   it("aceita o mínimo e preenche os padrões", () => {
-    expect(parseEnv(valid)).toMatchObject({ LOG_LEVEL: "info", TRUSTED_PROXY_COUNT: 1 });
+    expect(parseEnv(valid)).toMatchObject({
+      LOG_LEVEL: "info",
+      TRUSTED_PROXY_COUNT: 1,
+      AI_PROVIDER: "off",
+      AI_PROMPT_VERSION: "v1",
+      WHATSAPP_API_VERSION: "v27.0",
+    });
+  });
+
+  it("variável em branco vale como não definida", () => {
+    const blank = {
+      AI_PROVIDER: "",
+      AI_MODEL: "",
+      AI_INPUT_PRICE_PER_MTOK: "",
+      ANTHROPIC_API_KEY: "",
+      WHATSAPP_APP_SECRET: "",
+    };
+    expect(parseEnv({ ...valid, ...blank })).toEqual(parseEnv(valid));
+  });
+
+  it.each([
+    ["anthropic", "ANTHROPIC_API_KEY"],
+    ["openai", "OPENAI_API_KEY"],
+  ])("AI_PROVIDER=%s exige a chave e o modelo", (AI_PROVIDER, key) => {
+    const env = { ...valid, AI_PROVIDER };
+    expect(() => parseEnv(env)).toThrow(/AI_MODEL/);
+    expect(() => parseEnv(env)).toThrow(new RegExp(key));
+    const complete = { ...env, AI_MODEL: "um-modelo", [key]: "chave-de-teste-inventada" };
+    expect(parseEnv(complete)).toMatchObject({ AI_PROVIDER, AI_MODEL: "um-modelo" });
+  });
+
+  it("segredo cortado na cópia é recusado sem aparecer no erro", () => {
+    const attempt = () => parseEnv({ ...valid, WHATSAPP_APP_SECRET: "abc123" });
+    expect(attempt).toThrow(/WHATSAPP_APP_SECRET: curta demais/);
+    expect(attempt).not.toThrow(/abc123/);
   });
 
   it("lista todas as variáveis com problema de uma vez", () => {

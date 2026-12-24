@@ -33,7 +33,7 @@ export class CustomerUnreachableError extends AppError {
     super(
       "customer_unreachable",
       422,
-      "Cadastre o telefone do cliente para avisá-lo quando abrir um horário.",
+      "Não há como avisar quando abrir um horário: falta o telefone, ou a pessoa pediu para não receber mensagens. Para voltar a recebê-las, ela manda RECEBER pelo WhatsApp.",
     );
   }
 }
