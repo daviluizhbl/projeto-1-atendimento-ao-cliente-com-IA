@@ -1,12 +1,21 @@
 import { z } from "zod";
 import { getEnv } from "../config/env";
-import { AppError, MalformedBodyError, RateLimitedError, ValidationError } from "../errors";
-import type { FieldErrors } from "../errors";
+import {
+  AppError,
+  BodyTooLargeError,
+  MalformedBodyError,
+  RateLimitedError,
+  ValidationError,
+  type FieldErrors,
+} from "../errors";
 import { getLogger } from "../logging/logger";
 import { runInRequestContext } from "../request-context";
 import { clientIp } from "./client-ip";
 import { CORRELATION_HEADER, resolveCorrelationId } from "./correlation";
 import { assertSameOrigin } from "./same-origin";
+
+// Folgado para qualquer formulário do painel. Quem precisar de mais lê o corpo por conta própria.
+const MAX_BODY_BYTES = 100_000;
 
 export interface RouteInput<Body> {
   request: Request;
@@ -62,16 +71,30 @@ async function respond<Body>(
 }
 
 export async function readBody<Body>(request: Request, schema: z.ZodType<Body>): Promise<Body> {
-  let raw: unknown;
+  const result = schema.safeParse(parseJson(await readLimitedText(request)));
+  if (!result.success) throw new ValidationError(z.flattenError(result.error).fieldErrors);
+  return result.data;
+}
+
+/** Para de ler no limite: um corpo gigante não pode ocupar a memória do processo. */
+async function readLimitedText(request: Request): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  let size = 0;
+  for await (const chunk of request.body ?? []) {
+    size += chunk.byteLength;
+    if (size > MAX_BODY_BYTES) throw new BodyTooLargeError();
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+function parseJson(text: string): unknown {
   try {
-    raw = await request.json();
+    return JSON.parse(text);
   } catch {
     throw new MalformedBodyError();
   }
-
-  const result = schema.safeParse(raw);
-  if (!result.success) throw new ValidationError(z.flattenError(result.error).fieldErrors);
-  return result.data;
 }
 
 function errorResponse(error: unknown, correlationId: string): Response {

@@ -29,6 +29,12 @@ export class MalformedBodyError extends AppError {
   }
 }
 
+export class BodyTooLargeError extends AppError {
+  constructor() {
+    super("body_too_large", 413, "Os dados enviados passam do tamanho permitido.");
+  }
+}
+
 export class UnauthenticatedError extends AppError {
   constructor() {
     super("unauthenticated", 401, "Sua sessão terminou. Entre novamente.");

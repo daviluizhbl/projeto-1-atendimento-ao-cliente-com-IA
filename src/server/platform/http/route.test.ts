@@ -12,6 +12,10 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 
+/** Corpo que chega aos pedaços. O tipo do navegador ainda não conhece `duplex`, que o Node exige. */
+const postStream = (body: ReadableStream) =>
+  new Request(ENDPOINT, { method: "POST", body, duplex: "half" } as RequestInit);
+
 const echo = route({ body: z.strictObject({ nome: z.string().min(1) }) }, async ({ body }) =>
   Response.json(body),
 );
@@ -52,6 +56,29 @@ describe("route", () => {
     const response = await echo(post("{quebrado"));
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: "malformed_body" } });
+  });
+
+  it("aceita acento e emoji, mesmo partidos entre pedaços do corpo", async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ nome: "João ✂️" }));
+    const body = new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+    expect(await (await echo(postStream(body))).json()).toEqual({ nome: "João ✂️" });
+  });
+
+  it("para de ler um corpo grande demais", async () => {
+    let sent = 0;
+    const endless = new ReadableStream({
+      pull(controller) {
+        sent += 10_000;
+        controller.enqueue(new Uint8Array(10_000).fill(32));
+      },
+    });
+    expect((await echo(postStream(endless))).status).toBe(413);
+    expect(sent).toBeLessThan(200_000);
   });
 
   it.each([

@@ -18,7 +18,7 @@ export const loginSchema = z.strictObject({
     .max(200, "Senha longa demais."),
 });
 
-export type LoginInput = z.infer<typeof loginSchema>;
+type LoginInput = z.infer<typeof loginSchema>;
 
 /** Confere as credenciais e abre a sessão. Devolve o token do cookie. */
 export async function login({ email, password }: LoginInput, ip: string): Promise<string> {

@@ -74,6 +74,7 @@ O ESLint cobra essas fronteiras.
 ## Armadilhas conhecidas
 
 - **Fuso na conexão.** O adapter `pg` do Prisma troca o offset por `+00:00` sem converter. Se a sessão do banco não estiver em UTC, todo horário é gravado errado sem erro nenhum. `platform/db/connection.ts` força UTC: não remova.
+- **Aviso `client.query() ... already executing`.** Vem do próprio Prisma ao carregar relações dentro de uma transação. É inofensivo com o `pg` 8, que está fixado.
 - **Prisma fixo na versão 7.** Não rode `npx prisma@latest`: o 8 é outro produto, com outra API (ver DECISIONS).
 - **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build.
 - **Playwright fixo em 1.63.0**, a versão que casa com o Chromium pré-instalado no ambiente de nuvem.
