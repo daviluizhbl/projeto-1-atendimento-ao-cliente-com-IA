@@ -72,7 +72,8 @@ Limites conhecidos da Fase 2:
 - **Oferta pode sair de madrugada,** se alguém cancelar de madrugada, e quem dorme durante três delas sai da lista (Fase 3).
 - **Atendimento não muda para concluído nem falta.** Um horário que já passou continua como "Confirmado" (Fase 4).
 - **Evento que falhou de vez só aparece no log,** não no `/health` (Fase 4). Se for o prazo de uma oferta, aquela espera fica parada até o fim do período.
-- **Fila de espera enorme.** Com cerca de 600 pessoas esperando o mesmo profissional e um mês inteiro abrindo de uma vez, distribuir as ofertas passa do tempo de uma transação.
+- **Fila de espera enorme.** Com cerca de 600 pessoas esperando o mesmo profissional e um mês inteiro abrindo de uma vez, distribuir as ofertas passa do tempo de uma transação, e ninguém é avisado.
+- **Enxurrada de pedidos.** 200 conexões insistindo sem parar deixam o painel segundos mais lento, até em uma rota que não existe. Essa barreira é do proxy (Fase 6).
 - **Eventos concluídos, chaves e códigos vencidos se acumulam** no banco até a limpeza automática (Fase 5).
 
 A agenda do painel não se atualiza sozinha: é preciso recarregar.

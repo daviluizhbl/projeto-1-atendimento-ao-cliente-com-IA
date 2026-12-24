@@ -72,6 +72,8 @@ Dockerfile de produção, guia de deploy, runbook de incidentes (IA caiu, fila t
 
 O checklist inclui conferir `TRUSTED_PROXY_COUNT` contra o proxy real. Errado, ele falha calado: para menos, um visitante tranca o login de todos; para mais, qualquer um forja o próprio endereço.
 
+O proxy também precisa limitar pedidos por endereço. Os limites do app protegem senha, telefone e custo, não a máquina: em uma medição, 200 conexões insistindo sem parar, mesmo em uma rota que não existe, deixaram o painel até 6 segundos mais lento.
+
 O worker sobe junto: hoje ele roda com `tsx`, que é dependência de desenvolvimento, e precisa entrar no build. O Redis de produção precisa de `maxmemory-policy noeviction`, exigência do BullMQ.
 
 ## O MVP está pronto quando
