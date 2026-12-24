@@ -1,9 +1,10 @@
 import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
 import { withTenant } from "@/server/platform/db";
 import {
-  describeAppointment,
+  finishChange,
   lockAppointment,
   requireChangeable,
+  type Afterwards,
   type AppointmentSummary,
 } from "./appointments";
 import { loadBusiness } from "./business";
@@ -17,10 +18,11 @@ export interface AppointmentChange {
   actor: Actor;
   /** Lança se quem pede não pode mexer neste agendamento. */
   authorize: (appointment: { customerId: string; professionalId: string }) => void;
+  afterwards?: Afterwards;
 }
 
 export function cancelAppointment(
-  { tenantId, appointmentId, actor, authorize }: AppointmentChange,
+  { tenantId, appointmentId, actor, authorize, afterwards }: AppointmentChange,
   now = new Date(),
 ): Promise<AppointmentSummary> {
   return withTenant(tenantId, async (db) => {
@@ -50,6 +52,6 @@ export function cancelAppointment(
         after: { status: "cancelled" },
       });
     }
-    return describeAppointment(db, tenantId, appointmentId);
+    return finishChange(db, tenantId, appointmentId, afterwards);
   });
 }

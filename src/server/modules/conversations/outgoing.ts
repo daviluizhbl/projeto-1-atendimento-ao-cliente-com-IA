@@ -1,3 +1,4 @@
+import { clip } from "@/lib/plain-text";
 import type { Actor } from "@/server/modules/audit/record-audit";
 import { MAX_TEXT } from "@/server/modules/messaging/provider";
 import { findDestination, type Draft } from "@/server/modules/messaging/send-message";
@@ -32,7 +33,7 @@ export async function queueMessage(
       status: "queued",
       authorType: author.type,
       authorId: author.id,
-      body: text.slice(0, MAX_TEXT),
+      body: clip(text, MAX_TEXT),
       createdAt: now,
     },
     select: { id: true },
@@ -96,16 +97,12 @@ export async function composeMessage(
 
 export async function settleMessage(
   db: TenantDb,
-  { tenantId, payload: { messageId: id } }: QueuedMessage,
+  event: QueuedMessage,
   delivery: Delivery | null,
 ): Promise<void> {
-  if (!delivery) {
-    await db.message.updateMany({
-      where: { tenantId, id, status: "queued" },
-      data: { status: "failed", errorCode: "channel_off" },
-    });
-    return;
-  }
+  if (!delivery) return failMessage(db, event, { code: "channel_off" });
+  const { tenantId, payload } = event;
+  const { messageId: id } = payload;
   const { sentAt, externalId } = delivery;
   await db.message.update({
     where: { tenantId_id: { tenantId, id } },
@@ -118,31 +115,35 @@ export async function settleMessage(
   });
 }
 
-/** A resposta não chegou. Se quem respondia era o robô, alguém da equipe precisa ver. */
+/** A resposta não saiu ou não chegou. Se quem respondia era o robô, a equipe precisa ver. */
 export async function failMessage(
   db: TenantDb,
   { tenantId, payload: { messageId: id }, now }: QueuedMessage,
-  { code }: DeliveryFailure,
+  { code }: Pick<DeliveryFailure, "code">,
 ): Promise<void> {
   const { conversationId } = await db.message.findUniqueOrThrow({
     where: { tenantId_id: { tenantId, id } },
     select: { conversationId: true },
   });
-  await markFailed(db, tenantId, id, code);
   const conversation = await lockConversation(db, tenantId, conversationId);
-  if (conversation.status !== "automated") return;
+  const wasExpected = await markFailed(db, tenantId, id, code);
+  if (!wasExpected || conversation.status !== "automated") return;
   await handOver(db, conversation, { reason: "delivery_failed" }, now);
 }
 
-/** Vale para a resposta de uma conversa e para o aviso que entrou no histórico. */
+/**
+ * Vale para a resposta de uma conversa e para o aviso que entrou no histórico. Devolve falso
+ * se ninguém mais a esperava: já tinha falhado ou sido descartada.
+ */
 export async function markFailed(
   db: TenantDb,
   tenantId: string,
   id: string,
   errorCode: string,
-): Promise<void> {
-  await db.message.updateMany({
+): Promise<boolean> {
+  const { count } = await db.message.updateMany({
     where: { tenantId, id, status: { in: ["queued", "sent"] } },
     data: { status: "failed", errorCode },
   });
+  return count > 0;
 }

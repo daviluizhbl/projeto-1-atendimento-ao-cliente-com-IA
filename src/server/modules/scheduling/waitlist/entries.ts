@@ -84,6 +84,21 @@ export async function expireEntry(
   if (OPEN.includes(entry.status)) await closeEntry(db, entry, "expired", SYSTEM, now);
 }
 
+/** Quem não quer ou não pode mais ser avisado não tem o que esperar. Devolve se esperava. */
+export async function leaveWaitlists(
+  db: TenantDb,
+  { tenantId, customerId }: { tenantId: string; customerId: string },
+  actor: Actor,
+  now: Date,
+): Promise<boolean> {
+  const entries = await db.waitlistEntry.findMany({
+    where: { tenantId, customerId, status: { in: OPEN } },
+    ...IN_LINE,
+  });
+  await closeEntries(db, entries, "cancelled", actor, now);
+  return entries.length > 0;
+}
+
 /** Quem marcou por conta própria um horário que servia não está mais esperando. */
 export async function closeSatisfiedEntries(
   db: TenantDb,
@@ -108,12 +123,26 @@ export async function closeSatisfiedEntries(
       earliestAt: { lte: startsAt },
       latestAt: { gte: endsAt },
     },
-    // A mesma ordem de quem distribui as ofertas, para que uma não espere pela outra.
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    select: { id: true },
+    ...IN_LINE,
   });
-  for (const { id } of entries) {
+  await closeEntries(db, entries, "booked", SYSTEM, now);
+}
+
+/** A mesma ordem de quem distribui as ofertas, para que uma não espere pela outra. */
+const IN_LINE = {
+  orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }],
+  select: { tenantId: true, id: true },
+};
+
+async function closeEntries(
+  db: TenantDb,
+  entries: { tenantId: string; id: string }[],
+  status: "booked" | "cancelled",
+  actor: Actor,
+  now: Date,
+): Promise<void> {
+  for (const { tenantId, id } of entries) {
     const entry = await lockEntry(db, tenantId, id);
-    if (OPEN.includes(entry.status)) await closeEntry(db, entry, "booked", SYSTEM, now);
+    if (OPEN.includes(entry.status)) await closeEntry(db, entry, status, actor, now);
   }
 }

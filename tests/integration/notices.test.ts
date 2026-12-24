@@ -14,6 +14,7 @@ import {
   createOpenBusiness,
   type OpenBusinessFixture,
 } from "../support/fixtures";
+import { untilBlocking, untilQueuedFor } from "../support/locks";
 import { processEvents } from "../support/outbox";
 import {
   allowed,
@@ -23,6 +24,8 @@ import {
   newRequest,
   NOW,
   staffActor,
+  storedAppointments,
+  storedEvents,
 } from "../support/scheduling";
 import { deliver } from "../support/webhook";
 import { statusWebhook } from "../support/whatsapp";
@@ -162,6 +165,62 @@ describe("lembrete que pede confirmação", () => {
       status: "confirmed",
     });
     expect((await conversationOf(tenantId)).state).toEqual({});
+  });
+
+  it("a Meta avisa depois que ele não chegou: o horário não fica à espera de resposta", async () => {
+    const { tenantId, channel, appointmentId, statusNow } = await createAsked();
+    const [reminder] = await historyOf(tenantId);
+    const failed = { id: "wamid.1", status: "failed", key: reminder?.id, code: 131026 };
+    await deliver(statusWebhook(channel.externalId, failed));
+    await processEvents(tenantId, addMinutes(DAY_BEFORE, 1));
+    expect(await statusNow()).toBe("confirmed");
+    // Ninguém confirmou presença: a auditoria não pode dizer que sim.
+    const audit = await adminDb.auditLog.findMany({
+      where: { tenantId, entityId: appointmentId },
+      orderBy: { id: "asc" },
+    });
+    expect(audit.map(({ action, actorType }) => [action, actorType]).slice(-2)).toEqual([
+      ["attendance_requested", "system"],
+      ["attendance_request_failed", "system"],
+    ]);
+  });
+
+  it("mas, se outro lembrete já chegou, a pergunta dele continua valendo", async () => {
+    const { tenantId, channel, appointmentId, statusNow } = await createAsked();
+    await adminDb.reminder.create({
+      data: { tenantId, appointmentId, minutesBefore: 48 * 60, dueAt: NOW, status: "sent" },
+    });
+    const [reminder] = await historyOf(tenantId);
+    const failed = { id: "wamid.1", status: "failed", key: reminder?.id, code: 131026 };
+    await deliver(statusWebhook(channel.externalId, failed));
+    await processEvents(tenantId, addMinutes(DAY_BEFORE, 1));
+    expect(await statusNow()).toBe("pending_confirmation");
+  });
+
+  it("cancelar enquanto o worker anota o envio não trava nenhum dos dois", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, professional } = business;
+    const { id: appointmentId } = await bookFor(business);
+    const both: Promise<unknown>[] = [];
+    await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT app.lock_agenda(${professional.id}::uuid)`;
+      both.push(processEvents(tenantId, DAY_BEFORE));
+      await untilQueuedFor(professional.id);
+      const change = { tenantId, appointmentId, actor: staffActor(), authorize: allowed };
+      const cancelling = cancelAppointment(change, DAY_BEFORE);
+      both.push(cancelling);
+      // Pode terminar já, ou ficar atrás do worker: o que não pode é um esperar pelo outro.
+      await Promise.race([cancelling.catch(() => undefined), untilBlocking(tx, 2)]);
+    });
+    const outcomes = await Promise.allSettled(both);
+    expect(outcomes.map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await storedAppointments(tenantId)).toMatchObject([{ status: "cancelled" }]);
+    // O da véspera saiu na primeira tentativa; o outro ainda nem venceu.
+    const reminders = await storedEvents(tenantId, "reminder.due");
+    expect(reminders.map(({ status, attempts }) => [status, attempts]).sort()).toEqual([
+      ["done", 1],
+      ["pending", 0],
+    ]);
   });
 
   it("confirmar muda a situação, uma vez só, com auditoria", async () => {

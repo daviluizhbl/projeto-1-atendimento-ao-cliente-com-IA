@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ServiceUnavailableError } from "@/server/modules/catalog/service-offer";
+import { receiveMessage } from "@/server/modules/conversations/receive";
 import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { SlotUnavailableError } from "@/server/modules/scheduling/errors";
@@ -565,6 +566,40 @@ describe("responder à oferta", () => {
     });
     expect(await accepting).toMatchObject({ startsAt: offer.startsAt, status: "confirmed" });
   });
+
+  it.each(["quem aceita chega antes", "quem junta chega antes"])(
+    "aceitar enquanto dois cadastros viram um, e %s: marca para o que ficou, sem travar",
+    async (order) => {
+      const business = await createFullBusiness();
+      const { tenantId, channel, customer } = business;
+      const whatsappUserId = "BR.1";
+      const other = await createCustomer(tenantId, { phone: null, whatsappUserId });
+      const entryId = await join(business, { customer: { id: other.id } });
+      await business.reopen();
+      const offer = await pendingOfferOf(entryId);
+      const from = { phone: customer.phone, whatsappUserId };
+      const message = { externalId: "m1", from, profileName: null, quotedId: null, text: "Oi" };
+      const merge = () => receiveMessage(channel, { ...message, sentAt: NOW }, NOW);
+      const answer = () => accept(tenantId, offer.id);
+
+      const both: Promise<unknown>[] = [];
+      await adminDb.$transaction(async (tx) => {
+        // O primeiro para aqui, já com o cadastro na mão, e o segundo espera por ele.
+        const isAnswerFirst = order === "quem aceita chega antes";
+        await (isAnswerFirst
+          ? tx.$executeRaw`SELECT 1 FROM waitlist_entries WHERE id = ${entryId}::uuid FOR UPDATE`
+          : tx.$executeRaw`SELECT 1 FROM conversations WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`);
+        for (const start of isAnswerFirst ? [answer, merge] : [merge, answer]) {
+          both.push(start());
+          await untilBlocking(tx, both.length);
+        }
+      });
+      const outcomes = await Promise.allSettled(both);
+      expect(outcomes.map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(await entryOf(entryId)).toMatchObject({ customerId: customer.id, status: "booked" });
+      expect(await storedAppointments(tenantId)).toMatchObject([{ customerId: customer.id }]);
+    },
+  );
 
   it("recusar passa ao próximo, e quem recusou não recebe de novo nada que se sobreponha", async () => {
     const { tenantId, entryId, offer, nextId } = await createOffer();

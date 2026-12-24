@@ -15,10 +15,12 @@ import { NotFoundError } from "@/server/platform/errors";
 import {
   addMinutes,
   adminDb,
+  createCustomer,
   createOpenBusiness,
   uniquePhone,
   type OpenBusinessFixture,
 } from "../support/fixtures";
+import { untilBlocking } from "../support/locks";
 import {
   allowed,
   at,
@@ -340,6 +342,21 @@ describe("cliente do agendamento", () => {
     for (const customer of [{ id }, { id: crypto.randomUUID() }]) {
       expect(await failure(bookFor(business, { customer }))).toBeInstanceOf(NotFoundError);
     }
+  });
+
+  it("nem estar deixando de existir neste instante, porque virou outro cadastro", async () => {
+    const business = await createOpenBusiness();
+    const { id } = await createCustomer(business.tenantId);
+    let booking: Promise<unknown> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM customers WHERE id = ${id}::uuid FOR UPDATE`;
+      booking = failure(bookFor(business, { customer: { id } }));
+      await untilBlocking(tx);
+      const anonymous = { name: null, phone: null, anonymizedAt: NOW };
+      await tx.customer.update({ where: { id }, data: anonymous });
+    });
+    expect(await booking).toBeInstanceOf(NotFoundError);
+    expect(await storedAppointments(business.tenantId)).toEqual([]);
   });
 });
 

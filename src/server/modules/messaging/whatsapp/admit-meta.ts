@@ -3,7 +3,7 @@ import { sameSecret } from "@/server/platform/crypto";
 import { AppError } from "@/server/platform/errors";
 import { countUse, requireRoom } from "@/server/platform/http/rate-limit";
 import { readLimitedBody, type Arrival } from "@/server/platform/http/route";
-import { isSignedByMeta } from "./signature";
+import { isSignedByMeta, SIGNATURE } from "./signature";
 
 /**
  * Só conta quem erra: a Meta manda muito de poucos endereços, e recusar um aviso legítimo a
@@ -44,10 +44,9 @@ export async function admitNotification({ request, clientIp }: Arrival): Promise
   const { WHATSAPP_APP_SECRET: secret } = getEnv();
   if (!secret) throw new WebhookOffError();
   await requireRoom(INVALID_SIGNATURES, clientIp);
-  const body = await readLimitedBody(request, MAX_BODY_BYTES);
-  if (!isSignedByMeta(body, request.headers.get("x-hub-signature-256"), secret)) {
-    await countUse(INVALID_SIGNATURES, clientIp);
-    throw new NotFromMetaError();
-  }
-  return body;
+  const signature = request.headers.get("x-hub-signature-256") ?? "";
+  const body = SIGNATURE.test(signature) && (await readLimitedBody(request, MAX_BODY_BYTES));
+  if (body && isSignedByMeta(body, signature, secret)) return body;
+  await countUse(INVALID_SIGNATURES, clientIp);
+  throw new NotFromMetaError();
 }

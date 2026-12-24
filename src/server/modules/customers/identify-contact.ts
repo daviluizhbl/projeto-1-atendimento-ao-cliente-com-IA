@@ -16,6 +16,13 @@ export async function identifyContact(
   now: Date,
 ): Promise<string> {
   const findKnown = async () => {
+    // Se outro aviso está juntando estes cadastros, espera e lê o que ficou. NO KEY: quem
+    // remarca já segura o agendamento, e não pode ficar esperando por esta trava.
+    await db.$executeRaw`
+      SELECT 1 FROM customers
+      WHERE tenant_id = ${tenantId}::uuid
+        AND (phone = ${phone} OR whatsapp_user_id = ${whatsappUserId})
+      ORDER BY id FOR NO KEY UPDATE`;
     const known = await db.customer.findMany({
       where: {
         tenantId,

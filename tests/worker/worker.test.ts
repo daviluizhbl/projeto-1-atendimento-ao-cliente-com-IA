@@ -101,7 +101,7 @@ const notes = (): Note[] =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as Note);
 
-/** As entregas na visão do provedor, que descarta a chave repetida. */
+/** O que o provedor recebeu, com repetição, e quantas mensagens diferentes há nisso. */
 const deliveries = () => {
   const attempts = notes().flatMap(({ delivered }) => delivered ?? []);
   return { attempts, unique: new Set(attempts) };
@@ -193,7 +193,7 @@ describe("worker morto no meio", () => {
     expect(await remindersOf(tenantId)).toEqual([{ status: "sent", _count: 1 }]);
   });
 
-  it("depois de enviar: a repetição leva a mesma chave, e o provedor a descarta", async () => {
+  it("depois de enviar e antes de anotar: sai de novo, com a mesma chave", async () => {
     const tenantId = await createDueReminders(1);
     const victim = await spawnWorker({ hangsAt: "depois de enviar" });
     await waitUntilHung();
@@ -259,7 +259,7 @@ describe("worker morto no meio", () => {
     });
   });
 
-  it("várias vezes seguidas, em pontos quaisquer: tudo sai, e nada sai em dobro", async () => {
+  it("várias vezes seguidas: tudo sai, e só se repete o que estava saindo na hora", async () => {
     const count = 80;
     const tenantId = await createDueReminders(count);
     const interrupted = () =>
@@ -276,11 +276,16 @@ describe("worker morto no meio", () => {
 
     await spawnWorker();
     await waitUntilDone(tenantId);
-    expect(await adminDb.outboxEvent.count({ where: { tenantId, attempts: { gt: 1 } } })).not.toBe(
-      0,
-    );
     expect(await remindersOf(tenantId)).toEqual([{ status: "sent", _count: count }]);
-    expect(deliveries().unique.size).toBe(count);
+    const events = await adminDb.outboxEvent.findMany({ where: { tenantId } });
+    expect(events.some(({ attempts }) => attempts > 1)).toBe(true);
+    // Uma tentativa a mais só existe se um worker morreu com o evento na mão.
+    const { attempts: delivered } = deliveries();
+    const unexplained = events.filter(({ id, attempts }) => {
+      const times = delivered.filter((key) => key === id).length;
+      return times < 1 || times > attempts;
+    });
+    expect(unexplained).toEqual([]);
   });
 
   it("o mesmo evento derruba três workers, e o quarto ainda consegue pegá-lo", async () => {

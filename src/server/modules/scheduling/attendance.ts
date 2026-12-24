@@ -3,8 +3,8 @@ import { recordAudit, SYSTEM, type Actor } from "@/server/modules/audit/record-a
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { lockAgendas } from "./agenda-data";
 import {
-  describeAppointment,
   findAppointment,
+  finishChange,
   isActive,
   lockAppointment,
   type AppointmentSummary,
@@ -20,12 +20,25 @@ export async function awaitConfirmation(
 ): Promise<void> {
   const { status } = await lockWithAgenda(db, tenantId, appointmentId);
   if (status !== "confirmed") return;
-  await changeStatus(db, tenantId, appointmentId, SYSTEM, status, "pending_confirmation");
+  const after = "pending_confirmation";
+  await changeStatus(db, tenantId, appointmentId, SYSTEM, "attendance_requested", status, after);
+}
+
+/** A pergunta não chegou a ele: não há resposta a esperar. */
+export async function stopAwaiting(
+  db: TenantDb,
+  tenantId: string,
+  appointmentId: string,
+): Promise<void> {
+  const { status } = await lockWithAgenda(db, tenantId, appointmentId);
+  if (status !== "pending_confirmation") return;
+  const action = "attendance_request_failed";
+  await changeStatus(db, tenantId, appointmentId, SYSTEM, action, status, "confirmed");
 }
 
 /** O cliente respondeu que vem. Responder de novo não é erro. */
 export function confirmAttendance(
-  { tenantId, appointmentId, actor, authorize }: AppointmentChange,
+  { tenantId, appointmentId, actor, authorize, afterwards }: AppointmentChange,
   now = new Date(),
 ): Promise<AppointmentSummary> {
   return withTenant(tenantId, async (db) => {
@@ -34,9 +47,10 @@ export function confirmAttendance(
     const { status, startsAt } = appointment;
     if (!isActive(status) || startsAt <= now) throw new AppointmentNotActiveError();
     if (status !== "confirmed") {
-      await changeStatus(db, tenantId, appointmentId, actor, status, "confirmed");
+      const action = "attendance_confirmed";
+      await changeStatus(db, tenantId, appointmentId, actor, action, status, "confirmed");
     }
-    return describeAppointment(db, tenantId, appointmentId);
+    return finishChange(db, tenantId, appointmentId, afterwards);
   });
 }
 
@@ -52,6 +66,7 @@ async function changeStatus(
   tenantId: string,
   id: string,
   actor: Actor,
+  action: string,
   before: AppointmentStatus,
   after: AppointmentStatus,
 ): Promise<void> {
@@ -62,7 +77,7 @@ async function changeStatus(
   await recordAudit(db, tenantId, actor, {
     entityType: "appointment",
     entityId: id,
-    action: after === "confirmed" ? "attendance_confirmed" : "attendance_requested",
+    action,
     before: { status: before },
     after: { status: after },
   });

@@ -33,24 +33,25 @@ export const isCommand = (command: Command, line: string): boolean =>
 export const isMenuWord = (line: string): boolean => plain(line) === "menu";
 
 const FILLER =
-  "por favor|pfv?|obrigad[oa]|obg|valeu|ok|ta|claro|isso|beleza|oi|ola|bom dia|boa tarde|boa noite";
+  "por favor|pfv?|(?:muito )?obrigad[oa]|obg|valeu|ok|ta|claro|isso|beleza|oi|ola|bom dia|boa tarde|boa noite";
 const YES =
   "s+i+m+|s|ss|confirmo|confirmad[oa]|confirma|pode confirmar|isso mesmo|com certeza|pode sim";
-const NO = [
-  "n|nn|nao|negativo|agora nao|melhor nao|infelizmente nao|nao obrigad[oa]",
-  "nao (?:quero|posso|vou|consigo|da|vai dar)(?: mais)?(?: poder)?(?: ir)?",
-].join("|");
+const NO = "n|nn|nao|negativo|agora nao|melhor nao|infelizmente nao";
+const UNABLE = "nao (?:quero|posso|vou|consigo|da|vai dar)(?: mais)?(?: poder)?(?: ir)?";
 
 /** O que também é um "sim" claro, conforme o que se perguntou. */
 const YES_TO: Record<Pending["kind"], string> = {
   book: "pode (?:marcar|agendar)",
   reschedule: "pode (?:remarcar|trocar|mudar)",
   cancel: "pode cancelar",
-  attendance:
-    "vou|vou sim|irei|estarei (?:ai|la)|podem? contar(?: comigo)?|confirmo (?:a )?presenca",
+  attendance: "vou|irei|estarei (?:ai|la)|podem? contar(?: comigo)?|confirmo (?:a )?presenca",
   offer: "quero|eu quero|aceito|eu aceito|fico com (?:ele|ela|o horario|a vaga)",
 };
 
+/**
+ * Cada frase só pode se dividir de um jeito nos pedaços acima: com "vou", "sim" e "vou sim" na
+ * mesma lista, o tempo dobraria a cada repetição, e uma mensagem prenderia o worker por horas.
+ */
 const answer = (accepted: string, alsoAfter = ""): RegExp =>
   new RegExp(`^(?:(?:${FILLER}) )*(?:${accepted})(?: (?:${accepted}|${FILLER}${alsoAfter}))*$`);
 
@@ -59,9 +60,15 @@ const answer = (accepted: string, alsoAfter = ""): RegExp =>
  * Quem respondeu assim é perguntado de novo.
  */
 export function readAnswer(line: string, kind: Pending["kind"]): "yes" | "no" | null {
-  if (matches(answer(`${YES}|${YES_TO[kind]}`, "|quero"), line)) return "yes";
-  return matches(answer(NO), line) ? "no" : null;
+  const yes = answer(`${YES}|${YES_TO[kind]}`, kind === "offer" ? "" : "|quero");
+  if (matches(yes, line)) return "yes";
+  // "Não vou poder ir", para quem perguntou se é para cancelar, quer dizer o contrário.
+  return matches(answer(kind === "cancel" ? NO : `${NO}|${UNABLE}`), line) ? "no" : null;
 }
+
+/** "Não, obrigado" encerra o assunto. "Não posso, obrigado" é outra coisa. */
+export const isNoThanks = (text: string): boolean =>
+  matches(answer(NO), text) && matches(/\b(?:obrigad[oa]|obg|valeu)\b/, text);
 
 const repeated = (words: string): RegExp => new RegExp(`^(?:(?:${words})(?: |$))*$`);
 const GREETING = repeated(
@@ -96,7 +103,7 @@ const TOPICS: Record<Topic, { exact: RegExp; loose: RegExp }> = {
       `${WANT}(?:mudar|trocar|alterar)(?: de)?${THING}`,
     ),
     loose:
-      /\b(?:remarc\w+|reagend\w+|adiar)\b|\b(?:mudar|trocar|alterar)\b.*\b(?:horario|dia|hora|data|consulta)\b/,
+      /\b(?:remarc\w+|reagend\w+|adiar)\b|\b(?:mudar|trocar|alterar)\b.{0,60}\b(?:horario|dia|hora|data|consulta)\b/,
   },
   cancel: {
     exact: whole(`${WANT}(?:cancelar|desmarcar)(?:${THING})?`),

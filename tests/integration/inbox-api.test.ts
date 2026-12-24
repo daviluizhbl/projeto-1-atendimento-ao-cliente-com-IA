@@ -345,6 +345,7 @@ describe("devolver e encerrar", () => {
       from: { phone: chat.phone, whatsappUserId: null },
       profileName: "Bia",
       sentAt: addMinutes(now, -2 * 24 * 60),
+      quotedId: null,
       text: "estou com dor desde ontem",
     };
     await receiveMessage(business.channel, late, now);

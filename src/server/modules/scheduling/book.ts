@@ -5,9 +5,10 @@ import type { TenantDb } from "@/server/platform/db";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import {
   createAppointment,
-  describeAppointment,
+  finishChange,
   requireFewUpcoming,
   rulesFor,
+  type Afterwards,
   type AppointmentSummary,
 } from "./appointments";
 import { publishChange } from "./change-notice";
@@ -26,6 +27,7 @@ export interface Booking {
   customer: CustomerChoice;
   /** O preço que a pessoa viu antes de confirmar. Se já for outro, não marca. */
   expectedPriceCents?: number;
+  afterwards?: Afterwards;
 }
 
 /** Marca um horário. Com a mesma chave, repetir o pedido devolve o mesmo agendamento. */
@@ -39,7 +41,7 @@ export function bookAppointment(
   return claimSlot(tenantId, wish, now, async (db) => {
     const request = { serviceId, professionalId, startsAt, customer };
     const id = await runOnce(db, { tenantId, ...key, request }, now, () => book(db, booking, now));
-    return describeAppointment(db, tenantId, id);
+    return finishChange(db, tenantId, id, booking.afterwards);
   });
 }
 

@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/webhooks/whatsapp/route";
+import { receiveMessage } from "@/server/modules/conversations/receive";
+import type { Contact } from "@/server/modules/messaging/provider";
 import { INVALID_SIGNATURES } from "@/server/modules/messaging/whatsapp/admit-meta";
+import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
 import {
   addMinutes,
   adminDb,
@@ -10,9 +13,23 @@ import {
   uniquePhone,
 } from "../support/fixtures";
 import { uniqueIp } from "../support/http";
-import { at, bookFor, storedEvents } from "../support/scheduling";
+import { untilBlocking, untilQueuedFor } from "../support/locks";
+import { processEvents } from "../support/outbox";
+import {
+  allowed,
+  at,
+  bookFor,
+  newRequest,
+  NOW,
+  staffActor,
+  storedAppointments,
+  storedEvents,
+} from "../support/scheduling";
 import { deliver } from "../support/webhook";
 import { inboundWebhook } from "../support/whatsapp";
+
+// Continua fazendo o que faz. Um teste o interrompe, como o banco faria.
+vi.mock("@/server/modules/conversations/receive", { spy: true });
 
 /** Do jeito que a Meta manda: só números. */
 const digits = (phone: string): string => phone.slice(1);
@@ -145,6 +162,23 @@ describe("mensagem de cliente", () => {
     expect(await storedMessages(tenantId)).toMatchObject([{ body: "Oi" }]);
   });
 
+  it("uma que o banco não guardou: pede o aviso de novo, sem perder nem dobrar as outras", async () => {
+    const { tenantId, channel } = await createOpenBusiness();
+    const phone = digits(uniquePhone());
+    const texts = ["primeira", "segunda", "terceira"];
+    const notification = inboundWebhook(
+      channel.externalId,
+      ...texts.map((text) => ({ phone, text })),
+    );
+    const bodies = async () => (await storedMessages(tenantId)).map(({ body }) => body).sort();
+
+    vi.mocked(receiveMessage).mockRejectedValueOnce(new Error("o banco caiu"));
+    expect((await deliver(notification)).status).toBe(500);
+    expect(await bodies()).toEqual(["segunda", "terceira"]);
+    expect((await deliver(notification)).status).toBe(200);
+    expect(await bodies()).toEqual([...texts].sort());
+  });
+
   it("escrita em um relógio adiantado, vale a hora em que chegou", async () => {
     const { tenantId, channel } = await createOpenBusiness();
     const ahead = addMinutes(new Date(), 60);
@@ -210,8 +244,12 @@ describe("quem pode mandar avisos", () => {
     expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([200]));
   });
 
-  it("não lê um corpo maior do que a Meta manda", async () => {
-    expect((await deliver("x".repeat(5 * 1024 * 1024))).status).toBe(413);
+  it("não lê um corpo maior do que a Meta manda, nem o de quem nem tentou assinar", async () => {
+    const huge = "x".repeat(5 * 1024 * 1024);
+    expect((await deliver(huge)).status).toBe(413);
+    for (const signature of [null, "", "sha1=abc", `sha256=${"0".repeat(63)}g`]) {
+      expect((await deliver(huge, { signature })).status).toBe(401);
+    }
   });
 
   it.each([
@@ -298,7 +336,10 @@ describe("reconhecer quem escreveu", () => {
     const theirs = { where: { tenantId, customerId: customer.id } };
     const appointments = await adminDb.appointment.findMany({ ...theirs, orderBy: { id: "asc" } });
     expect(appointments.map(({ id }) => id)).toEqual([byPhone.id, byId.id]);
-    expect(await adminDb.waitlistEntry.findMany(theirs)).toMatchObject([{ id: entryId }]);
+    // Ela pediu para não receber avisos: sem poder avisar, não há o que esperar.
+    expect(await adminDb.waitlistEntry.findMany(theirs)).toMatchObject([
+      { id: entryId, status: "cancelled" },
+    ]);
     expect(await adminDb.conversation.count(theirs)).toBe(1);
     expect(await storedMessages(tenantId)).toMatchObject([{ body: "Oi" }, { body: "Sou eu" }]);
     expect(await adminDb.customer.findUnique({ where: { id: other.id } })).toMatchObject({
@@ -327,6 +368,154 @@ describe("reconhecer quem escreveu", () => {
     // Quem esperava por uma pessoa continua esperando.
     expect(open).toMatchObject([{ customerId: customer.id, status: "waiting_human" }]);
     expect(open[0]?.messages).toHaveLength(3);
+  });
+
+  it("o resumo foi para quem só tinha o ID, e o sim chega com o telefone: marca", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, channel, customer } = business;
+    const { phone } = customer;
+    const whatsappUserId = "BR.888";
+    const say = async (from: Contact, minute: number, text: string) => {
+      const now = addMinutes(NOW, minute);
+      const externalId = `wamid.${randomUUID()}`;
+      await receiveMessage(
+        channel,
+        { externalId, from, profileName: null, sentAt: now, quotedId: null, text },
+        now,
+      );
+      return JSON.stringify(await processEvents(tenantId, addMinutes(now, 1)));
+    };
+    await say({ phone, whatsappUserId: null }, 0, "oi");
+    expect(await say({ phone: null, whatsappUserId }, 5, "agendar\nquinta às 10h")).toContain(
+      "Posso marcar?",
+    );
+    expect(await say({ phone, whatsappUserId }, 10, "sim")).toContain("Marcado:");
+    expect(await storedAppointments(tenantId)).toMatchObject([
+      { customerId: customer.id, startsAt: at("10:00") },
+    ]);
+  });
+
+  it("os cadastros viraram um enquanto o sim era gravado: marca uma vez, para o que ficou", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, channel, customer, professional } = business;
+    const whatsappUserId = "BR.888";
+    const write = (from: Contact, minute: number, text: string) => {
+      const now = addMinutes(NOW, minute);
+      const externalId = `wamid.${randomUUID()}`;
+      const message = { externalId, from, profileName: null, sentAt: now, quotedId: null, text };
+      return receiveMessage(channel, message, now);
+    };
+    const work = (minute: number) => processEvents(tenantId, addMinutes(NOW, minute));
+
+    await write({ phone: null, whatsappUserId }, 0, "agendar\nquinta às 10h");
+    expect(JSON.stringify(await work(1))).toContain("Posso marcar?");
+    await write({ phone: null, whatsappUserId }, 2, "sim");
+    const working = await adminDb.$transaction(async (tx) => {
+      // O turno já leu a conversa e espera a agenda para marcar.
+      await tx.$executeRaw`SELECT app.lock_agenda(${professional.id}::uuid)`;
+      const interrupted = work(3);
+      await untilQueuedFor(professional.id);
+      await write({ phone: customer.phone, whatsappUserId }, 4, "👍");
+      return { interrupted };
+    });
+    const replies = [...(await working.interrupted), ...(await work(5))];
+    expect(JSON.stringify(replies).match(/Marcado:/g)).toHaveLength(1);
+    expect(await storedAppointments(tenantId)).toMatchObject([{ customerId: customer.id }]);
+  });
+
+  it("escrever enquanto os cadastros viram um: a mensagem vai para o que ficou", async () => {
+    const { tenantId, channel, customer } = await createOpenBusiness();
+    const phone = digits(customer.phone ?? "");
+    const userId = "BR.999";
+    await deliver(inboundWebhook(channel.externalId, { phone }));
+    await deliver(inboundWebhook(channel.externalId, { userId }));
+
+    const answers: ReturnType<typeof deliver>[] = [];
+    await adminDb.$transaction(async (tx) => {
+      // Quem junta para aqui, com os cadastros e as conversas já na mão.
+      await tx.$executeRaw`SELECT 1 FROM messages WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      for (const sender of [{ phone, userId }, { userId }]) {
+        answers.push(deliver(inboundWebhook(channel.externalId, sender)));
+        await untilBlocking(tx, answers.length);
+      }
+    });
+    expect((await Promise.all(answers)).map(({ status }) => status)).toEqual([200, 200]);
+    const open = await adminDb.conversation.findMany({
+      where: { tenantId, status: { not: "closed" } },
+      include: { messages: true },
+    });
+    expect(open).toMatchObject([{ customerId: customer.id }]);
+    expect(open[0]?.messages).toHaveLength(4);
+  });
+
+  it("o telefone por um aviso e o ID por outro, no mesmo instante: um cadastro só, sem erro", async () => {
+    const { tenantId, channel, customer } = await createOpenBusiness();
+    const phone = digits(customer.phone ?? "");
+    const userId = "BR.999";
+    let arriving: ReturnType<typeof deliver> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      // O outro aviso está cadastrando o ID, e este ainda não o vê.
+      await tx.customer.create({ data: { tenantId, whatsappUserId: userId } });
+      arriving = deliver(inboundWebhook(channel.externalId, { phone, userId }));
+      await untilBlocking(tx);
+    });
+    expect((await arriving)?.status).toBe(200);
+    expect(await storedCustomers(tenantId)).toMatchObject([
+      { id: customer.id, phone: customer.phone, whatsappUserId: userId },
+    ]);
+    expect(await storedMessages(tenantId)).toHaveLength(1);
+  });
+
+  it("juntar os cadastros enquanto o robô grava uma resposta não trava os dois", async () => {
+    const { tenantId, channel, customer } = await createOpenBusiness();
+    const phone = digits(customer.phone ?? "");
+    const userId = "BR.999";
+    await deliver(inboundWebhook(channel.externalId, { phone }));
+    await deliver(inboundWebhook(channel.externalId, { userId }));
+    const conversations = await storedConversations(tenantId);
+
+    let merging: ReturnType<typeof deliver> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      // Assim quem descobriria o impasse é quem está juntando.
+      await tx.$executeRaw`SET LOCAL deadlock_timeout = '10s'`;
+      await tx.$executeRaw`SELECT 1 FROM conversations WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      merging = deliver(inboundWebhook(channel.externalId, { phone, userId }));
+      await untilBlocking(tx);
+      await tx.message.updateMany({ where: { tenantId }, data: { handledAt: new Date() } });
+    });
+    expect((await merging)?.status).toBe(200);
+    expect(conversations).toHaveLength(2);
+    expect(
+      await adminDb.conversation.count({ where: { tenantId, status: { not: "closed" } } }),
+    ).toBe(1);
+  });
+
+  it("remarcar enquanto os cadastros viram um não trava nenhum dos dois", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, channel, customer } = business;
+    const userId = "BR.999";
+    const { id } = await createCustomer(tenantId, { phone: null, whatsappUserId: userId });
+    const { id: appointmentId } = await bookFor(business, { customer: { id } });
+
+    let moving: Promise<unknown> | undefined;
+    let merging: ReturnType<typeof deliver> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      // Quem remarca para aqui, com o agendamento antigo na mão e o novo por gravar.
+      await tx.$executeRaw`SELECT 1 FROM reminders WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      const change = { tenantId, appointmentId, actor: staffActor(), authorize: allowed };
+      const wish = { ...change, source: "panel" as const, startsAt: at("15:00") };
+      moving = rescheduleAppointment(wish, newRequest(), NOW).catch((error: unknown) => error);
+      await untilBlocking(tx);
+      const phone = digits(customer.phone ?? "");
+      merging = deliver(inboundWebhook(channel.externalId, { phone, userId }));
+      await untilBlocking(tx, 2);
+    });
+    expect(await moving).toMatchObject({ startsAt: at("15:00") });
+    expect((await merging)?.status).toBe(200);
+    expect(await storedAppointments(tenantId)).toMatchObject([
+      { customerId: customer.id, status: "rescheduled" },
+      { customerId: customer.id, status: "confirmed" },
+    ]);
   });
 
   it("o mesmo ID com um telefone novo é a mesma pessoa, e a resposta vai para o novo", async () => {

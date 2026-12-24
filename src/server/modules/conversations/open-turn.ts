@@ -12,6 +12,8 @@ export type Turn = NonNullable<Awaited<ReturnType<typeof openTurn>>>;
 export interface Line {
   text: string;
   writtenAt: Date;
+  /** O que ela responde: a mensagem citada ou, sem citar nenhuma, a última que tinha chegado. */
+  answering: { id: string; sentAt: Date | null } | null;
 }
 
 /** Tudo o que é preciso para responder ao que o cliente escreveu, ou nulo se não há nada novo. */
@@ -21,7 +23,7 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     const unread = await db.message.findMany({
       where: { ...mine, direction: "inbound", handledAt: null },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true, body: true, createdAt: true },
+      select: { id: true, body: true, createdAt: true, quotedId: true },
     });
     const last = unread.at(-1);
     if (!last) return null;
@@ -45,6 +47,10 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
         orderBy: { sentAt: "desc" },
         select: { id: true, sentAt: true },
       }),
+      quoted: await db.message.findMany({
+        where: { tenantId, externalId: { in: unread.flatMap(({ quotedId }) => quotedId ?? []) } },
+        select: { id: true, sentAt: true, externalId: true },
+      }),
       recentReplies: await db.message.count({
         where: { ...sent, authorType: "system", createdAt: { gt: subHours(now, 1) } },
       }),
@@ -52,7 +58,7 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
   });
   if (!found) return null;
 
-  const { conversation, unread, last } = found;
+  const { conversation, unread, last, lastRead, quoted } = found;
   const catalog = await describeCatalog(tenantId);
   const desk: Desk = {
     tenantId,
@@ -60,7 +66,11 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     catalog,
     now,
   };
-  const lines = unread.flatMap(linesOf);
+  const lines = unread.flatMap(({ body, createdAt, quotedId }) => {
+    const cited = quoted.find(({ externalId }) => externalId === quotedId) ?? null;
+    const answering = quotedId === null ? lastRead : cited;
+    return linesOf(body).map((text): Line => ({ text, writtenAt: createdAt, answering }));
+  });
   const writtenAt = last.createdAt;
   const state = readState(conversation.state);
   // Quem some por horas e volta recomeça. A pergunta tem o prazo dela, que pode ser outro.
@@ -89,8 +99,8 @@ const MARKER = /^\[[^\]\n]{1,20}\]\s*/;
 
 export const textOf = (body: string | null): string => (body ?? "").replace(MARKER, "").trim();
 
-const linesOf = ({ body, createdAt }: { body: string | null; createdAt: Date }): Line[] =>
+const linesOf = (body: string | null): string[] =>
   textOf(body)
     .split("\n")
-    .map((line) => ({ text: line.trim(), writtenAt: createdAt }))
-    .filter(({ text }) => text !== "");
+    .map((line) => line.trim())
+    .filter((line) => line !== "");

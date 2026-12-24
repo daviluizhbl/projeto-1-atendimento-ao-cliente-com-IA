@@ -1,6 +1,11 @@
 import { recordAudit } from "@/server/modules/audit/record-audit";
-import { closeEntry, lockEntry, OPEN } from "@/server/modules/scheduling/waitlist/entries";
-import { withTenant, type TenantDb } from "@/server/platform/db";
+import { leaveWaitlists } from "@/server/modules/scheduling/waitlist/entries";
+import type { TenantDb } from "@/server/platform/db";
+
+interface CustomerRef {
+  tenantId: string;
+  customerId: string;
+}
 
 /**
  * O cliente não quer mais receber o que o negócio manda por conta própria: lembrete, vaga e
@@ -9,37 +14,24 @@ import { withTenant, type TenantDb } from "@/server/platform/db";
  *
  * Devolve se ela também saiu da lista de espera: sem poder avisar, não há o que esperar.
  */
-export function optOut(
-  tenantId: string,
-  customerId: string,
-  now = new Date(),
+export async function optOut(
+  db: TenantDb,
+  customer: CustomerRef,
+  now: Date,
 ): Promise<{ leftWaitlist: boolean }> {
-  return withTenant(tenantId, async (db) => {
-    const actor = { type: "customer", id: customerId } as const;
-    await setOptOut(db, tenantId, customerId, now);
-    const entries = await db.waitlistEntry.findMany({
-      where: { tenantId, customerId, status: { in: OPEN } },
-      // A mesma ordem de quem distribui as ofertas, para que uma não espere pela outra.
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-      select: { id: true },
-    });
-    for (const { id } of entries) {
-      const entry = await lockEntry(db, tenantId, id);
-      if (OPEN.includes(entry.status)) await closeEntry(db, entry, "cancelled", actor, now);
-    }
-    return { leftWaitlist: entries.length > 0 };
-  });
+  await setOptOut(db, customer, now);
+  const actor = { type: "customer", id: customer.customerId } as const;
+  return { leftWaitlist: await leaveWaitlists(db, customer, actor, now) };
 }
 
 /** O cliente voltou a querer os avisos. */
-export const optIn = (tenantId: string, customerId: string): Promise<void> =>
-  withTenant(tenantId, (db) => setOptOut(db, tenantId, customerId, null));
+export const optIn = (db: TenantDb, customer: CustomerRef): Promise<void> =>
+  setOptOut(db, customer, null);
 
 /** Pedir de novo não muda nada nem repete a auditoria. */
 async function setOptOut(
   db: TenantDb,
-  tenantId: string,
-  customerId: string,
+  { tenantId, customerId }: CustomerRef,
   optedOutAt: Date | null,
 ): Promise<void> {
   const { count } = await db.customer.updateMany({

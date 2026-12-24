@@ -79,8 +79,9 @@ export function createHandlers(interpret: Interpret | null): EventHandlers {
     },
     "delivery.failed": {
       finish: async (db, event) => {
-        await markFailed(db, event.tenantId, event.payload.eventId, event.payload.code);
+        // Nesta ordem: desfazer trava agenda e conversa, e a mensagem vem depois delas.
         await undoDelivery(db, event, handlers);
+        await markFailed(db, event.tenantId, event.payload.eventId, event.payload.code);
       },
     },
   };

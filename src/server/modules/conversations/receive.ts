@@ -3,16 +3,37 @@ import { identifyContact } from "@/server/modules/customers/identify-contact";
 import type { InboundMessage } from "@/server/modules/messaging/provider";
 import { publish } from "@/server/modules/outbox/events";
 import { withTenant } from "@/server/platform/db";
+import { postgresErrorCode } from "@/server/platform/db/errors";
 import { lockOpenConversation } from "./open-conversation";
 
-/**
- * Guarda uma mensagem de cliente e pede a resposta, na mesma transação: ou ficam as duas
- * coisas, ou nenhuma. O provedor repete avisos, e o mesmo ID nunca entra duas vezes.
- */
+const UNIQUE_VIOLATION = "23505";
+
+interface Channel {
+  id: string;
+  tenantId: string;
+}
+
+/** Guarda uma mensagem de cliente. O provedor repete avisos: o mesmo ID nunca entra duas vezes. */
 export async function receiveMessage(
-  { id: channelId, tenantId }: { id: string; tenantId: string },
-  { externalId, from, profileName, sentAt, text }: InboundMessage,
+  channel: Channel,
+  message: InboundMessage,
   now = new Date(),
+): Promise<void> {
+  try {
+    await store(channel, message, now);
+  } catch (error) {
+    // A mesma pessoa em dois avisos ao mesmo tempo, um com o telefone e outro só com o ID. Quem
+    // perde a disputa tenta de novo: agora vê o outro cadastro, e junta os dois.
+    if (postgresErrorCode(error) !== UNIQUE_VIOLATION) throw error;
+    await store(channel, message, now);
+  }
+}
+
+/** A mensagem e o pedido de resposta, na mesma transação: ou ficam as duas coisas, ou nenhuma. */
+async function store(
+  { id: channelId, tenantId }: Channel,
+  { externalId, from, profileName, sentAt, quotedId, text }: InboundMessage,
+  now: Date,
 ): Promise<void> {
   await withTenant(tenantId, async (db) => {
     const known = await db.message.count({ where: { tenantId, externalId } });
@@ -31,6 +52,7 @@ export async function receiveMessage(
         authorType: "customer",
         body: text,
         externalId,
+        quotedId,
         createdAt,
       },
       // A mesma mensagem, recebida duas vezes ao mesmo tempo.

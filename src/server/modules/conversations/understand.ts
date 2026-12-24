@@ -140,9 +140,10 @@ function planFrom(
   goal: Goal,
   { service_name, professional_name, date, time }: Interpretation["entities"],
 ): Plan {
-  const base = continueOrRestart(goal, current);
-  const service = service_name && findByName(catalog.services, service_name);
-  const plan: Plan = { ...base, ...(service && { serviceId: service.id }) };
+  const plan: Plan = {
+    ...continueOrRestart(goal, current),
+    ...(service_name && { serviceId: findByName(catalog.services, service_name)?.id }),
+  };
   return {
     ...plan,
     ...(professional_name && {

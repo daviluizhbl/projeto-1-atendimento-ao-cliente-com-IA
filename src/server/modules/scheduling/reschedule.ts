@@ -4,8 +4,8 @@ import { withTenant, type TenantDb } from "@/server/platform/db";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import {
   createAppointment,
-  describeAppointment,
   findAppointment,
+  finishChange,
   lockAppointment,
   requireChangeable,
   rulesFor,
@@ -50,7 +50,7 @@ export async function rescheduleAppointment(
     const id = await runOnce(db, { tenantId, ...key, request }, now, () =>
       move(db, change, wish, current.professionalId, now),
     );
-    return describeAppointment(db, tenantId, id);
+    return finishChange(db, tenantId, id, change.afterwards);
   });
 }
 

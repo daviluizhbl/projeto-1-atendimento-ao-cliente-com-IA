@@ -51,6 +51,8 @@ export interface InboundMessage {
   /** O nome que a pessoa usa no WhatsApp. */
   profileName: string | null;
   sentAt: Date;
+  /** O `externalId` da mensagem que a pessoa citou ao responder. */
+  quotedId: string | null;
   /** O que não é texto chega como marcador: "[áudio]" ou "[imagem] a legenda". */
   text: string;
 }

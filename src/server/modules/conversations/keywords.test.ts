@@ -3,6 +3,7 @@ import {
   guessTopic,
   isAnyone,
   isCommand,
+  isNoThanks,
   readAnswer,
   readCourtesy,
   readNumber,
@@ -17,7 +18,15 @@ const KINDS: Pending["kind"][] = ["book", "reschedule", "cancel", "attendance", 
 describe("sim e não", () => {
   it.each([
     ...["sim", "Sim!", "SIM", "s", "siiim", "sim, por favor", "Sim, obrigada", "sim quero"],
-    ...["confirmo", "Confirmado.", "pode confirmar", "isso mesmo", "ok, confirmo", "Bom dia, sim"],
+    ...[
+      "sim, muito obrigada",
+      "confirmo",
+      "Confirmado.",
+      "pode confirmar",
+      "isso mesmo",
+      "ok, confirmo",
+      "Bom dia, sim",
+    ],
   ])("%s é sim a qualquer pergunta", (text) => {
     expect(KINDS.map((kind) => readAnswer(text, kind))).toEqual(KINDS.map(() => "yes"));
   });
@@ -36,10 +45,32 @@ describe("sim e não", () => {
     );
   });
 
-  it.each(["não", "Nao!", "n", "não, obrigado", "agora não", "não vou poder ir", "não posso"])(
+  it.each(["não", "Nao!", "n", "não, obrigado", "não, muito obrigada", "agora não"])(
     "%s é não",
     (text) => {
       expect(KINDS.map((kind) => readAnswer(text, kind))).toEqual(KINDS.map(() => "no"));
+    },
+  );
+
+  it.each([
+    ["não, obrigado", true],
+    ["Não, muito obrigada!", true],
+    ["agora não, valeu", true],
+    // Só o "não" pode ser resposta a alguma coisa, e "não posso" é um aviso.
+    ["não", false],
+    ["obrigada", false],
+    ["não posso, obrigada", false],
+    ["sim, obrigada", false],
+  ])("%s encerra o assunto: %s", (text, ends) => {
+    expect(isNoThanks(text)).toBe(ends);
+  });
+
+  it.each(["não vou poder ir", "não posso", "não quero mais"])(
+    "%s é não, menos a quem perguntou se é para cancelar: aí pode ser o contrário",
+    (text) => {
+      expect(KINDS.map((kind) => readAnswer(text, kind))).toEqual(
+        KINDS.map((kind) => (kind === "cancel" ? null : "no")),
+      );
     },
   );
 
@@ -52,6 +83,21 @@ describe("sim e não", () => {
   ])("%s não é resposta", (text) => {
     expect(KINDS.map((kind) => readAnswer(text, kind))).toEqual(KINDS.map(() => null));
   });
+});
+
+it("uma frase repetida para confundir não prende o worker", () => {
+  const phrases = ["não obrigado", "vou sim", "quero", "sim", "ok", "oi", "tudo bem", "um", "ha"];
+  const startedAt = performance.now();
+  for (const phrase of phrases) {
+    // O "x" do fim obriga a tentar todas as maneiras de dividir a frase.
+    const text = `${`${phrase} `.repeat(27)}x`;
+    for (const kind of KINDS) expect(readAnswer(text, kind)).toBeNull();
+    expect([readCourtesy(text), readTopic(text), isCommand("human", text)]).toEqual([
+      ...[null, null, false],
+    ]);
+  }
+  expect(guessTopic("mudar ".repeat(20_000))).toBeNull();
+  expect(performance.now() - startedAt).toBeLessThan(500);
 });
 
 describe("comandos", () => {

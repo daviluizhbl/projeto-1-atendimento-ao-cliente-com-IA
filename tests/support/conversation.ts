@@ -35,15 +35,17 @@ export function startChat(
     );
   };
 
+  const send = async (text: string, quotedId: string | null = null): Promise<void> => {
+    now = addSeconds(now, 5);
+    const from = { phone, whatsappUserId: null };
+    const externalId = `wamid.${randomUUID()}`;
+    const message = { externalId, from, profileName: "Bia", sentAt: now, quotedId, text };
+    await receiveMessage(channel, message, now);
+  };
+
   /** Escreve sem esperar resposta: ela sai na próxima vez que o worker trabalhar. */
   const write = async (...texts: string[]): Promise<void> => {
-    for (const text of texts) {
-      now = addSeconds(now, 5);
-      const from = { phone, whatsappUserId: null };
-      const externalId = `wamid.${randomUUID()}`;
-      const message = { externalId, from, profileName: "Bia", sentAt: now, text };
-      await receiveMessage(channel, message, now);
-    }
+    for (const text of texts) await send(text);
   };
 
   return {
@@ -55,6 +57,11 @@ export function startChat(
     /** Escreve e devolve as respostas, juntas. */
     async say(...texts: string[]): Promise<string> {
       await write(...texts);
+      return (await receive()).join("\n---\n");
+    },
+    /** O mesmo, citando uma mensagem, como quem a arrasta para o lado no WhatsApp. */
+    async replyTo(quotedId: string | null, text: string): Promise<string> {
+      await send(text, quotedId);
       return (await receive()).join("\n---\n");
     },
     /** A conversa mais recente desta pessoa, como está no banco. */

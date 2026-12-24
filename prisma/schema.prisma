@@ -694,6 +694,8 @@ model Message {
   /// ID da mensagem no provedor. Único: é o que descarta webhook repetido. O da Meta traz o
   /// telefone do cliente codificado: não vai para log nem para a fila.
   externalId     String?          @map("external_id")
+  /// Recebida: a mensagem que o cliente citou ao responder, com o ID que ela tem no provedor.
+  quotedId       String?          @map("quoted_external_id")
   /// Quando o provedor aceitou o envio. Só um "sim" posterior a isto responde à mensagem.
   sentAt         DateTime?        @map("sent_at") @db.Timestamptz(3)
   /// Recebida: quando a conversa já a levou em conta.

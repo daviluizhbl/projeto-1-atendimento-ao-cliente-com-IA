@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { replyToCustomer } from "@/server/modules/conversations/staff-actions";
-import { optOut } from "@/server/modules/customers/opt-out";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { joinWaitlist } from "@/server/modules/scheduling/waitlist/join";
+import { createHandlers } from "@/worker/handlers";
 import { startChat } from "../support/conversation";
 import {
   addMinutes,
@@ -24,6 +24,8 @@ import {
   storedAppointments,
   storedEvents,
 } from "../support/scheduling";
+import { deliver } from "../support/webhook";
+import { statusWebhook } from "../support/whatsapp";
 
 // O que não é agendar: chamar a equipe, parar os avisos e responder ao que o negócio mandou.
 
@@ -122,7 +124,7 @@ describe("passar para a equipe", () => {
     const business = await createOpenBusiness();
     const chat = startChat(business);
     await chat.say("oi");
-    expect(await chat.say("[áudio]")).toContain("Por enquanto só consigo ler texto.");
+    expect(await chat.say("[áudio]")).toContain("Não consigo ler áudio, imagem");
     expect(await chat.say("[áudio]")).toContain(CALLING_TEAM);
 
     // A legenda de uma foto é texto como outro qualquer.
@@ -152,6 +154,12 @@ describe("passar para a equipe", () => {
     expect(await auditOf(tenantId, "handed_over")).toMatchObject([
       { after: { reason: "too_many_replies" } },
     ]);
+
+    // Nem as palavras que o robô atende com a equipe na conversa rendem mais respostas.
+    for (const text of ["menu", "parar"]) expect(await chat.say(text)).toBe("");
+    expect(await auditOf(tenantId, "opted_out")).toHaveLength(1);
+    chat.wait(61);
+    expect(await chat.say("menu")).toContain("Como posso ajudar?");
   });
 
   it("textos do negócio no lugar dos nossos", async () => {
@@ -194,11 +202,61 @@ describe("passar para a equipe", () => {
     await adminDb.messagingChannel.update({ where: { id: channel.id }, data: { active: false } });
     await chat.receive();
     // Com o canal desligado não há por onde mandar, e a mensagem fica marcada.
-    expect((await chat.stored()).messages.at(-1)).toMatchObject({
-      status: "failed",
-      errorCode: "channel_off",
-    });
+    const { status, messages } = await chat.stored();
+    expect(status).toBe("waiting_human");
+    expect(messages.at(-1)).toMatchObject({ status: "failed", errorCode: "channel_off" });
     expect(await storedEvents(tenantId, "message.queued")).toMatchObject([{ status: "done" }]);
+    expect(await auditOf(tenantId, "handed_over")).toMatchObject([
+      { after: { reason: "delivery_failed" } },
+    ]);
+  });
+
+  it("nem se a Meta a recusar depois de aceita", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, channel } = business;
+    const chat = startChat(business);
+    await chat.say("oi");
+    const { id } = (await chat.stored()).messages.at(-1) ?? {};
+    const failed = { id: "wamid.1", status: "failed", key: id, code: 131047 };
+    // Repetido, como a Meta faz.
+    for (let time = 0; time < 2; time += 1) {
+      await deliver(statusWebhook(channel.externalId, failed));
+      await chat.receive();
+    }
+    const { status, messages } = await chat.stored();
+    expect(status).toBe("waiting_human");
+    expect(messages.at(-1)).toMatchObject({ status: "failed", errorCode: "meta_131047" });
+    expect(await auditOf(tenantId, "handed_over")).toMatchObject([
+      { after: { reason: "delivery_failed" } },
+    ]);
+  });
+
+  it("o robô falhou em todas as tentativas: a conversa vai para a equipe", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId } = business;
+    const chat = startChat(business);
+    await chat.write("agendar");
+    const broken = { ...createHandlers(null) };
+    broken["conversation.received"] = {
+      ...broken["conversation.received"],
+      work: () => Promise.reject(new Error("defeito")),
+    };
+    for (let attempt = 1; attempt <= 12; attempt += 1) {
+      expect(await chat.stored()).toMatchObject({ status: "automated" });
+      expect(await chat.receive({ handlers: broken })).toEqual([]);
+      chat.wait(11);
+    }
+    // Nada do que ela escreveu se perde: fica à vista de quem assumir.
+    expect(await chat.stored()).toMatchObject({
+      status: "waiting_human",
+      messages: [{ body: "agendar" }],
+    });
+    expect(await storedEvents(tenantId, "conversation.received")).toMatchObject([
+      { status: "dead", attempts: 12, lastError: "Error" },
+    ]);
+    expect(await auditOf(tenantId, "handed_over")).toMatchObject([
+      { after: { reason: "turn_failed" } },
+    ]);
   });
 
   it("negócio suspenso não responde, e nada se perde do que o cliente escreveu", async () => {
@@ -308,11 +366,34 @@ describe("parar de receber avisos", () => {
     expect(await chat.stored()).toMatchObject({ status: "waiting_human" });
   });
 
+  it.each([
+    [
+      "a equipe encerrou a conversa",
+      ({ tenantId }: OpenBusinessFixture) =>
+        adminDb.conversation.updateMany({ where: { tenantId }, data: { status: "closed" } }),
+    ],
+    [
+      "o negócio foi suspenso",
+      ({ tenantId }: OpenBusinessFixture) =>
+        adminDb.tenant.update({ where: { id: tenantId }, data: { status: "suspended" } }),
+    ],
+  ])("vale mesmo que, antes de o robô ler, %s", async (_, interfere) => {
+    const business = await createOpenBusiness();
+    const chat = startChat(business, { phone: business.customer.phone });
+    await chat.write("parar");
+    await interfere(business);
+    expect(await chat.receive()).toEqual([]);
+    expect(await auditOf(business.tenantId, "opted_out")).toMatchObject([
+      { entityId: business.customer.id },
+    ]);
+  });
+
   it("pedir duas vezes não repete a auditoria", async () => {
-    const { tenantId, customer } = await createOpenBusiness();
-    expect(await optOut(tenantId, customer.id, NOW)).toEqual({ leftWaitlist: false });
-    await optOut(tenantId, customer.id, addMinutes(NOW, 5));
-    expect(await auditOf(tenantId, "opted_out")).toHaveLength(1);
+    const business = await createOpenBusiness();
+    const chat = startChat(business);
+    await chat.say("parar");
+    expect(await chat.say("parar")).toContain("você não vai mais receber lembretes");
+    expect(await auditOf(business.tenantId, "opted_out")).toHaveLength(1);
   });
 });
 
@@ -475,6 +556,40 @@ describe("responder à vaga da lista de espera", () => {
       source: "whatsapp",
       status: "confirmed",
     });
+  });
+
+  it("sim e parar de uma vez: fica com o horário e não recebe mais avisos", async () => {
+    const { business, customer, chat } = await offered();
+    const reply = await chat.say("sim", "parar");
+    expect(reply).toContain("O horário é seu: Corte com Rita, quinta-feira, 04/03, às 10:00");
+    expect(reply).toContain("você não vai mais receber lembretes");
+    expect(await offersOf(business)).toMatchObject([{ status: "accepted" }]);
+    const { optedOutAt } = await adminDb.customer.findUniqueOrThrow({ where: { id: customer.id } });
+    expect(optedOutAt).not.toBeNull();
+  });
+
+  it("duas vagas no ar: quem responde a uma ainda é perguntado da outra", async () => {
+    const { tenantId, business, customer, professional, chat, free } = await offered();
+    const { id: serviceId } = await adminDb.service.create({
+      data: { tenantId, name: "Barba", durationMinutes: 30, priceCents: 40_00 },
+    });
+    await adminDb.professionalService.create({
+      data: { tenantId, professionalId: professional.id, serviceId },
+    });
+    const wish = { serviceId, earliestAt: at("11:00"), latestAt: at("18:00") };
+    await adminDb.waitlistEntry.create({ data: { tenantId, customerId: customer.id, ...wish } });
+    await free(6);
+    chat.wait(1);
+    await processEvents(tenantId, chat.now());
+
+    const reply = await chat.say("não");
+    expect(reply).toContain("Tudo bem. Você continua na lista de espera.");
+    expect(reply).toContain("Abriu um horário: Corte com Rita, quinta-feira, 04/03, às 10:00");
+    expect(await chat.say("sim")).toContain("O horário é seu: Corte com Rita");
+    expect(await offersOf(business)).toMatchObject([
+      { status: "accepted" },
+      { status: "declined" },
+    ]);
   });
 
   it("não: continua na lista", async () => {

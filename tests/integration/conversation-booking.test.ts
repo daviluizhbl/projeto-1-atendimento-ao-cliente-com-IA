@@ -1,15 +1,19 @@
 import { subSeconds } from "date-fns";
 import { describe, expect, it } from "vitest";
 import { receiveMessage } from "@/server/modules/conversations/receive";
+import { takeConversation } from "@/server/modules/conversations/staff-actions";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { createHandlers } from "@/worker/handlers";
 import { startChat } from "../support/conversation";
 import {
   adminDb,
   createCustomer,
+  createMember,
   createOpenBusiness,
   type OpenBusinessFixture,
 } from "../support/fixtures";
+import { untilQueuedFor } from "../support/locks";
+import { recordingProvider } from "../support/outbox";
 import { allowed, at, bookFor, staffActor, storedAppointments } from "../support/scheduling";
 
 // Sem IA nenhuma: tudo aqui se resolve por palavra-chave, número de lista e SIM ou NÃO.
@@ -29,6 +33,17 @@ const otherCustomerTakes = async (business: OpenBusinessFixture, startsAt: Date)
   const { id } = await createCustomer(business.tenantId);
   return bookFor(business, { startsAt, customer: { id } });
 };
+
+/** Um provedor que deixa acontecer outra coisa antes de entregar a primeira mensagem. */
+function whileSending(meanwhile: () => Promise<unknown>) {
+  const { sent, resolveProvider } = recordingProvider();
+  const provider = resolveProvider();
+  const send: typeof provider.send = async (...args) => {
+    if (sent.length === 0) await meanwhile();
+    return provider.send(...args);
+  };
+  return { sent, resolveProvider: () => ({ ...provider, send }) };
+}
 
 describe("agendar pelo menu", () => {
   it("do primeiro oi à confirmação, e nada é gravado antes do sim", async () => {
@@ -224,10 +239,27 @@ describe("o sim que autoriza a gravar", () => {
     expect(await chat.say("quero marcar", "quinta às 15:30", "sim")).toContain(SUMMARY);
     expect(await storedAppointments(business.tenantId)).toEqual([]);
 
-    // Escrito enquanto o resumo novo era montado: também não.
+    // Escrito enquanto o resumo novo saía: o robô já tinha lido a conversa, e ela não o viu.
     await chat.write("quinta às 16h");
-    await chat.write("sim");
-    expect((await chat.receive()).join("\n")).toContain("às 16:00");
+    const { sent, resolveProvider } = whileSending(() =>
+      receiveMessage(
+        business.channel,
+        {
+          externalId: "wamid.apressada",
+          from: { phone: chat.phone, whatsappUserId: null },
+          profileName: "Bia",
+          sentAt: subSeconds(chat.now(), 1),
+          quotedId: null,
+          text: "sim",
+        },
+        chat.now(),
+      ),
+    );
+    await chat.receive({ resolveProvider });
+    expect(sent.map(({ content }) => content)).toMatchObject([
+      { text: expect.stringContaining("às 16:00") },
+      { text: expect.stringContaining("Nada mudou ainda.") },
+    ]);
     expect(await storedAppointments(business.tenantId)).toEqual([]);
   });
 
@@ -242,6 +274,7 @@ describe("o sim que autoriza a gravar", () => {
         from: { phone: chat.phone, whatsappUserId: null },
         profileName: "Bia",
         sentAt: subSeconds(summarySentAt, 1),
+        quotedId: null,
         text: "sim",
       },
       chat.now(),
@@ -313,28 +346,43 @@ describe("o sim que autoriza a gravar", () => {
     expect(await chat.stored()).toMatchObject({ consecutiveMisses: 0 });
   });
 
-  it("o worker morre depois de marcar e antes de concluir: marca uma vez e avisa", async () => {
+  it("o worker morre logo depois de marcar: ela é avisada, escreva o que escrever", async () => {
     const { tenantId, chat } = await atTheSummary();
     const handlers = createHandlers(null);
     const { work } = handlers["conversation.received"];
+    const dies: typeof work = async (event) => {
+      await work?.(event);
+      throw new Error("o processo morreu");
+    };
     await chat.write("sim");
-    const silence = await chat.receive({
-      handlers: {
-        ...handlers,
-        "conversation.received": {
-          async work(event) {
-            await work?.(event);
-            throw new Error("o processo morreu");
-          },
-        },
-      },
+    const replies = await chat.receive({
+      handlers: { ...handlers, "conversation.received": { work: dies } },
     });
-    expect(silence).toEqual([]);
-    expect(await storedAppointments(tenantId)).toHaveLength(1);
-
+    await chat.write("quero marcar para sexta também");
     chat.wait(1);
-    expect((await chat.receive()).join()).toContain("Marcado: Corte com Rita");
+    replies.push(...(await chat.receive()));
+    expect(replies.join("\n").match(/Marcado: Corte com Rita/g)).toHaveLength(1);
     expect(await storedAppointments(tenantId)).toHaveLength(1);
+  });
+
+  it("a equipe assumiu enquanto o sim era gravado: nada é marcado, e o robô se cala", async () => {
+    const { tenantId, chat, professional } = await atTheSummary();
+    const { membership } = await createMember(tenantId);
+    const { id: conversationId } = await chat.stored();
+    await chat.write("sim");
+    const receiving = await adminDb.$transaction(async (tx) => {
+      // O turno já leu a conversa e espera a agenda para marcar.
+      await tx.$executeRaw`SELECT app.lock_agenda(${professional.id}::uuid)`;
+      const replies = chat.receive();
+      await untilQueuedFor(professional.id);
+      await takeConversation({ tenantId, conversationId, actor: staffActor(membership.id) });
+      return { replies };
+    });
+    expect(await receiving.replies).toEqual([]);
+    chat.wait(1);
+    expect(await chat.receive()).toEqual([]);
+    expect(await storedAppointments(tenantId)).toEqual([]);
+    expect(await chat.stored()).toMatchObject({ status: "human" });
   });
 
   it("limite de horários em aberto: a conversa explica, e nada é marcado", async () => {

@@ -3,7 +3,7 @@ import type { Delivery, ReceivedEvent } from "@/server/modules/outbox/process-ev
 import type { TenantDb } from "@/server/platform/db";
 import { APPOINTMENT_INFO, infoOf } from "./appointment-info";
 import { isActive } from "./appointments";
-import { awaitConfirmation } from "./attendance";
+import { awaitConfirmation, stopAwaiting } from "./attendance";
 
 type DueReminder = ReceivedEvent<{ reminderId: string }>;
 
@@ -73,24 +73,32 @@ export async function settleReminder(
     });
     return;
   }
+  const content = delivery.draft?.content;
+  // O horário antes do lembrete, na ordem de quem cancela: um não pode esperar pelo outro.
+  if (content?.kind === "appointment_reminder" && content.asksForConfirmation) {
+    await awaitConfirmation(db, tenantId, await appointmentOf(db, tenantId, id));
+  }
   // O que saiu fica como enviado, mesmo que o horário tenha sido cancelado neste meio-tempo.
-  const [reminder] = await db.reminder.updateManyAndReturn({
+  await db.reminder.updateMany({
     where: { tenantId, id },
     data: { status: "sent", sentAt: delivery.sentAt },
-    select: { appointmentId: true },
   });
-  const content = delivery.draft?.content;
-  const asked = content?.kind === "appointment_reminder" && content.asksForConfirmation;
-  if (reminder && asked) await awaitConfirmation(db, tenantId, reminder.appointmentId);
 }
 
 /** O lembrete não chegou, mesmo que o provedor já o tivesse aceitado. */
 export async function failReminder(
   db: TenantDb,
-  { tenantId, payload }: DueReminder,
+  { tenantId, payload: { reminderId: id } }: DueReminder,
 ): Promise<void> {
+  const appointmentId = await appointmentOf(db, tenantId, id);
+  const arrived = { tenantId, appointmentId, id: { not: id }, status: "sent" as const };
+  const isStillAsked = (await db.reminder.count({ where: arrived })) > 0;
+  if (!isStillAsked) await stopAwaiting(db, tenantId, appointmentId);
   await db.reminder.updateMany({
-    where: { tenantId, id: payload.reminderId, status: { in: ["scheduled", "sent"] } },
+    where: { tenantId, id, status: { in: ["scheduled", "sent"] } },
     data: { status: "failed" },
   });
 }
+
+const appointmentOf = async (db: TenantDb, tenantId: string, id: string): Promise<string> =>
+  (await db.reminder.findFirstOrThrow({ where: { tenantId, id } })).appointmentId;

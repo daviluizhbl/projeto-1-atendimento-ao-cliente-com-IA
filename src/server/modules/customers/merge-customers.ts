@@ -1,4 +1,5 @@
 import { recordAudit, SYSTEM } from "@/server/modules/audit/record-audit";
+import { leaveWaitlists } from "@/server/modules/scheduling/waitlist/entries";
 import type { TenantDb } from "@/server/platform/db";
 
 /**
@@ -34,6 +35,9 @@ export async function mergeCustomers(
   const theirs = { where: { tenantId, customerId: fromId }, data: { customerId: intoId } };
   await db.appointment.updateMany(theirs);
   await db.waitlistEntry.updateMany(theirs);
+  // Quem pediu silêncio em um cadastro continua em silêncio.
+  const optedOutAt = into.optedOutAt ?? from.optedOutAt;
+  if (optedOutAt) await leaveWaitlists(db, { tenantId, customerId: intoId }, SYSTEM, now);
   await moveConversations(db, tenantId, fromId, intoId);
 
   await db.customer.update({
@@ -42,11 +46,7 @@ export async function mergeCustomers(
   });
   await db.customer.update({
     where: { tenantId_id: { tenantId, id: intoId } },
-    data: {
-      name: into.name ?? from.name,
-      // Quem pediu silêncio em um cadastro continua em silêncio.
-      optedOutAt: into.optedOutAt ?? from.optedOutAt,
-    },
+    data: { name: into.name ?? from.name, optedOutAt },
   });
   await recordAudit(db, tenantId, SYSTEM, {
     entityType: "customer",
@@ -56,30 +56,37 @@ export async function mergeCustomers(
   });
 }
 
-/** Só cabe uma conversa aberta por canal: se os dois tinham, a de `fromId` entra na outra. */
+/**
+ * Só cabe uma conversa aberta por canal. Se os dois tinham, fica a mais recente, onde está a
+ * pergunta que a pessoa acabou de ler, com as mensagens das duas.
+ */
 async function moveConversations(
   db: TenantDb,
   tenantId: string,
   fromId: string,
   intoId: string,
 ): Promise<void> {
-  const openOf = (customerId: string) =>
-    db.conversation.findMany({
-      where: { tenantId, customerId, status: { not: "closed" } },
-      select: { id: true, channelId: true, status: true },
-    });
-  const kept = await openOf(intoId);
-  for (const { id, channelId, status } of await openOf(fromId)) {
-    const target = kept.find((conversation) => conversation.channelId === channelId);
-    if (!target) continue;
+  // Antes das mensagens, como faz quem grava uma resposta.
+  await db.$executeRaw`
+    SELECT 1 FROM conversations
+    WHERE tenant_id = ${tenantId}::uuid AND customer_id IN (${fromId}::uuid, ${intoId}::uuid)
+    ORDER BY id FOR UPDATE`;
+  const open = await db.conversation.findMany({
+    where: { tenantId, customerId: { in: [fromId, intoId] }, status: { not: "closed" } },
+    orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+    select: { id: true, channelId: true, status: true },
+  });
+  for (const { id, channelId, status } of open) {
+    const kept = open.find((conversation) => conversation.channelId === channelId);
+    if (!kept || kept.id === id) continue;
     await db.message.updateMany({
       where: { tenantId, conversationId: id },
-      data: { conversationId: target.id },
+      data: { conversationId: kept.id },
     });
     // Quem esperava por uma pessoa continua esperando.
-    if (status !== "automated" && target.status === "automated") {
+    if (status !== "automated" && kept.status === "automated") {
       await db.conversation.update({
-        where: { tenantId_id: { tenantId, id: target.id } },
+        where: { tenantId_id: { tenantId, id: kept.id } },
         data: { status: "waiting_human" },
       });
     }

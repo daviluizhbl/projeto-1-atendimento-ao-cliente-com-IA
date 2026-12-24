@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { clip } from "@/lib/plain-text";
 import { phoneSchema } from "@/server/modules/customers/phone";
 import { MAX_TEXT, type DeliveryUpdate, type InboundMessage } from "../provider";
 import { nameOf, problemOf } from "./error-codes";
@@ -58,12 +59,14 @@ const message = z
     from: phone,
     from_user_id: externalId.optional(),
     group_id: z.string().optional(),
+    context: z.object({ id: externalId.optional() }).optional().catch(undefined),
     text: z.object({ body: z.string() }).optional(),
     button: z.object({ text: z.string() }).optional(),
     interactive: z.object({ button_reply: reply, list_reply: reply }).optional(),
     image: media,
     video: media,
     document: media,
+    unsupported: z.object({ type: z.string().optional() }).optional(),
   })
   .refine(({ from, from_user_id }) => from ?? from_user_id, "sem remetente");
 type RawMessage = z.infer<typeof message>;
@@ -104,12 +107,15 @@ export function readWebhook(body: unknown): { batches: WebhookBatch[]; unreadabl
   return { batches, unreadable };
 }
 
-/**
- * Reação não é pergunta, e aviso de sistema não é de ninguém. Conversa em grupo também fica
- * de fora: a resposta iria para todos.
- */
-const expectsAnswer = ({ type, group_id }: RawMessage): boolean =>
-  group_id === undefined && type !== "reaction" && type !== "system";
+/** O que a Meta ainda não entrega vem como `unsupported`, e às vezes ela diz o que era. */
+const kindOf = ({ type, unsupported }: RawMessage): string => unsupported?.type ?? type;
+
+/** Reagir, apagar e fixar não são falar, e aviso de sistema não é de ninguém. */
+const NOT_SPEECH = ["reaction", "revoke", "pin", "keep_in_chat", "system"];
+
+/** Conversa em grupo também fica de fora: a resposta iria para todos. */
+const expectsAnswer = (item: RawMessage): boolean =>
+  item.group_id === undefined && !NOT_SPEECH.includes(kindOf(item));
 
 function toInbound(item: RawMessage, profiles: z.infer<typeof contact>[]): InboundMessage {
   const { from, from_user_id: userId } = item;
@@ -119,9 +125,10 @@ function toInbound(item: RawMessage, profiles: z.infer<typeof contact>[]): Inbou
   return {
     externalId: item.id,
     from: { phone: from ?? null, whatsappUserId: userId ?? null },
-    profileName: clean(sender?.profile?.name ?? "").slice(0, 120) || null,
+    profileName: clip(clean(sender?.profile?.name ?? ""), 120) || null,
     sentAt: item.timestamp,
-    text: clean(textOf(item)).slice(0, MAX_TEXT),
+    quotedId: item.context?.id ?? null,
+    text: clip(clean(textOf(item)), MAX_TEXT),
   };
 }
 
@@ -133,14 +140,15 @@ const MARKERS: Record<string, string> = {
   sticker: "figurinha",
   location: "localização",
   contacts: "contato",
+  edit: "mensagem editada",
 };
 
-function textOf({ type, text, button, interactive, ...item }: RawMessage): string {
+function textOf(item: RawMessage): string {
+  const { text, button, interactive } = item;
   const chosen = interactive?.button_reply ?? interactive?.list_reply;
   const caption = (item.image ?? item.video ?? item.document)?.caption ?? "";
-  return (
-    text?.body ?? button?.text ?? chosen?.title ?? `[${MARKERS[type] ?? "mensagem"}] ${caption}`
-  );
+  const marker = `[${MARKERS[kindOf(item)] ?? "mensagem"}] ${caption}`;
+  return text?.body ?? button?.text ?? chosen?.title ?? marker;
 }
 
 /** Tira caractere de controle, que o Postgres não aceita. Quebra de linha fica. */

@@ -20,7 +20,6 @@ describe("assinatura", () => {
     ["a certa", signatureOf(body, secret), true],
     ["de outro corpo", signatureOf(Buffer.from("{}"), secret), false],
     ["de outro segredo", signatureOf(body, "outro"), false],
-    ["ausente", null, false],
     ["vazia", "", false],
     ["sem o prefixo", signatureOf(body, secret).slice("sha256=".length), false],
   ])("%s", (_, header, accepted) => {
@@ -45,6 +44,7 @@ describe("mensagem recebida", () => {
               from: { phone: "+5511987654321", whatsappUserId: "BR.1" },
               profileName: "Bia",
               sentAt: AT,
+              quotedId: null,
               text: "Oi",
             },
           ],
@@ -52,6 +52,23 @@ describe("mensagem recebida", () => {
         },
       ],
     });
+  });
+
+  it("traz a mensagem que ela citou, e ignora um contexto que não cita nenhuma", () => {
+    const from = { phone: "5511987654321" };
+    const text = { type: "text", text: { body: "Sim" } };
+    const quoting = (context: unknown) => readOne({ ...from, content: { ...text, context } })?.[0];
+    expect(quoting({ from: "551130000000", id: "wamid.2" })?.quotedId).toBe("wamid.2");
+    for (const context of [{ forwarded: true }, { id: "com espaço" }, "outro formato"]) {
+      expect(quoting(context)).toMatchObject({ quotedId: null, text: "Sim" });
+    }
+  });
+
+  it("corta o que passa do limite sem partir um emoji ao meio", () => {
+    const text = `${"a".repeat(4_095)}😀`;
+    const [message] = readOne({ phone: "5511987654321", name: `${"b".repeat(119)}😀`, text }) ?? [];
+    expect(message?.text).toBe("a".repeat(4_095));
+    expect(message?.profileName).toBe("b".repeat(119));
   });
 
   it("devolve o nono dígito que a Meta omite", () => {
@@ -83,6 +100,8 @@ describe("mensagem recebida", () => {
     [{ type: "image", image: { id: "1", caption: "assim" } }, "[imagem] assim"],
     [{ type: "location", location: { latitude: 1 } }, "[localização]"],
     [{ type: "unsupported", errors: [] }, "[mensagem]"],
+    [{ type: "unsupported", unsupported: { type: "edit" } }, "[mensagem editada]"],
+    [{ type: "edit", edit: { message: { text: { body: "sim" } } } }, "[mensagem editada]"],
     [{ type: "text", text: { body: "a\u0000b\nc\u0007" } }, "a b\nc"],
   ])("%j vira %j", (content, text) => {
     expect(readOne({ phone: "5511987654321", content })?.[0]?.text).toBe(text);
@@ -90,6 +109,11 @@ describe("mensagem recebida", () => {
 
   it.each([
     ["reação", { phone: "5511987654321", content: { type: "reaction", reaction: {} } }],
+    ["mensagem apagada", { phone: "5511987654321", content: { type: "revoke", revoke: {} } }],
+    [
+      "fixar uma mensagem",
+      { phone: "5511987654321", content: { type: "unsupported", unsupported: { type: "pin" } } },
+    ],
     ["aviso de sistema", { phone: "5511987654321", content: { type: "system", system: {} } }],
     [
       "mensagem em grupo",
