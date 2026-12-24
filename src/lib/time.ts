@@ -18,6 +18,27 @@ export function localDayRange(instant: Date, timezone: string): InstantRange {
   return { start: toInstant(start), end: toInstant(startOfDay(addDays(start, 1))) };
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Datas são texto AAAA-MM-DD: a conta de calendário é feita em UTC, onde todo dia tem 24 h. */
+const utcMidnight = (date: string): number => Date.parse(`${date}T00:00:00Z`);
+
+export const addDaysToDate = (date: string, days: number): string =>
+  new Date(utcMidnight(date) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** 0 = domingo ... 6 = sábado. */
+export const weekdayOf = (date: string): number => new Date(utcMidnight(date)).getUTCDay();
+
+/** Quantos dias de calendário separam as duas datas. */
+export const daysBetween = (from: string, to: string): number =>
+  Math.round((utcMidnight(to) - utcMidnight(from)) / DAY_MS);
+
+/** Todas as datas de `from` a `to`, incluindo as duas. */
+export const datesBetween = (from: string, to: string): string[] =>
+  Array.from({ length: Math.max(0, daysBetween(from, to) + 1) }, (_, index) =>
+    addDaysToDate(from, index),
+  );
+
 /** Data local no formato AAAA-MM-DD. */
 export function localDate(instant: Date, timezone: string): string {
   const local = new TZDate(instant, timezone);
