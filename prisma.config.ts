@@ -3,6 +3,9 @@ import { defineConfig } from "prisma/config";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
 
+// O aviso de atualização manda instalar o Prisma 8, que é outro produto (docs/DECISIONS.md, item 12).
+process.env.PRISMA_HIDE_UPDATE_MESSAGE ??= "1";
+
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: {
