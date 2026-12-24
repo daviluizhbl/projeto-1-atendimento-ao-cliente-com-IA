@@ -1,6 +1,6 @@
 # Modelo de dados
 
-Fonte: [`prisma/schema.prisma`](../prisma/schema.prisma). O que o Prisma não expressa (constraint anti-conflito, CHECKs, índices parciais, gatilhos, papéis e RLS) está em SQL nas migrations `integrity_and_tenant_isolation`, `phase_1_hardening` e `phase_2_scheduling`.
+Fonte: [`prisma/schema.prisma`](../prisma/schema.prisma). O que o Prisma não expressa (constraint anti-conflito, CHECKs, índices parciais, gatilhos, papéis e RLS) está em SQL nas migrations `integrity_and_tenant_isolation`, `phase_1_hardening`, `phase_2_scheduling` e `phase_3_conversations`.
 
 ## Convenções
 
@@ -34,7 +34,7 @@ erDiagram
 | Tabela | Guarda |
 | --- | --- |
 | `tenants` | Nome, slug do link público, fuso, situação |
-| `tenant_settings` | Passo dos horários, antecedência para cancelar e remarcar, prazo da oferta da lista de espera, retenção |
+| `tenant_settings` | Passo dos horários, antecedência para cancelar e remarcar, prazo da oferta da lista de espera, horário de silêncio, retenção |
 | `business_hours` | Intervalos de funcionamento por dia da semana. Sem linha no dia = fechado |
 | `business_closures` | Feriados e folgas, dia inteiro |
 | `professionals` | Quem atende |
@@ -61,7 +61,7 @@ erDiagram
 
 | Tabela | Guarda |
 | --- | --- |
-| `customers` | Nome, telefone e ID do WhatsApp do cliente final. Basta ter um dos três; telefone e ID não se repetem dentro do negócio |
+| `customers` | Nome, telefone e ID do WhatsApp do cliente final, e desde quando ele não quer avisos (PARAR). Basta ter um dos três; telefone e ID não se repetem dentro do negócio |
 | `phone_verifications` | Hash do código enviado na página pública e, depois do acerto, o da visita que ele abriu |
 | `appointments` | O agendamento, com preço congelado e a faixa ocupada com buffers |
 | `audit_logs` | Quem fez o quê, com antes e depois. Só inserção |
@@ -121,8 +121,8 @@ erDiagram
 | Tabela | Guarda |
 | --- | --- |
 | `messaging_channels` | Número de WhatsApp do negócio. O webhook descobre o tenant por `external_id` |
-| `conversations` | Situação, categoria, prioridade, etapa e dados já coletados |
-| `messages` | Entrada, saída e rascunhos |
+| `conversations` | Quem atende, categoria, prioridade e a etapa em que o cliente está. As situações estão em [Quem atende](ARCHITECTURE.md#quem-atende) |
+| `messages` | Entrada, saída e rascunhos. De uma recebida, `created_at` é a hora em que o cliente escreveu, e a ordem dos IDs, a de chegada. `handled_at` diz que a conversa já a levou em conta, e `quoted_external_id`, qual mensagem ela citou. De uma enviada, `sent_at` é quando o provedor aceitou, e `error_code`, por que não chegou |
 | `ai_runs` | Modelo, versão do prompt, latência, tokens, custo e saída validada. Não copia o texto do cliente |
 | `ai_settings` | Nome e tom do assistente, limiares, categorias automatizadas, mensagens padrão |
 
@@ -131,6 +131,8 @@ erDiagram
 | Tabela | Garante |
 | --- | --- |
 | `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento o marca como `processing` e empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura. Termina em `done` ou, depois da última tentativa, em `dead` |
+| `outbox_events.ordering_key` e `sequence` | Dos eventos com a mesma chave, só o primeiro inacabado é processado: as respostas de uma conversa saem na ordem |
+| `outbox_events.sent_at` | O provedor já aceitou a mensagem: uma nova tentativa não a manda de novo. O ID do evento é o da mensagem e a chave que volta no aviso de entrega |
 | `idempotency_keys` | Clique duplo ou retry devolve o que a primeira vez criou, em vez de repetir a ação. Guarda o hash do pedido e o ID criado, por 24 horas |
 | `messages.external_id` único | Webhook repetido é descartado |
 | `reminders` único por agendamento e antecedência | O mesmo lembrete não é criado duas vezes |
@@ -161,7 +163,7 @@ Privilégios de `agendaia_tenant` que fogem do "ler, inserir, alterar e apagar o
 | `audit_logs` | Ler e inserir | Auditoria não se reescreve |
 | `professionals`, `services`, `customers`, `appointments`, `waitlist_*`, `reminders`, `outbox_events` | Sem apagar | Desativa, cancela ou anonimiza |
 
-`agendaia_system` lê `tenants`, `users` e `memberships`, e controla `sessions`. De `outbox_events` lê só `id`, `tenant_id`, `status` e `available_at`, o bastante para a varredura saber qual evento pegar. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
+`agendaia_system` lê `tenants`, `users` e `memberships`, e controla `sessions`. De `outbox_events` lê só `id`, `tenant_id`, `status`, `available_at`, `ordering_key` e `sequence`, o bastante para a varredura saber qual evento pegar. De `messaging_channels`, só de quem é o número e se está ligado, para o webhook descobrir o negócio. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
 
 Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a política e concede os privilégios. Um teste percorre o catálogo do Postgres e falha se alguma ficar de fora, ou se surgir outra política, view, função com os privilégios do dono ou privilégio que contorne o isolamento.
 
@@ -171,8 +173,9 @@ Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a
 | --- | --- | --- |
 | `customers` | Nome, telefone e ID do WhatsApp | Anonimização: os três viram nulos, `anonymized_at` é preenchido e o histórico da agenda permanece sem identificar ninguém |
 | `messages.body` | Conversa | O texto vira nulo após `message_retention_days` (padrão: 180); a linha fica |
+| `messages.external_id` e `quoted_external_id` | IDs de mensagem na Meta, que trazem o telefone codificado | Viram nulos junto com o texto |
 | `ai_runs.output` | Interpretação e rascunho da IA, que podem citar o cliente | Vira nula junto com o texto da mensagem |
-| `conversations.state` | O que o cliente já informou na conversa | Volta a vazio quando expira ou a conversa fecha |
+| `conversations.state` | O que o cliente está marcando: só IDs, dia, hora e preço | Volta a vazio quando a conversa fecha ou a equipe a devolve |
 | `phone_verifications` | Telefone | Linha apagada após expirar |
 | `idempotency_keys.request_hash` e `scope` | Hash de um pedido que levava nome e telefone; no link, também o do telefone | Linha apagada após expirar |
 | `time_blocks.reason`, `professional_breaks.label` | Texto livre da equipe, que pode citar alguém | Some com o bloqueio ou a pausa. Não vai para a auditoria |
