@@ -124,6 +124,23 @@ O adapter `pg` do Prisma 7 substitui o offset do `timestamptz` por `+00:00` sem 
 
 **Por quê:** constraint, RLS e concorrência não existem em mock. Os testes criam o banco `agendaia_test` do zero a cada execução e nunca tocam no de desenvolvimento.
 
-### 22. CI no GitHub Actions desde a Fase 1
+### 22. CI no GitHub Actions desde a Fase 1, seguindo o README
 
 **Por quê:** a aprovação acontece pelo celular, sem rodar nada localmente. O check verde no PR é a evidência de que a fase está sã.
+**Como:** o CI usa o mesmo Docker Compose, o mesmo `.env.example` e os mesmos comandos do README, em vez dos `services` do GitHub. Se o passo a passo quebrar, o CI quebra junto.
+
+### 23. Seed só em banco local
+
+A senha das contas de exemplo está no README. Rodar o seed em um banco público abriria uma conta de dono com senha conhecida.
+
+**Decisão:** o seed se recusa a rodar se o host do banco não for local.
+
+### 24. Política de conteúdo (CSP) parcial por enquanto
+
+Os cabeçalhos já proíbem embutir o painel em outro site, enviar formulário para fora e trocar a base dos links. Falta restringir scripts.
+
+**Por quê:** restringir script no Next exige um nonce por requisição, que desliga a pré-renderização das páginas. A troca faz sentido com as telas prontas, na revisão de segurança da Fase 5.
+
+### 25. Limite de 100 kB no corpo das requisições
+
+**Por quê:** `request.json()` lê tudo antes de validar, então um corpo gigante ocuparia a memória do processo. A leitura para no limite. O webhook do WhatsApp (Fase 3) lê o corpo bruto para conferir a assinatura e terá limite próprio.

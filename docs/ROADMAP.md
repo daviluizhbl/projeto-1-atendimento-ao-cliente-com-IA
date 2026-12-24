@@ -41,7 +41,7 @@ Dashboard do dia, agenda visual, inbox com rascunho editável, cadastros, config
 
 - `evals/` com 100 mensagens ou mais rotuladas à mão, `npm run eval` e comparação entre versões de prompt e de modelo.
 - E2E dos fluxos críticos e carga leve no webhook e na disponibilidade.
-- Revisão de segurança e LGPD: retenção, exportação e anonimização; política de conteúdo (CSP) com nonce.
+- Revisão de segurança e LGPD: retenção, exportação e anonimização; limpeza periódica de sessões e códigos vencidos; política de conteúdo (CSP) com nonce.
 
 ## Fase 6: Entrega
 
