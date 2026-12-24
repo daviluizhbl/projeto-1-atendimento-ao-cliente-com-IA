@@ -26,6 +26,8 @@
     "db:migrate:new": "tsx scripts/new-migration.ts",
     "db:seed": "tsx prisma/seed.ts",
     "db:generate": "prisma generate",
+    "channel:register": "tsx scripts/register-channel.ts",
+    "outbox:dead": "tsx scripts/dead-events.ts",
     "postinstall": "prisma generate"
   },
   "dependencies": {
