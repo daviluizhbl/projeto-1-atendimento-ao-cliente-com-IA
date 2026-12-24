@@ -97,7 +97,7 @@ Quatro camadas independentes. Um erro em uma não vaza dado:
 - E-mail e senha, com Argon2id. Sem serviço externo.
 - Sessão é um token aleatório de 256 bits em cookie `HttpOnly`, `SameSite=Lax` e `Secure` em produção. O banco guarda só o SHA-256 dele, então vazar a tabela não permite entrar.
 - Expira com 7 dias sem uso ou 30 dias no total. Desativar usuário, vínculo ou negócio derruba o acesso na requisição seguinte.
-- Login limitado por e-mail + IP e por IP. Erro de senha e e-mail inexistente respondem igual e no mesmo tempo.
+- Login limitado por e-mail + IP e por IP. Senha errada e e-mail inexistente recebem a mesma resposta, e os dois pagam o custo de conferir uma senha: nem o texto nem o tempo revelam quem tem conta.
 - Requisição que altera dados com `Origin` de outro site é recusada (CSRF).
 - Uma pessoa pode ter vínculo com mais de um negócio, com papel diferente em cada um.
 
