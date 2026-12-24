@@ -5,20 +5,21 @@ import prettier from "eslint-config-prettier/flat";
 
 // Fronteiras entre camadas (docs/ARCHITECTURE.md). Em flat config, a última regra que
 // casa com o arquivo substitui as anteriores: por isso cada área monta a lista inteira.
+// O "**/" pega também o caminho relativo ("../../platform/db/client").
 const prismaClient = {
-  group: ["@/generated/prisma/client", "@/generated/prisma/internal/*", "@prisma/client"],
+  group: ["**/generated/prisma/client", "**/generated/prisma/internal/*", "@prisma/client"],
   message: "Use withTenant ou withSystem, de @/server/platform/db.",
 };
 const rawDbClient = {
-  group: ["@/server/platform/db/*"],
+  group: ["**/db/client", "**/db/connection", "pg", "@prisma/adapter-pg"],
   message: "Importe de @/server/platform/db: o cliente direto escapa do isolamento entre negócios.",
 };
 const framework = {
-  group: ["next", "next/*", "react", "react-dom", "@/app/*", "@/components/*"],
+  group: ["next", "next/*", "react", "react-dom", "**/app/**", "**/components/**"],
   message: "src/server não depende de Next, React nem da interface: o worker usa o mesmo código.",
 };
 const server = {
-  group: ["@/server/*"],
+  group: ["**/server/**"],
   message: "Componente não acessa o servidor: receba os dados por props.",
 };
 

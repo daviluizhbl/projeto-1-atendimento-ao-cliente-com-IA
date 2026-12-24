@@ -25,12 +25,14 @@ describe("logger", () => {
           {
             email: "ana@exemplo.com",
             customer: { id: "c1", name: "Ana", phone: "+5511900000001" },
+            password: "minha-senha",
+            session: { token: "abc123" },
           },
           "ops",
         ),
       ),
     );
-    expect(output).not.toMatch(/ana@exemplo|"Ana"|5511900000001/);
+    expect(output).not.toMatch(/ana@exemplo|"Ana"|5511900000001|minha-senha|abc123/);
     expect(output).toContain('"id":"c1"');
   });
 

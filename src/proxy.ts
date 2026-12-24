@@ -14,9 +14,12 @@ export function proxy(request: NextRequest): NextResponse {
     return NextResponse.redirect(new URL("/login", request.url));
   }
 
+  const correlationId = resolveCorrelationId(request.headers);
   const headers = new Headers(request.headers);
-  headers.set(CORRELATION_HEADER, resolveCorrelationId(request.headers));
-  return NextResponse.next({ request: { headers } });
+  headers.set(CORRELATION_HEADER, correlationId);
+  const response = NextResponse.next({ request: { headers } });
+  response.headers.set(CORRELATION_HEADER, correlationId);
+  return response;
 }
 
 export const config = {

@@ -13,6 +13,7 @@ export function createPrismaClient(connectionString: string): PrismaClient {
     options: "-c TimeZone=UTC",
     connectionTimeoutMillis: 5_000,
   });
-  // Mensagem mínima: a detalhada repete os argumentos da consulta, com dado pessoal.
+  // Mensagem mínima: a detalhada repete os argumentos da consulta, com dado pessoal. O erro
+  // de validação ignora esta opção e é tratado em withTenant e withSystem.
   return new PrismaClient({ adapter, errorFormat: "minimal" });
 }

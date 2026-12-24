@@ -27,8 +27,10 @@ const envSchema = z
   })
   .refine(
     ({ NODE_ENV, APP_URL }) => {
-      const { protocol, hostname } = new URL(APP_URL);
-      return NODE_ENV !== "production" || protocol === "https:" || LOCAL_HOSTS.has(hostname);
+      // Roda mesmo quando o campo já foi recusado: endereço malformado não é assunto daqui.
+      const url = URL.parse(APP_URL);
+      if (NODE_ENV !== "production" || !url) return true;
+      return url.protocol === "https:" || LOCAL_HOSTS.has(url.hostname);
     },
     // Sem https o cookie de sessão não pode ser Secure e viaja em texto aberto.
     { path: ["APP_URL"], error: "em produção precisa ser https" },

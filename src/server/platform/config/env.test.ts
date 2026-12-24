@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { InvalidEnvError, parseEnv } from "./env";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { exitIfEnvIsInvalid, InvalidEnvError, parseEnv } from "./env";
 
 const valid = {
   NODE_ENV: "development",
@@ -20,6 +20,13 @@ describe("parseEnv", () => {
     );
   });
 
+  it.each(["app.exemplo.com", "ftp://app.exemplo.com", ""])(
+    "explica o que falta quando APP_URL é '%s'",
+    (APP_URL) => {
+      expect(() => parseEnv({ ...valid, APP_URL })).toThrow(/APP_URL: informe o endereço público/);
+    },
+  );
+
   it("não repete o valor recebido, que pode ser um segredo", () => {
     const attempt = () =>
       parseEnv({ ...valid, DATABASE_URL: "mysql://app:segredo-do-banco@host/db" });
@@ -39,5 +46,27 @@ describe("parseEnv", () => {
 
   it.each(["0", "-1", "1.5", "dois"])("recusa TRUSTED_PROXY_COUNT=%s", (TRUSTED_PROXY_COUNT) => {
     expect(() => parseEnv({ ...valid, TRUSTED_PROXY_COUNT })).toThrow(/TRUSTED_PROXY_COUNT/);
+  });
+});
+
+describe("exitIfEnvIsInvalid", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("encerra o processo dizendo qual variável está errada", () => {
+    vi.stubEnv("APP_URL", "app.exemplo.com");
+    const exit = vi.spyOn(process, "exit").mockReturnValue(undefined as never);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    exitIfEnvIsInvalid();
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("APP_URL"));
+  });
+
+  it("não faz nada quando está tudo certo", () => {
+    const exit = vi.spyOn(process, "exit").mockReturnValue(undefined as never);
+    exitIfEnvIsInvalid();
+    expect(exit).not.toHaveBeenCalled();
   });
 });

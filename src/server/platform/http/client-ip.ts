@@ -12,8 +12,12 @@ export function clientIp(headers: Headers, trustedProxyCount: number): string {
     .split(",")
     .map((address) => address.trim())
     .filter(Boolean);
-  return network(chain.at(-trustedProxyCount) ?? chain[0] ?? "unknown");
+  return network(withoutPort(chain.at(-trustedProxyCount) ?? chain[0] ?? "unknown"));
 }
+
+/** Há proxy que anexa a porta, que muda a cada conexão: "1.2.3.4:5678" ou "[2001:db8::1]:443". */
+const withoutPort = (address: string): string =>
+  /^\[(.+)\](?::\d+)?$/.exec(address)?.[1] ?? /^([\d.]+):\d+$/.exec(address)?.[1] ?? address;
 
 /**
  * Uma conexão IPv6 recebe um bloco /64 inteiro. Contar por endereço deixaria o visitante

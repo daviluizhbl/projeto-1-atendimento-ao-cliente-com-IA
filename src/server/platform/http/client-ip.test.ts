@@ -24,6 +24,10 @@ describe("clientIp", () => {
     { address: "2001:db8::1", network: "2001:db8:0:0::/64" },
     { address: "::1", network: "0:0:0:0::/64" },
     { address: "::ffff:203.0.113.7", network: "203.0.113.7" },
+    // Alguns proxies anexam a porta, que muda a cada conexão.
+    { address: "203.0.113.7:51234", network: "203.0.113.7" },
+    { address: "[2001:db8:1:2::9]:51234", network: "2001:db8:1:2::/64" },
+    { address: "[2001:db8:1:2::9]", network: "2001:db8:1:2::/64" },
   ])("trata $address como $network", ({ address, network }) => {
     expect(clientIp(forwarded(address), 1)).toBe(network);
   });
