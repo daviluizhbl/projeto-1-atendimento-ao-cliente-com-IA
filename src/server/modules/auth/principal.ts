@@ -18,13 +18,21 @@ export function requirePermission(principal: Principal, permission: Permission):
   if (!principal.permissions.has(permission)) throw new ForbiddenError();
 }
 
+/**
+ * Para incluir, alterar ou desativar alguém da equipe. Recebe o papel atual e o novo: quem
+ * não gerencia donos não mexe em um deles nem promove alguém a dono, inclusive a si.
+ */
+export function requireTeamChange(principal: Principal, ...roles: MemberRole[]): void {
+  requirePermission(principal, roles.includes("owner") ? "owners.manage" : "team.manage");
+}
+
 export type ScheduleScope =
   { kind: "all" } | { kind: "own"; professionalId: string } | { kind: "none" };
 
-/** Quais agendas a pessoa pode ver. */
-export function readableSchedule(principal: Principal): ScheduleScope {
-  if (principal.permissions.has("schedule.read.all")) return { kind: "all" };
-  // Conta de equipe sem profissional ligado não tem agenda própria: não vê nenhuma.
+/** Quais agendas a pessoa pode ver ou alterar. Ver a de todos não dá direito de alterá-la. */
+export function scheduleScope(principal: Principal, action: "read" | "write"): ScheduleScope {
+  if (principal.permissions.has(`schedule.${action}.all`)) return { kind: "all" };
+  // Conta de equipe sem profissional ligado não tem agenda própria.
   if (principal.professionalId === null) return { kind: "none" };
   return { kind: "own", professionalId: principal.professionalId };
 }

@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { POST as login } from "@/app/api/auth/login/route";
 import { POST as logout } from "@/app/api/auth/logout/route";
 import { GET as me } from "@/app/api/auth/me/route";
 import { protectedRoute } from "@/server/modules/auth/protected-route";
 import { findPrincipal } from "@/server/modules/auth/sessions";
+import { withTenant } from "@/server/platform/db";
 import { addMinutes, adminDb, createBusiness, createMember, PASSWORD } from "../support/fixtures";
 import { attemptLogin, request, sessionCookieFor } from "../support/http";
 
@@ -78,14 +80,35 @@ describe("entrar", () => {
     }
   });
 
-  it("quem atua em dois negócios entra no vínculo ativo mais antigo", async () => {
-    const [older, newer] = [await createBusiness(), await createBusiness()];
+  it("quem atua em mais de um negócio entra no vínculo ativo mais antigo", async () => {
+    const [left, older, newer] = [
+      await createBusiness(),
+      await createBusiness(),
+      await createBusiness(),
+    ];
     const { user } = await createMember(newer.tenantId, { createdAt: new Date("2026-06-01") });
-    await createMember(older.tenantId, { userId: user.id, createdAt: new Date("2026-01-01") });
+    await createMember(older.tenantId, { userId: user.id, createdAt: new Date("2026-03-01") });
+    const { membership: oldest } = await createMember(left.tenantId, {
+      userId: user.id,
+      createdAt: new Date("2026-01-01"),
+    });
+    await adminDb.membership.update({
+      where: { id: oldest.id },
+      data: { disabledAt: new Date() },
+    });
 
     const cookie = await sessionCookieFor(user.email);
     const body: unknown = await (await me(request("GET", { cookie }))).json();
     expect(body).toMatchObject({ tenant: { slug: older.tenant.slug } });
+  });
+
+  it("entrar por cima de uma sessão aberta encerra a anterior", async () => {
+    const { user, cookie } = await signIn();
+    const response = await login(
+      request("POST", { cookie, body: { email: user.email, password: PASSWORD } }),
+    );
+    expect(response.status).toBe(204);
+    expect(await statusOfMe(cookie)).toBe(401);
   });
 });
 
@@ -143,6 +166,33 @@ describe("sessão", () => {
     for (const { cookie } of [person, member, business]) {
       expect(await statusOfMe(cookie)).toBe(401);
     }
+  });
+
+  it("reativar a pessoa ou o vínculo não devolve a sessão que estava aberta", async () => {
+    // O caso real: o celular foi perdido, o dono desativa e depois reativa.
+    const [person, member] = [await signIn(), await signIn()];
+    for (const disabledAt of [new Date(), null]) {
+      await adminDb.user.update({ where: { id: person.user.id }, data: { disabledAt } });
+      // Pelo mesmo caminho que o painel usa, que não enxerga a tabela de sessões.
+      await withTenant(member.business.tenantId, (db) =>
+        db.membership.update({ where: { id: member.membership.id }, data: { disabledAt } }),
+      );
+    }
+    for (const { cookie, user } of [person, member]) {
+      expect(await statusOfMe(cookie)).toBe(401);
+      expect(await statusOfMe(await sessionCookieFor(user.email))).toBe(200);
+    }
+  });
+
+  it("trocar a senha encerra as sessões abertas; trocar o nome, não", async () => {
+    const { user, cookie } = await signIn();
+    const update = (data: { name?: string; passwordHash?: string }) =>
+      adminDb.user.update({ where: { id: user.id }, data });
+
+    await update({ name: "Outro nome" });
+    expect(await statusOfMe(cookie)).toBe(200);
+    await update({ passwordHash: "outra" });
+    expect(await statusOfMe(cookie)).toBe(401);
   });
 
   it("mudar o papel vale para quem já está dentro", async () => {

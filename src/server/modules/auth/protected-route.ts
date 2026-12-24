@@ -10,9 +10,14 @@ export interface ProtectedRouteInput<Body> extends RouteInput<Body> {
   principal: Principal;
 }
 
-/** Rota do painel: exige sessão, depois permissão e só então lê o corpo. */
+/**
+ * Rota do painel: exige sessão, depois permissão e só então lê o corpo.
+ *
+ * `permission` é obrigatória para que esquecê-la não compile. Nulo quer dizer que basta
+ * estar logado.
+ */
 export function protectedRoute<Body = undefined>(
-  options: { permission?: Permission; body?: z.ZodType<Body> },
+  options: { permission: Permission | null; body?: z.ZodType<Body> },
   handler: (input: ProtectedRouteInput<Body>) => Promise<Response>,
 ): RouteHandler {
   return route({}, async (input) => {

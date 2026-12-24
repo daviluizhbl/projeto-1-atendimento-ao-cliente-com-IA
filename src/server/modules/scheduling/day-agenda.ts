@@ -1,6 +1,6 @@
 import type { AppointmentStatus } from "@/generated/prisma/enums";
 import { localDayRange } from "@/lib/time";
-import { readableSchedule, type Principal } from "@/server/modules/auth/principal";
+import { scheduleScope, type Principal } from "@/server/modules/auth/principal";
 import { withTenant } from "@/server/platform/db";
 
 export interface AgendaItem {
@@ -15,7 +15,7 @@ export interface AgendaItem {
 
 /** Agendamentos do dia local do negócio que a pessoa tem permissão de ver. */
 export async function listDayAgenda(principal: Principal, now = new Date()): Promise<AgendaItem[]> {
-  const scope = readableSchedule(principal);
+  const scope = scheduleScope(principal, "read");
   if (scope.kind === "none") return [];
 
   const { tenantId, tenant } = principal;

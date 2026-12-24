@@ -65,6 +65,12 @@ describe("limite de tentativas de login", () => {
     expect((await attemptLogin("mais-um@exemplo.test", "x", ip)).status).toBe(429);
   });
 
+  it("insistir em uma conta já barrada não tranca os outros da mesma rede", async () => {
+    const [stubborn, colleague, ip] = [await createLogin(), await createLogin(), uniqueIp()];
+    await failAtOnce(MAX_FAILURES_PER_IP + 10, stubborn, ip);
+    expect((await attemptLogin(colleague, PASSWORD, ip)).status).toBe(204);
+  });
+
   it("não guarda e-mail no Redis", async () => {
     const email = await createLogin();
     await attemptLogin(email, "errada");

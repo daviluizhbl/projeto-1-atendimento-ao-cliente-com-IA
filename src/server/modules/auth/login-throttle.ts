@@ -25,7 +25,10 @@ interface Attempt {
 export async function countLoginAttempt(attempt: Attempt): Promise<void> {
   const { perAccount, perIp } = limiters();
   try {
-    await Promise.all([perAccount.consume(accountKey(attempt)), perIp.consume(attempt.ip)]);
+    // Nesta ordem: quem insiste em uma conta já barrada não gasta o limite do endereço,
+    // que é dividido com todos da mesma rede.
+    await perAccount.consume(accountKey(attempt));
+    await perIp.consume(attempt.ip);
   } catch (rejection) {
     if (rejection instanceof Error) throw rejection;
     const { msBeforeNext } = rejection as RateLimiterRes;
