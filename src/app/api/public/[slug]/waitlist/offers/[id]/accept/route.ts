@@ -16,7 +16,7 @@ export const POST = visitorRoute(
         authorize: mustOwn(visitor),
         source: "public_page",
       },
-      requestKey(request, "waitlist_offer.accept", visitor.verificationId),
+      requestKey(request, "waitlist_offer.accept", visitor.id),
     );
     return Response.json({ appointment }, { status: 201 });
   },

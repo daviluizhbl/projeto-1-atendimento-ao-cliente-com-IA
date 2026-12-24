@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { POST as cancel } from "@/app/api/public/[slug]/appointments/[id]/cancel/route";
 import { POST as reschedule } from "@/app/api/public/[slug]/appointments/[id]/reschedule/route";
@@ -224,10 +225,14 @@ describe("código por telefone", () => {
   });
 
   it("não conta quem já é cliente", async () => {
-    const known = await requestCode(business.customer.phone ?? "");
-    const unknown = await requestCode();
-    expect(known.response.status).toBe(unknown.response.status);
-    expect(Object.keys(known.response.body)).toEqual(Object.keys(unknown.response.body));
+    for (const phone of [business.customer.phone ?? "", uniquePhone()]) {
+      const { response } = await requestCode(phone);
+      expect(response.status).toBe(201);
+      expect(response.body).toEqual({
+        id: expect.any(String),
+        expiresAt: expect.any(String),
+      });
+    }
   });
 
   it("cinco códigos por hora para um telefone, venham de onde vierem", async () => {
@@ -242,6 +247,31 @@ describe("código por telefone", () => {
       expect(Number(refused.headers.get("retry-after"))).toBeGreaterThan(3000);
     }
     expect(send).not.toHaveBeenCalled();
+  });
+
+  it("código que não saiu não gasta o limite do telefone", async () => {
+    const phone = uniquePhone();
+    const mute = await createOpenBusiness();
+    await adminDb.messagingChannel.deleteMany({ where: { tenantId: mute.tenantId } });
+    const send = vi.spyOn(fakeProvider, "send").mockRejectedValue(new Error("provedor fora"));
+    for (const target of [mute, business]) {
+      for (let count = 0; count <= CODES_PER_PHONE.points; count++) {
+        const failed = await call(sendCode, "POST", { params: slugOf(target), body: { phone } });
+        expect(failed.status).toBe(503);
+      }
+    }
+    send.mockRestore();
+    await requestCode(phone);
+  });
+
+  it("código que talvez tenha saído gasta", async () => {
+    const options = { params: slugOf(business), body: { phone: uniquePhone() } };
+    const tooSlow = new DOMException("tempo esgotado", "TimeoutError");
+    vi.spyOn(fakeProvider, "send").mockRejectedValue(tooSlow);
+    for (let count = 1; count <= CODES_PER_PHONE.points; count++) {
+      expect((await call(sendCode, "POST", options)).status).toBe(503);
+    }
+    expect((await call(sendCode, "POST", options)).status).toBe(429);
   });
 
   it("um endereço não dispara códigos para muitos telefones", async () => {
@@ -324,6 +354,26 @@ describe("cliente marcando pelo link", () => {
     const last = { ...visitor.params, id: moved.body.appointment.id };
     expect((await call(cancel, "POST", { ...visitor, params: last })).status).toBe(200);
     expect((await call(myAppointments, "GET", visitor)).body.appointments).toEqual([]);
+  });
+
+  it("repetir o pedido em outra visita não marca de novo, e a chave é só da pessoa", async () => {
+    const roomy = await createOpenBusiness({ professionals: 3 });
+    const first = await visit(roomy);
+    const visits = [first, await visit(roomy, first.phone), await visit(roomy)];
+    const key = randomUUID();
+    const ids: string[] = [];
+    for (const visitor of visits) {
+      const { status, body } = await call(book, "POST", {
+        ...visitor,
+        key,
+        body: { serviceId: roomy.service.id, startsAt: slot("10:00"), customerName: "Bia" },
+      });
+      expect(status).toBe(201);
+      ids.push(body.appointment.id);
+    }
+    const [original, repeated, someoneElse] = ids;
+    expect(repeated).toBe(original);
+    expect(someoneElse).not.toBe(original);
   });
 
   it("sem confirmar o telefone, não marca nem vê nada", async () => {

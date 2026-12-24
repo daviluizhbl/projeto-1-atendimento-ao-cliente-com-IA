@@ -22,7 +22,7 @@ export const POST = visitorRoute(
         customer: { name: customerName, phone: visitor.phone },
         actor: actorOf(visitor),
       },
-      requestKey(request, "waitlist.join", visitor.verificationId),
+      requestKey(request, "waitlist.join", visitor.id),
     );
     return Response.json({ id }, { status: 201 });
   },

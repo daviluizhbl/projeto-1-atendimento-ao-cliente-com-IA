@@ -24,7 +24,7 @@ export const POST = visitorRoute(
         actor: actorOf(visitor),
         source: "public_page",
       },
-      requestKey(request, "appointment.book", visitor.verificationId),
+      requestKey(request, "appointment.book", visitor.id),
     );
     return Response.json({ appointment }, { status: 201 });
   },

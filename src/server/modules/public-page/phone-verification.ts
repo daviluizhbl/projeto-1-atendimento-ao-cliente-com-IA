@@ -4,12 +4,13 @@ import { hashPassword, passwordMatches } from "@/server/modules/auth/passwords";
 import { phoneSchema } from "@/server/modules/customers/phone";
 import {
   findDestination,
+  isTimeout,
   MessagingUnavailableError,
   sendMessage,
 } from "@/server/modules/messaging/send-message";
 import { createToken, sha256 } from "@/server/platform/crypto";
 import { withTenant } from "@/server/platform/db";
-import { countUse } from "@/server/platform/http/rate-limit";
+import { countUse, rateLimiter } from "@/server/platform/http/rate-limit";
 import { InvalidCodeError } from "./errors";
 import type { PublicBusiness } from "./public-business";
 import { VISIT_MS } from "./visitor";
@@ -35,26 +36,31 @@ export async function sendCode(
   now = new Date(),
 ): Promise<{ id: string; expiresAt: Date }> {
   await countUse(CODES_PER_IP, clientIp);
-  await countUse(CODES_PER_PHONE, sha256(phone));
+  const destination = await withTenant(tenantId, (db) =>
+    findDestination(db, tenantId, { phone, whatsappUserId: null }),
+  );
+  if (!destination) throw new MessagingUnavailableError();
+  const phoneKey = sha256(phone);
+  await countUse(CODES_PER_PHONE, phoneKey);
 
   const code = String(randomInt(10 ** CODE_DIGITS)).padStart(CODE_DIGITS, "0");
   // Fora da transação: o hash é lento de propósito e prenderia uma conexão.
   const codeHash = await hashPassword(code);
   const expiresAt = new Date(now.getTime() + CODE_VALID_MS);
-  const { id, destination } = await withTenant(tenantId, async (db) => ({
-    ...(await db.phoneVerification.create({
+  const { id } = await withTenant(tenantId, (db) =>
+    db.phoneVerification.create({
       data: { tenantId, phone, codeHash, expiresAt },
       select: { id: true },
-    })),
-    destination: await findDestination(db, tenantId, { phone, whatsappUserId: null }),
-  }));
+    }),
+  );
 
-  if (!destination) throw new MessagingUnavailableError();
   const content = { kind: "verification_code" as const, businessName: name, code };
   // Direto, sem passar pelo outbox: a pessoa está na tela esperando, e o código não pode
   // ficar gravado em lugar nenhum.
   await sendMessage({ ...destination, content }, `phone_verification:${id}`).catch(
-    (error: unknown) => {
+    async (error: unknown) => {
+      // O que não saiu não conta. Sem resposta a tempo, pode ter saído: esse conta.
+      if (!isTimeout(error)) await rateLimiter(CODES_PER_PHONE).reward(phoneKey);
       throw new MessagingUnavailableError({ cause: error });
     },
   );

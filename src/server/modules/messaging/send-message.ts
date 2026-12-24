@@ -52,6 +52,10 @@ export const providerFor: ProviderFor = (kind) => {
   return fakeProvider;
 };
 
+/** Ninguém respondeu a tempo: não se sabe se a mensagem saiu. */
+export const isTimeout = (error: unknown): boolean =>
+  error instanceof DOMException && error.name === "TimeoutError";
+
 /** Lança se a mensagem não sair. Repetir com a mesma chave não a entrega duas vezes. */
 export async function sendMessage(
   { provider: kind, to, content }: Draft,
@@ -59,7 +63,14 @@ export async function sendMessage(
   resolveProvider: ProviderFor = providerFor,
 ): Promise<void> {
   const signal = AbortSignal.timeout(SEND_LIMIT_MS);
-  await resolveProvider(kind).send({ to, idempotencyKey, content }, signal);
+  // Se o provedor não desistir, desistimos dele: cinco envios presos parariam o worker.
+  const timeout = new Promise<never>((_, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason as Error));
+  });
+  await Promise.race([
+    resolveProvider(kind).send({ to, idempotencyKey, content }, signal),
+    timeout,
+  ]);
   // Sem o ID que o provedor devolveu: o da Meta traz o telefone do cliente, codificado.
   getLogger().info({ provider: kind, kind: content.kind, idempotencyKey }, "mensagem enviada");
 }

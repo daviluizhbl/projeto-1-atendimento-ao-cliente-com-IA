@@ -17,7 +17,7 @@ export const POST = visitorRoute(
         source: "public_page",
         authorize: mustOwn(visitor),
       },
-      requestKey(request, "appointment.reschedule", visitor.verificationId),
+      requestKey(request, "appointment.reschedule", visitor.id),
     );
     return Response.json({ appointment }, { status: 201 });
   },

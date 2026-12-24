@@ -11,7 +11,8 @@ export const VISIT_MS = 60 * 60 * 1000;
 
 /** Quem provou ser dono de um telefone, para um negócio e por pouco tempo. */
 export interface Visitor {
-  verificationId: string;
+  /** O mesmo em toda visita desta pessoa, e não revela o telefone. */
+  id: string;
   phone: string;
   /** Nulo para quem ainda não tem cadastro no negócio. */
   customerId: string | null;
@@ -33,11 +34,11 @@ export async function findVisitor(
   return withTenant(tenantId, async (db) => {
     const verification = await db.phoneVerification.findFirst({
       where: { tenantId, sessionTokenHash: sha256(token), sessionExpiresAt: { gt: now } },
-      select: { id: true, phone: true },
+      select: { phone: true },
     });
     if (!verification) return null;
-    const { id: verificationId, phone } = verification;
-    return { verificationId, phone, customerId: await findCustomerByPhone(db, tenantId, phone) };
+    const { phone } = verification;
+    return { id: sha256(phone), phone, customerId: await findCustomerByPhone(db, tenantId, phone) };
   });
 }
 
