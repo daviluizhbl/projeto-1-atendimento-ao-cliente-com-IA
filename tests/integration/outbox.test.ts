@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { describe, expect, it, vi } from "vitest";
+import { recordDeliveryUpdate } from "@/server/modules/conversations/delivery-updates";
 import {
   DeliveryError,
   type MessagingProvider,
@@ -302,6 +303,23 @@ describe("processar um evento do outbox", () => {
     expect(sent).toHaveLength(1);
     expect(await eventNow(event.id)).toMatchObject({ status: "done", sentAt: DUE });
     // Vale a hora em que saiu, não a da segunda tentativa.
+    expect(await reminderOf(tenantId)).toMatchObject({ status: "sent", sentAt: DUE });
+  });
+
+  it("a conexão caiu depois de o provedor aceitar: o aviso dele impede mandar de novo", async () => {
+    const { tenantId, event } = await createDueReminder();
+    const send = vi.fn(async ({ idempotencyKey }: OutboundMessage) => {
+      const accepted = { externalId: "aceita", idempotencyKey, status: "sent" as const, at: DUE };
+      await recordDeliveryUpdate(tenantId, { ...accepted, code: null, unreachable: false });
+      throw new Error("sem resposta");
+    });
+    await processEvent(event, at24h({ resolveProvider: providerThat(send) }));
+    expect(await eventNow(event.id)).toMatchObject({ status: "pending", sentAt: DUE });
+
+    const later = addMinutes(DUE, 1);
+    await processEvent(event, at24h({ resolveProvider: providerThat(send), clock: () => later }));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await eventNow(event.id)).toMatchObject({ status: "done", sentAt: DUE });
     expect(await reminderOf(tenantId)).toMatchObject({ status: "sent", sentAt: DUE });
   });
 

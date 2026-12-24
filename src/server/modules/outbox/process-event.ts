@@ -12,7 +12,7 @@ const LEASE_MS = 60_000;
 /** Com as esperas abaixo, cerca de uma hora de insistência. */
 const MAX_ATTEMPTS = 12;
 const FIRST_RETRY_MS = 10_000;
-const MAX_RETRY_MS = 10 * 60_000;
+export const MAX_RETRY_MS = 10 * 60_000;
 
 export interface ReceivedEvent<Payload> extends EventRef {
   payload: Payload;
@@ -224,7 +224,10 @@ export async function undoDelivery(
   await readable?.handler.abandon?.(db, readable.received, failure);
 }
 
-/** Grava o desfecho, se o evento ainda for nosso: quem o pega de novo muda `attempts`. */
+/**
+ * Grava o desfecho, se o evento ainda for nosso: quem o pega de novo muda `attempts`. Não saber
+ * se a mensagem saiu não apaga `sentAt`: o provedor pode ter avisado que a recebeu.
+ */
 async function settle(
   db: TenantDb,
   { tenantId, id, attempts }: TakenEvent,
@@ -238,7 +241,7 @@ async function settle(
 ): Promise<void> {
   const { count } = await db.outboxEvent.updateMany({
     where: { tenantId, id, status: "processing", attempts },
-    data: outcome,
+    data: { ...outcome, sentAt: outcome.sentAt ?? undefined },
   });
   if (count === 0) throw new LeaseLostError();
 }
