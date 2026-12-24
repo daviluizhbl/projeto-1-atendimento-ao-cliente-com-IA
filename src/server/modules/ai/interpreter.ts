@@ -132,8 +132,9 @@ async function callOnce(
     if (signal.aborted) {
       return { run: { status: "timeout", latencyMs: latency() }, isFinal: false };
     }
-    if (!(error instanceof AiProviderError)) throw error;
-    const { code: errorCode, isTemporary } = error;
+    // Página de proxy ou corpo cortado: o SDK não os embrulha, e a mensagem pode citar o texto.
+    const { code: errorCode, isTemporary } =
+      error instanceof AiProviderError ? error : { code: nameOf(error), isTemporary: true };
     return {
       run: { status: "provider_error", latencyMs: latency(), errorCode },
       isFinal: !isTemporary,
@@ -141,19 +142,25 @@ async function callOnce(
   }
 }
 
+const nameOf = (error: unknown): string => (error instanceof Error ? error.name : "unknown");
+
+/** O caractere nulo e meio emoji, como o JSON os escreve. O Postgres recusa os dois. */
+const UNSTORABLE = /\\u(?:0000|d[89a-f][0-9a-f]{2})/;
+
 /** A única porta de entrada do que a IA diz: passa inteiro pelo schema ou não passa. */
 function read({
   text,
   stopReason,
 }: RawInterpretation): Pick<Run, "status" | "output" | "errorCode"> {
   if (text === null) return { status: "invalid_output", errorCode: stopReason ?? "empty" };
-  // O Postgres não guarda o caractere nulo, e nenhuma resposta honesta o traz.
-  if (text.includes("\\u0000")) return { status: "invalid_output", errorCode: "null_character" };
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
     return { status: "invalid_output", errorCode: "not_json" };
+  }
+  if (UNSTORABLE.test(JSON.stringify(parsed))) {
+    return { status: "invalid_output", errorCode: "unstorable_character" };
   }
   const { success, data } = interpretationSchema.safeParse(parsed);
   return success

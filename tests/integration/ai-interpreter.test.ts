@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createAnthropicProvider } from "@/server/modules/ai/anthropic-provider";
 import { createInterpreter, type InterpreterOptions } from "@/server/modules/ai/interpreter";
+import { createOpenAiProvider } from "@/server/modules/ai/openai-provider";
 import {
   AiProviderError,
   type AiProvider,
@@ -10,6 +12,7 @@ import { receiveMessage } from "@/server/modules/conversations/receive";
 import { interpretation, promptContext } from "../support/ai";
 import { addMinutes, adminDb, createOpenBusiness, uniquePhone } from "../support/fixtures";
 import { NOW } from "../support/scheduling";
+import { startStubServer, type StubServer } from "../support/stub-server";
 
 type Reply = Partial<RawInterpretation> | Error | "hang";
 
@@ -41,7 +44,14 @@ const down = () => new AiProviderError(503);
 async function createQuestion(replies: Reply[], options: Partial<InterpreterOptions> = {}) {
   const { tenantId, channel } = await createOpenBusiness();
   const from = { phone: uniquePhone(), whatsappUserId: null };
-  const inbound = { externalId: "m1", from, profileName: null, sentAt: NOW, text: "Oi" };
+  const inbound = {
+    externalId: "m1",
+    from,
+    profileName: null,
+    sentAt: NOW,
+    quotedId: null,
+    text: "Oi",
+  };
   await receiveMessage({ id: channel.id, tenantId }, inbound, NOW);
   const message = await adminDb.message.findFirstOrThrow({ where: { tenantId } });
   const { provider, requests } = scripted(...replies);
@@ -100,9 +110,14 @@ describe("interpretar uma mensagem", () => {
     ["JSON fora do schema", { text: '{"intent":"book"}' }, "schema_mismatch"],
     ["recusa do modelo", { stopReason: "refusal" }, "refusal"],
     [
-      "caractere que o banco não guarda",
+      "caractere nulo, que o banco não guarda",
       { text: JSON.stringify(interpretation({ draft_reply: "Oi\0" })) },
-      "null_character",
+      "unstorable_character",
+    ],
+    [
+      "meio emoji, que o banco também não guarda",
+      { text: JSON.stringify(interpretation({ draft_reply: "Oi \ud83d" })) },
+      "unstorable_character",
     ],
   ])("%s: registra, tenta de novo e aproveita a segunda", async (_, bad, errorCode) => {
     const { ask, runs } = await createQuestion([bad, GOOD]);
@@ -165,5 +180,32 @@ describe("interpretar uma mensagem", () => {
     expect(await ask(addMinutes(NOW, 24 * 60 - 1))).toEqual({ kind: "unavailable" });
     expect(requests).toEqual([]);
     expect(await ask(addMinutes(NOW, 24 * 60))).toMatchObject({ kind: "understood" });
+  });
+});
+
+describe("um 200 que não é resposta", () => {
+  let server: StubServer;
+  beforeAll(async () => {
+    server = await startStubServer();
+  });
+  afterAll(() => server.close());
+
+  const adapters = { anthropic: createAnthropicProvider, openai: createOpenAiProvider };
+  it.each(
+    (["anthropic", "openai"] as const).flatMap((name) => [
+      [name, "a página de um proxy", "<html>Volte mais tarde</html>"] as const,
+      [name, "um corpo cortado no meio", { cut: '{"id":"msg_1","content":[{"ty' }] as const,
+      [name, "outro JSON", { ok: true }] as const,
+    ]),
+  )("%s com %s: conta como fora do ar, sem derrubar a conversa", async (name, _, body) => {
+    server.reset();
+    for (let attempt = 0; attempt < 2; attempt += 1) server.reply(200, body);
+    const provider = adapters[name]("chave-de-teste", server.url);
+    const { ask, runs } = await createQuestion([], { provider, timeoutMs: 5_000 });
+    expect(await ask()).toEqual({ kind: "unavailable" });
+    expect(server.requests).toHaveLength(2);
+    // O código é só o nome do erro: o resto dele pode citar o que o cliente escreveu.
+    const failed = { status: "provider_error", errorCode: expect.stringMatching(/^\w+$/) };
+    expect(await runs()).toMatchObject([failed, failed]);
   });
 });

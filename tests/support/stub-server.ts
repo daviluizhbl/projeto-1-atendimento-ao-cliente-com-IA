@@ -12,7 +12,8 @@ export type StubServer = Awaited<ReturnType<typeof startStubServer>>;
 
 /**
  * Faz o papel da Meta ou do provedor de IA, por HTTP de verdade: o que sai do adapter é o que
- * chega aqui. Responde na ordem de `reply`; sem resposta marcada, 500.
+ * chega aqui. Responde na ordem de `reply`; sem resposta marcada, 500. Um corpo `{ cut }` diz
+ * que é JSON e termina no meio.
  */
 export async function startStubServer() {
   const requests: ReceivedRequest[] = [];
@@ -35,11 +36,11 @@ export async function startStubServer() {
         response.write('{"id":');
         return;
       }
-      const isText = typeof reply.body === "string";
-      response.writeHead(reply.status, {
-        "content-type": isText ? "text/html" : "application/json",
-      });
-      response.end(isText ? reply.body : JSON.stringify(reply.body));
+      const { status, body } = reply;
+      const isText = typeof body === "string";
+      const isCut = typeof body === "object" && body !== null && "cut" in body;
+      response.writeHead(status, { "content-type": isText ? "text/html" : "application/json" });
+      response.end(isText ? body : isCut ? body.cut : JSON.stringify(body));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

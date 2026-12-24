@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findByName, plain, readName } from "./plain-text";
+import { clip, findByName, plain, readName } from "./plain-text";
 
 describe("plain", () => {
   it.each([
@@ -12,6 +12,17 @@ describe("plain", () => {
     ["😊", ""],
   ])("%s", (typed, expected) => {
     expect(plain(typed)).toBe(expected);
+  });
+});
+
+describe("clip", () => {
+  it.each([
+    ["abc", "abc"],
+    ["abcd", "abc"],
+    ["ab😀", "ab"],
+    ["a😀b", "a😀"],
+  ])("%s com três posições vira %s", (text, expected) => {
+    expect(clip(text, 3)).toBe(expected);
   });
 });
 

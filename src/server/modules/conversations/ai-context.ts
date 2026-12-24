@@ -1,5 +1,6 @@
 import { subHours } from "date-fns";
 import { formatPrice, formatTime } from "@/lib/format";
+import { clip } from "@/lib/plain-text";
 import { addDaysToDate, datesBetween, weekdayOf } from "@/lib/time";
 import type { PromptContext } from "@/server/modules/ai/prompts";
 import { withTenant } from "@/server/platform/db";
@@ -9,8 +10,6 @@ const MAX_MESSAGES = 10;
 const HISTORY_HOURS = 24;
 const MAX_TEXT = 1_000;
 const DAYS_LISTED = 14;
-
-const clip = (text: string): string => text.slice(0, MAX_TEXT);
 
 /** O que a IA precisa para entender a mensagem, e só isso: nem telefone nem nome de cadastro. */
 export async function describeForAi(turn: Turn): Promise<PromptContext> {
@@ -52,10 +51,10 @@ export async function describeForAi(turn: Turn): Promise<PromptContext> {
     current_goal: plan?.goal ?? null,
     history: recent.reverse().map(({ direction, body }) => ({
       from: direction === "inbound" ? "customer" : "business",
-      text: clip(body ?? ""),
+      text: clip(body ?? "", MAX_TEXT),
     })),
     messages: unread
-      .map(({ body }) => clip(textOf(body)))
+      .map(({ body }) => clip(textOf(body), MAX_TEXT))
       .filter((text) => text !== "")
       .slice(-MAX_MESSAGES),
   };

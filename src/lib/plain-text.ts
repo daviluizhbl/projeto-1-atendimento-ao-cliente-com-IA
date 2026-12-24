@@ -11,6 +11,10 @@ export const plain = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** O começo do texto, sem partir um emoji ao meio: a IA recusaria o pedido inteiro. */
+export const clip = (text: string, max: number): string =>
+  text.slice(0, max).replace(/\p{Cs}$/u, "");
+
 /** O que acompanha um nome, um dia ou uma hora sem mudar o sentido. */
 export const FILLERS: ReadonlySet<string> = new Set([
   ...["a", "as", "o", "de", "da", "do", "dia", "na", "no", "para", "pra", "em", "por", "favor"],
