@@ -1,7 +1,7 @@
 import type { EventHandlers } from "@/server/modules/outbox/process-event";
 import { composeReminder, settleReminder } from "@/server/modules/scheduling/reminder-delivery";
 import { expireEntry } from "@/server/modules/scheduling/waitlist/entries";
-import { composeOffer } from "@/server/modules/scheduling/waitlist/offer-delivery";
+import { composeOffer, recordNotice } from "@/server/modules/scheduling/waitlist/offer-delivery";
 import { offerOpenTime } from "@/server/modules/scheduling/waitlist/offer-open-time";
 import { expireOffer } from "@/server/modules/scheduling/waitlist/offers";
 import { searchAgain } from "@/server/modules/scheduling/waitlist/search-again";
@@ -22,9 +22,14 @@ export const handlers: EventHandlers = {
         now,
       ),
   },
-  "waitlist.offered": { compose: composeOffer },
+  "waitlist.offered": {
+    compose: composeOffer,
+    finish: async (db, event, sent) => {
+      if (sent) await recordNotice(db, event);
+    },
+  },
   "waitlist.offer_expired": {
-    finish: (db, { payload, now }) => expireOffer(db, payload.offerId, now),
+    finish: (db, { tenantId, payload, now }) => expireOffer(db, tenantId, payload.offerId, now),
   },
   "waitlist.returned": {
     finish: (db, { tenantId, payload, now }) => searchAgain(db, tenantId, payload.entryId, now),

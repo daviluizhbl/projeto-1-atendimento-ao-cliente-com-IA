@@ -91,17 +91,19 @@ export async function closeSatisfiedEntries(
     tenantId: string;
     customerId: string;
     serviceId: string;
+    professionalId: string;
     startsAt: Date;
     endsAt: Date;
   },
   now: Date,
 ): Promise<void> {
-  const { tenantId, customerId, serviceId, startsAt, endsAt } = booked;
+  const { tenantId, customerId, serviceId, professionalId, startsAt, endsAt } = booked;
   const entries = await db.waitlistEntry.findMany({
     where: {
       tenantId,
       customerId,
       serviceId,
+      OR: [{ professionalId: null }, { professionalId }],
       status: { in: OPEN },
       earliestAt: { lte: startsAt },
       latestAt: { gte: endsAt },

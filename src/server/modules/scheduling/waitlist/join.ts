@@ -8,6 +8,7 @@ import { withTenant, type TenantDb } from "@/server/platform/db";
 import { ValidationError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { loadAgendas, lockAgendas } from "../agenda-data";
+import { rulesFor } from "../appointments";
 import { loadBusiness } from "../business";
 import {
   datesOf,
@@ -17,10 +18,17 @@ import {
   type TimeWindow,
 } from "../openings";
 import { OPEN } from "./entries";
-import { AlreadyWaitingError, CustomerUnreachableError, SlotsAvailableError } from "./errors";
+import {
+  AlreadyWaitingError,
+  CustomerUnreachableError,
+  SlotsAvailableError,
+  TooManyWaitsError,
+} from "./errors";
 
 const MAX_WINDOW_DAYS = 31;
 const MAX_ALTERNATIVES = 5;
+/** Um telefone confirmado não pode ocupar a fila inteira. A equipe não tem este teto. */
+const MAX_OPEN_WAITS = 5;
 
 export interface WaitlistRequest extends TimeWindow {
   tenantId: string;
@@ -69,7 +77,7 @@ async function join(db: TenantDb, request: WaitlistRequest, now: Date): Promise<
   if (openings.length > 0) throw new SlotsAvailableError(openings.slice(0, MAX_ALTERNATIVES));
 
   const customerId = await resolveCustomer(db, tenantId, request.customer);
-  await requireNoOtherWait(db, { tenantId, customerId, serviceId, ...window });
+  await requireRoomToWait(db, { tenantId, actor, customerId, serviceId, ...window });
 
   const { id } = await db.waitlistEntry.create({
     data: {
@@ -119,11 +127,11 @@ function requireReasonableWindow({ from, until }: TimeWindow, rules: BookingRule
 }
 
 /** Duas esperas pelo mesmo atendimento renderiam duas ofertas à mesma pessoa. */
-async function requireNoOtherWait(
+async function requireRoomToWait(
   db: TenantDb,
-  wait: TimeWindow & { tenantId: string; customerId: string; serviceId: string },
+  wait: TimeWindow & { tenantId: string; actor: Actor; customerId: string; serviceId: string },
 ): Promise<void> {
-  const { tenantId, customerId, serviceId, from, until } = wait;
+  const { tenantId, actor, customerId, serviceId, from, until } = wait;
   // Dois pedidos simultâneos do mesmo cliente: o segundo só procura depois do primeiro gravar.
   const [customer] = await db.$queryRaw<{ reachable: boolean }[]>`
     SELECT num_nonnulls(phone, whatsapp_user_id) > 0 AS reachable FROM customers
@@ -131,16 +139,11 @@ async function requireNoOtherWait(
     FOR NO KEY UPDATE`;
   if (!customer?.reachable) throw new CustomerUnreachableError();
 
-  const other = await db.waitlistEntry.findFirst({
-    where: {
-      tenantId,
-      customerId,
-      serviceId,
-      status: { in: OPEN },
-      earliestAt: { lt: until },
-      latestAt: { gt: from },
-    },
-    select: { id: true },
+  const open = { tenantId, customerId, status: { in: OPEN } };
+  const same = await db.waitlistEntry.count({
+    where: { ...open, serviceId, earliestAt: { lt: until }, latestAt: { gt: from } },
   });
-  if (other) throw new AlreadyWaitingError();
+  if (same > 0) throw new AlreadyWaitingError();
+  const all = await db.waitlistEntry.count({ where: open });
+  if (rulesFor(actor) === "customer" && all >= MAX_OPEN_WAITS) throw new TooManyWaitsError();
 }

@@ -536,6 +536,8 @@ enum WaitlistOfferStatus {
   accepted
   declined
   expired
+  /// Aceita tarde demais: outra pessoa já tinha marcado.
+  lost
 
   @@map("waitlist_offer_status")
 }
@@ -550,6 +552,8 @@ model WaitlistOffer {
   endsAt         DateTime            @map("ends_at") @db.Timestamptz(3)
   status         WaitlistOfferStatus @default(pending)
   expiresAt      DateTime            @map("expires_at") @db.Timestamptz(3)
+  /// Quando o aviso saiu. Nulo: a pessoa não chegou a saber.
+  notifiedAt     DateTime?           @map("notified_at") @db.Timestamptz(3)
   createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 

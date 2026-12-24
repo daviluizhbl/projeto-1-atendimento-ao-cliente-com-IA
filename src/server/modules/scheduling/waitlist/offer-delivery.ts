@@ -42,3 +42,14 @@ export async function composeOffer(
     }
   );
 }
+
+/** Quem não chegou a saber da oferta não pode ser tratado como quem a deixou passar. */
+export async function recordNotice(
+  db: TenantDb,
+  { tenantId, payload, now }: ReceivedEvent<{ offerId: string }>,
+): Promise<void> {
+  await db.waitlistOffer.updateMany({
+    where: { tenantId, id: payload.offerId },
+    data: { notifiedAt: now },
+  });
+}

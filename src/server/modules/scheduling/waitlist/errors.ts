@@ -18,6 +18,16 @@ export class AlreadyWaitingError extends AppError {
   }
 }
 
+export class TooManyWaitsError extends AppError {
+  constructor() {
+    super(
+      "too_many_waits",
+      409,
+      "Você já está em muitas esperas. Saia de uma delas ou fale com o estabelecimento.",
+    );
+  }
+}
+
 export class CustomerUnreachableError extends AppError {
   constructor() {
     super(

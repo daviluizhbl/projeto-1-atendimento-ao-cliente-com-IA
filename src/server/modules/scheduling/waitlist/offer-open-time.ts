@@ -1,4 +1,5 @@
 import { addDays, addMinutes, max, min } from "date-fns";
+import type { WaitlistOfferStatus } from "@/generated/prisma/enums";
 import { recordAudit, SYSTEM } from "@/server/modules/audit/record-audit";
 import { BOOKABLE_SERVICE, type BookableService } from "@/server/modules/catalog/service-offer";
 import { publish } from "@/server/modules/outbox/events";
@@ -7,6 +8,7 @@ import { loadAgendas, lockAgendas } from "../agenda-data";
 import { occupiedRange, type Agenda } from "../availability";
 import { loadBusiness, type Business } from "../business";
 import { datesOf, openingsWithin, type TimeWindow } from "../openings";
+import { OPEN } from "./entries";
 
 /** Ninguém responde a uma oferta que vence em menos tempo que isto. */
 const MIN_RESPONSE_MINUTES = 5;
@@ -28,8 +30,10 @@ interface WaitingEntry extends TimeWindow {
   id: string;
   service: BookableService;
   professionalId: string | null;
-  /** O que ela já recebeu e não quis, ou não respondeu a tempo. */
-  turnedDown: readonly Slot[];
+  /** O que a pessoa não quis ou deixou passar, nesta espera ou em outra. */
+  refused: readonly Slot[];
+  /** O que foi oferecido a ela sem que o aviso saísse. */
+  missed: readonly (Slot & { expiresAt: Date })[];
 }
 
 /**
@@ -67,18 +71,42 @@ export async function offerOpenTime(
   );
   const candidates = await withPendingOffers(db, tenantId, agendas, now);
 
-  for (const entry of entries) {
-    const suitable = candidates.filter(({ professionalId }) =>
-      serves(providers, professionalId, entry),
-    );
-    const slot = findSlot(suitable, entry, business, now);
-    if (!slot) continue;
-    await createOffer(db, business, entry, slot, now);
-    // O próximo da lista não recebe o mesmo horário.
-    const agenda = candidates.find(({ professionalId }) => professionalId === slot.professionalId);
-    agenda?.busy.push(occupiedRange(slot.startsAt.getTime(), entry.service));
-  }
+  /** Uma volta na fila. Devolve quem ficou sem oferta. */
+  const goRound = async (
+    queue: readonly WaitingEntry[],
+    exceptFor: (entry: WaitingEntry) => readonly Slot[],
+  ): Promise<WaitingEntry[]> => {
+    const unserved: WaitingEntry[] = [];
+    for (const entry of queue) {
+      const suitable = candidates.filter(({ professionalId }) =>
+        serves(providers, professionalId, entry),
+      );
+      const slot = findSlot(suitable, entry, exceptFor(entry), business, now);
+      if (!slot) {
+        unserved.push(entry);
+        continue;
+      }
+      await createOffer(db, business, entry, slot, now);
+      // O próximo da lista não recebe o mesmo horário.
+      const agenda = candidates.find(
+        ({ professionalId }) => professionalId === slot.professionalId,
+      );
+      agenda?.busy.push(occupiedRange(slot.startsAt.getTime(), entry.service));
+    }
+    return unserved;
+  };
+
+  const unserved = await goRound(entries, ({ refused, missed }) => [...refused, ...missed]);
+  if (entryId) return;
+  // Quem não foi avisado pode receber o mesmo horário, mas só depois dos outros e em rodízio:
+  // um telefone que não recebe nada o prenderia para sempre.
+  const unaware = unserved.filter(({ missed }) => missed.length > 0);
+  unaware.sort((a, b) => lastMissed(a) - lastMissed(b));
+  await goRound(unaware, ({ refused }) => refused);
 }
+
+const lastMissed = ({ missed }: WaitingEntry): number =>
+  Math.max(...missed.map(({ expiresAt }) => expiresAt.getTime()));
 
 /** Que serviços do catálogo cada profissional ativo executa. */
 type Providers = ReadonlyMap<string, ReadonlySet<string>>;
@@ -137,16 +165,43 @@ async function lockWaitingEntries(
       earliestAt: true,
       latestAt: true,
       service: { select: BOOKABLE_SERVICE },
-      offers: { select: { professionalId: true, startsAt: true, endsAt: true } },
+      customer: { select: { waitlistEntries: PAST_OFFERS } },
     },
   });
-  return entries.map(({ earliestAt, latestAt, offers, ...entry }) => ({
-    ...entry,
-    from: max([earliestAt, from]),
-    until: min([latestAt, until]),
-    turnedDown: offers,
-  }));
+  return entries.map(({ earliestAt, latestAt, customer, ...entry }) => {
+    const past = customer.waitlistEntries.flatMap(({ offers }) => offers);
+    return {
+      ...entry,
+      from: max([earliestAt, from]),
+      until: min([latestAt, until]),
+      refused: past.filter((offer) => !wentUnnoticed(offer)),
+      missed: past.filter(wentUnnoticed),
+    };
+  });
 }
+
+const NOT_TAKEN: WaitlistOfferStatus[] = ["declined", "expired"];
+
+/** O que já foi oferecido a uma pessoa nas esperas que ela mantém. */
+const PAST_OFFERS = {
+  where: { status: { in: OPEN } },
+  select: {
+    offers: {
+      where: { status: { in: NOT_TAKEN } },
+      select: {
+        professionalId: true,
+        startsAt: true,
+        endsAt: true,
+        expiresAt: true,
+        status: true,
+        notifiedAt: true,
+      },
+    },
+  },
+} as const;
+
+const wentUnnoticed = (offer: { status: WaitlistOfferStatus; notifiedAt: Date | null }): boolean =>
+  offer.status === "expired" && !offer.notifiedAt;
 
 /** Horário oferecido e ainda sem resposta conta como ocupado, para não ir a duas pessoas. */
 async function withPendingOffers(
@@ -182,6 +237,7 @@ async function withPendingOffers(
 function findSlot(
   agendas: readonly Agenda[],
   entry: WaitingEntry,
+  except: readonly Slot[],
   business: Business,
   now: Date,
 ): Slot | undefined {
@@ -194,8 +250,8 @@ function findSlot(
     now: addMinutes(now, MIN_RESPONSE_MINUTES),
   };
   // Quem não quis as 10:00 também não vai querer as 10:15 com a mesma pessoa.
-  const wasTurnedDown = (slot: Slot) =>
-    entry.turnedDown.some(
+  const isExcepted = (slot: Slot) =>
+    except.some(
       (offer) =>
         offer.professionalId === slot.professionalId &&
         offer.startsAt < slot.endsAt &&
@@ -206,7 +262,7 @@ function findSlot(
       const endsAt = addMinutes(startsAt, entry.service.durationMinutes);
       return professionalIds.map((professionalId) => ({ professionalId, startsAt, endsAt }));
     })
-    .find((slot) => !wasTurnedDown(slot));
+    .find((slot) => !isExcepted(slot));
 }
 
 async function createOffer(

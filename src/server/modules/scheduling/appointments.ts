@@ -154,7 +154,8 @@ export async function createAppointment(
     select: { id: true },
   });
   await scheduleReminders(db, { tenantId, id, startsAt }, now);
-  await closeSatisfiedEntries(db, { tenantId, customerId, serviceId, startsAt, endsAt }, now);
+  const booked = { tenantId, customerId, serviceId, professionalId, startsAt, endsAt };
+  await closeSatisfiedEntries(db, booked, now);
   await recordAudit(db, tenantId, actor, {
     entityType: "appointment",
     entityId: id,

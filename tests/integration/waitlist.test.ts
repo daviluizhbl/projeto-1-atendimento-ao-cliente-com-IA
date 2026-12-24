@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ServiceUnavailableError } from "@/server/modules/catalog/service-offer";
-import { processEvent } from "@/server/modules/outbox/process-event";
+import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { SlotUnavailableError } from "@/server/modules/scheduling/errors";
 import { createTimeBlock, deleteTimeBlock } from "@/server/modules/scheduling/time-blocks";
@@ -9,13 +9,18 @@ import {
   CustomerUnreachableError,
   OfferClosedError,
   SlotsAvailableError,
+  TooManyWaitsError,
   WaitlistEntryClosedError,
 } from "@/server/modules/scheduling/waitlist/errors";
 import { expireEntry } from "@/server/modules/scheduling/waitlist/entries";
 import { joinWaitlist, type WaitlistRequest } from "@/server/modules/scheduling/waitlist/join";
 import { leaveWaitlist } from "@/server/modules/scheduling/waitlist/leave";
 import { listWaitlist } from "@/server/modules/scheduling/waitlist/list-waitlist";
-import { acceptOffer, declineOffer } from "@/server/modules/scheduling/waitlist/offers";
+import {
+  acceptOffer,
+  declineOffer,
+  expireOffer,
+} from "@/server/modules/scheduling/waitlist/offers";
 import { searchAgain } from "@/server/modules/scheduling/waitlist/search-again";
 import { withTenant } from "@/server/platform/db";
 import { NotFoundError, ValidationError } from "@/server/platform/errors";
@@ -80,9 +85,9 @@ async function createFullBusiness(options: Parameters<typeof createOpenBusiness>
     NOW,
   );
   /** Libera a hora inteira e faz o worker trabalhar. */
-  const reopen = async (now = NOW) => {
+  const reopen = async (now = NOW, processing: Partial<Processing> = {}) => {
     await deleteTimeBlock(business.tenantId, block.id, staffActor(), allowed, now);
-    return processEvents(business.tenantId, now);
+    return processEvents(business.tenantId, now, processing);
   };
   return { ...business, reopen };
 }
@@ -196,6 +201,25 @@ describe("entrar na lista de espera", () => {
       business.team.map(({ id }) => join(business, { professionalId: id })),
     );
     expect(attempts.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("cinco esperas abertas por cliente, mas a equipe pode pôr mais", async () => {
+    const business = await createFullBusiness();
+    const { tenantId, customer, service } = business;
+    await adminDb.waitlistEntry.createMany({
+      data: ["2027-03-10", "2027-03-11", "2027-03-12", "2027-03-13", "2027-03-14"].map((date) => ({
+        tenantId,
+        customerId: customer.id,
+        serviceId: service.id,
+        earliestAt: at("10:00", date),
+        latestAt: at("11:00", date),
+      })),
+    });
+    await expect(join(business)).rejects.toThrow(TooManyWaitsError);
+    await join(business, { actor: staffActor() });
+
+    await adminDb.waitlistEntry.updateMany({ where: { tenantId }, data: { status: "cancelled" } });
+    await join(business);
   });
 
   it("repetir o pedido com a mesma chave devolve a mesma espera", async () => {
@@ -448,12 +472,33 @@ describe("responder à oferta", () => {
     expect((refusal as SlotUnavailableError).alternatives).toHaveLength(5);
     expect(await entryOf(entryId)).toMatchObject({
       status: "waiting",
-      offers: [{ status: "expired" }],
+      offers: [{ status: "lost" }],
     });
 
     // Ainda havia 10:30 livre dentro da janela: a busca recomeça e ela recebe outra oferta.
     await processEvents(tenantId);
     expect(await pendingOfferOf(entryId)).toMatchObject({ startsAt: at("10:30") });
+  });
+
+  it("quem disse sim e perdeu a disputa recebe o mesmo horário, se ele abrir de novo", async () => {
+    const business = await createFullBusiness();
+    const { tenantId } = business;
+    const entryId = await join(business, { until: at("10:30") });
+    await business.reopen();
+    const offer = await pendingOfferOf(entryId);
+    const rival = await createCustomer(tenantId);
+    const { id: appointmentId } = await bookFor(business, { customer: rival });
+    await expect(accept(tenantId, offer.id)).rejects.toThrow(SlotUnavailableError);
+    await processEvents(tenantId);
+    expect(await entryOf(entryId)).toMatchObject({
+      status: "waiting",
+      offers: [{ status: "lost" }],
+    });
+
+    const actor = customerActor();
+    await cancelAppointment({ tenantId, appointmentId, actor, authorize: allowed }, NOW);
+    await processEvents(tenantId);
+    expect(await pendingOfferOf(entryId)).toMatchObject({ startsAt: at("10:00") });
   });
 
   it("disputando com um agendamento, exatamente um fica com o horário", async () => {
@@ -546,6 +591,124 @@ describe("responder à oferta", () => {
     expect((await entryOf(entryId)).offers[0]).toMatchObject({ status: "expired" });
   });
 
+  it("quem não quis um horário não o recebe de novo por outro serviço", async () => {
+    const business = await createFullBusiness();
+    const { tenantId, professional } = business;
+    const beard = await adminDb.service.create({
+      data: { tenantId, name: "Barba", durationMinutes: 30, priceCents: 30_00 },
+    });
+    await adminDb.professionalService.create({
+      data: { tenantId, professionalId: professional.id, serviceId: beard.id },
+    });
+    const window = { until: at("10:30") };
+    const haircut = await join(business, window);
+    const trim = await join(business, { ...window, serviceId: beard.id });
+    const next = await joinSomeoneElse(business, window);
+    await business.reopen();
+
+    await decline(tenantId, (await pendingOfferOf(haircut)).id);
+    await processEvents(tenantId);
+    expect(await entryOf(trim)).toMatchObject({ status: "waiting", offers: [] });
+    expect(await pendingOfferOf(next.entryId)).toMatchObject({ startsAt: at("10:00") });
+  });
+
+  it.each([
+    ["o negócio estava sem canal", false, {}],
+    [
+      "o provedor estava fora",
+      true,
+      {
+        resolveProvider: () => {
+          throw new Error("provedor fora");
+        },
+      },
+    ],
+  ])("se o aviso não saiu porque %s, ninguém recusou nada", async (_, active, failing) => {
+    const business = await createFullBusiness();
+    const { tenantId } = business;
+    const setChannel = (on: boolean) =>
+      adminDb.messagingChannel.updateMany({ where: { tenantId }, data: { active: on } });
+    const window = { until: at("10:30") };
+    const first = await join(business, window);
+    const { entryId: second } = await joinSomeoneElse(business, window);
+
+    await setChannel(active);
+    let now = NOW;
+    await business.reopen(now, failing);
+    // Quem não soube da oferta passa a vez aos outros, e nem por isso sai da lista.
+    for (const holder of [first, second, first, second, first, second, first, second]) {
+      expect(await pendingOfferOf(holder)).toMatchObject({ notifiedAt: null });
+      now = addMinutes(now, 30);
+      await processEvents(tenantId, now, failing);
+    }
+
+    await setChannel(true);
+    now = addMinutes(now, 30);
+    expect(await processEvents(tenantId, now)).toMatchObject([
+      { content: { kind: "waitlist_offer", startsAt: at("10:00") } },
+    ]);
+    expect(await pendingOfferOf(second)).toMatchObject({ notifiedAt: now });
+  });
+
+  it("quem não foi avisado não passa na frente, nem na busca feita só para ele", async () => {
+    const business = await createFullBusiness();
+    const { tenantId } = business;
+    const window = { until: at("10:30") };
+    const first = await join(business, window);
+    const { entryId: second } = await joinSomeoneElse(business, window);
+    await adminDb.messagingChannel.deleteMany({ where: { tenantId } });
+    await business.reopen();
+
+    // As duas buscas nascem juntas, e a que é só desta pessoa pode ser processada antes.
+    const { id, expiresAt } = await pendingOfferOf(first);
+    await withTenant(tenantId, async (db) => {
+      await expireOffer(db, tenantId, id, expiresAt);
+      await searchAgain(db, tenantId, first, expiresAt);
+    });
+    await processEvents(tenantId, expiresAt);
+    expect(await entryOf(first)).toMatchObject({ status: "waiting" });
+    expect(await pendingOfferOf(second)).toMatchObject({ startsAt: at("10:00") });
+  });
+
+  /** Uma pessoa com quatro horários possíveis, todos livres, que ainda não respondeu. */
+  async function createSilent() {
+    const business = await createFullBusiness({ service: { durationMinutes: 15 } });
+    const { tenantId } = business;
+    const entryId = await join(business);
+    await business.reopen();
+    /** Deixa a oferta atual vencer e devolve o que já foi oferecido. */
+    const ignore = async () => {
+      const { expiresAt: now } = await pendingOfferOf(entryId);
+      const messages = await processEvents(tenantId, now);
+      const { status, offers } = await entryOf(entryId);
+      return { now, messages, status, offers: offers.map((offer) => offer.status) };
+    };
+    return { tenantId, entryId, ignore };
+  }
+
+  it("três avisos seguidos sem resposta encerram a espera", async () => {
+    const { ignore } = await createSilent();
+    expect(await ignore()).toMatchObject({ status: "offered", offers: ["expired", "pending"] });
+    await ignore();
+    expect(await ignore()).toMatchObject({
+      status: "expired",
+      offers: ["expired", "expired", "expired"],
+      messages: [],
+    });
+  });
+
+  it("quem responde que não quer continua na lista, e a contagem recomeça", async () => {
+    const { tenantId, entryId, ignore } = await createSilent();
+    await ignore();
+    const { now } = await ignore();
+    await decline(tenantId, (await pendingOfferOf(entryId)).id, now);
+    await processEvents(tenantId, now);
+    expect(await ignore()).toMatchObject({
+      status: "waiting",
+      offers: ["expired", "expired", "declined", "expired"],
+    });
+  });
+
   it("a oferta de outra pessoa ou de outro negócio não existe", async () => {
     const { tenantId, entryId, offer } = await createOffer();
     const other = await createOpenBusiness();
@@ -585,6 +748,24 @@ describe("deixar de esperar", () => {
     expect(await pendingOfferOf(second.entryId)).toMatchObject({ startsAt: at("10:00") });
   });
 
+  it("quem sai e volta começa do zero: o que recusou antes pode ser oferecido", async () => {
+    const business = await createFullBusiness();
+    const { tenantId } = business;
+    const window = { until: at("10:30") };
+    const before = await join(business, window);
+    await business.reopen();
+    await decline(tenantId, (await pendingOfferOf(before)).id);
+    await leave(tenantId, before);
+
+    const rival = await createCustomer(tenantId);
+    const { id: appointmentId } = await bookFor(business, { customer: rival });
+    const again = await join(business, window);
+    const actor = customerActor();
+    await cancelAppointment({ tenantId, appointmentId, actor, authorize: allowed }, NOW);
+    await processEvents(tenantId);
+    expect(await pendingOfferOf(again)).toMatchObject({ startsAt: at("10:00") });
+  });
+
   it("quem marca por conta própria um horário que servia não espera mais", async () => {
     const business = await createFullBusiness();
     const first = await join(business);
@@ -598,6 +779,24 @@ describe("deixar de esperar", () => {
       offers: [{ status: "declined" }],
     });
     expect(await entryOf(second.entryId)).toMatchObject({ status: "offered" });
+  });
+
+  it("marcar com um profissional não encerra a espera por outro", async () => {
+    const business = await createOpenBusiness({ professionals: 2 });
+    const { tenantId, team } = business;
+    const [wanted, other] = team;
+    const { id: blockId } = await adminDb.timeBlock.create({
+      data: { tenantId, professionalId: wanted?.id, startsAt: at("10:00"), endsAt: at("11:00") },
+    });
+    const picky = await join(business, { professionalId: wanted?.id });
+    await bookFor(business, { professionalId: other?.id });
+    expect(await entryOf(picky)).toMatchObject({ status: "waiting" });
+
+    await deleteTimeBlock(tenantId, blockId, staffActor(), allowed, NOW);
+    await processEvents(tenantId);
+    expect(await pendingOfferOf(picky)).toMatchObject({ professionalId: wanted?.id });
+    await bookFor(business, { startsAt: at("10:30"), professionalId: wanted?.id });
+    expect(await entryOf(picky)).toMatchObject({ status: "booked" });
   });
 
   it("a espera termina com a janela, mesmo com uma oferta ainda aberta", async () => {
