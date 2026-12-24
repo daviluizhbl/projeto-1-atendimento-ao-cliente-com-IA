@@ -1,6 +1,6 @@
 import type { AppointmentStatus } from "@/generated/prisma/enums";
 import type { Range } from "@/lib/ranges";
-import { localDatesRange } from "@/lib/time";
+import { localDatesRange, type InstantRange } from "@/lib/time";
 import type { TenantDb } from "@/server/platform/db";
 import { MINUTE_MS, reachableDates, type Agenda } from "./availability";
 import type { Business } from "./business";
@@ -24,6 +24,20 @@ export async function lockAgendas(db: TenantDb, professionalIds: readonly string
   await db.$executeRaw`SELECT app.lock_agendas(${professionalIds}::uuid[])`;
 }
 
+/**
+ * Atendimentos que ocupam algum pedaço do período, contando o intervalo de antes e de depois.
+ * O início entra por causa do índice: o que um atendimento ocupa começa até um dia antes dele
+ * e termina até dois dias depois.
+ */
+export const occupying = ({ start, end }: InstantRange) => ({
+  startsAt: {
+    gt: new Date(start.getTime() - 2 * DAY_MS),
+    lt: new Date(end.getTime() + DAY_MS),
+  },
+  blockedFrom: { lt: end },
+  blockedUntil: { gt: start },
+});
+
 /** As agendas no estado atual, com o necessário para marcar qualquer horário do período. */
 export async function loadAgendas(
   db: TenantDb,
@@ -33,7 +47,7 @@ export async function loadAgendas(
 ): Promise<Agenda[]> {
   const dates = reachableDates(from, to);
   const [firstDate = from, lastDate = to] = [dates.at(0), dates.at(-1)];
-  const { start, end } = localDatesRange(firstDate, lastDate, timezone);
+  const period = localDatesRange(firstDate, lastDate, timezone);
 
   const ofProfessionals = { tenantId, professionalId: { in: [...professionalIds] } };
   const interval = { weekday: true, startMinute: true, endMinute: true };
@@ -56,24 +70,13 @@ export async function loadAgendas(
     where: {
       tenantId,
       OR: [{ professionalId: null }, { professionalId: ofProfessionals.professionalId }],
-      startsAt: { lt: end },
-      endsAt: { gt: start },
+      startsAt: { lt: period.end },
+      endsAt: { gt: period.start },
     },
     select: { professionalId: true, startsAt: true, endsAt: true },
   });
   const appointments = await db.appointment.findMany({
-    where: {
-      ...ofProfessionals,
-      status: { in: OCCUPYING },
-      // Para o índice por início do atendimento: o que ele ocupa começa até um dia antes e
-      // termina até dois dias depois.
-      startsAt: {
-        gt: new Date(start.getTime() - 2 * DAY_MS),
-        lt: new Date(end.getTime() + DAY_MS),
-      },
-      blockedFrom: { lt: end },
-      blockedUntil: { gt: start },
-    },
+    where: { ...ofProfessionals, status: { in: OCCUPYING }, ...occupying(period) },
     select: { professionalId: true, blockedFrom: true, blockedUntil: true },
   });
 

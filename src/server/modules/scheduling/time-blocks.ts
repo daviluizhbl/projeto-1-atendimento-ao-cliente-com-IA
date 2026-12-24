@@ -4,7 +4,7 @@ import { withTenant, type TenantDb } from "@/server/platform/db";
 import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { AFFECTED, type AffectedAppointment } from "./affected";
-import { lockAgendas } from "./agenda-data";
+import { lockAgendas, occupying } from "./agenda-data";
 import { publishRelease } from "./release";
 
 export interface TimeBlock {
@@ -144,8 +144,7 @@ const findAffected = (
       tenantId,
       ...(professionalId && { professionalId }),
       status: { in: ["pending_confirmation", "confirmed"] },
-      startsAt: { lt: endsAt },
-      endsAt: { gt: startsAt },
+      ...occupying({ start: startsAt, end: endsAt }),
     },
     orderBy: { startsAt: "asc" },
     select: AFFECTED,

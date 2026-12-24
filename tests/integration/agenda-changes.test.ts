@@ -63,6 +63,18 @@ describe("bloqueio de agenda", () => {
     expect(stored.map(({ status }) => status)).toEqual(["confirmed", "confirmed", "confirmed"]);
   });
 
+  it("aponta também quem só tem o preparo ou a limpeza dentro dele", async () => {
+    const service = { bufferBeforeMinutes: 10, bufferAfterMinutes: 10 };
+    const business = await createOpenBusiness({ service });
+    const actor = staffActor();
+    const cleaning = await bookFor(business, { actor, startsAt: at("09:30") });
+    const preparing = await bookFor(business, { actor, startsAt: at("12:00") });
+    await bookFor(business, { actor, startsAt: at("13:00") });
+
+    const { affected } = await block(business);
+    expect(affected.map(({ id }) => id)).toEqual([cleaning.id, preparing.id]);
+  });
+
   it("clique repetido cria um bloqueio só", async () => {
     const business = await createOpenBusiness();
     const key = newRequest();
