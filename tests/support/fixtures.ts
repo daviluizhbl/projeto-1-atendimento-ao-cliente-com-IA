@@ -41,6 +41,63 @@ export async function createBusiness(overrides: Partial<Prisma.TenantCreateInput
   return { tenant, tenantId, professional, service, customer };
 }
 
+interface OpenBusinessOptions {
+  /** Quantos profissionais atendem, contando com a Rita. */
+  professionals?: number;
+  service?: Partial<Prisma.ServiceUncheckedUpdateInput>;
+  settings?: Prisma.TenantSettingsUncheckedUpdateInput;
+}
+
+export type OpenBusinessFixture = Awaited<ReturnType<typeof createOpenBusiness>>;
+
+/**
+ * Negócio pronto para receber agendamentos: todo dia das 9h às 18h, sem pausa, com todos os
+ * profissionais fazendo o serviço. Lembra o cliente 24 h e 2 h antes.
+ */
+export async function createOpenBusiness(options: OpenBusinessOptions = {}) {
+  const business = await createBusiness();
+  const { tenantId } = business;
+  const service = await adminDb.service.update({
+    where: { id: business.service.id },
+    data: options.service ?? {},
+  });
+  if (options.settings) {
+    await adminDb.tenantSettings.update({ where: { tenantId }, data: options.settings });
+  }
+
+  const team = [business.professional];
+  while (team.length < (options.professionals ?? 1)) {
+    const name = `Profissional ${team.length + 1}`;
+    team.push(await adminDb.professional.create({ data: { tenantId, name } }));
+  }
+
+  const everyDay = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+    tenantId,
+    weekday,
+    startMinute: 9 * 60,
+    endMinute: 18 * 60,
+  }));
+  await adminDb.businessHour.createMany({ data: everyDay });
+  for (const { id: professionalId } of team) {
+    await adminDb.professionalShift.createMany({
+      data: everyDay.map((day) => ({ ...day, professionalId })),
+    });
+    await adminDb.professionalService.create({
+      data: { tenantId, professionalId, serviceId: service.id },
+    });
+  }
+  await adminDb.reminderRule.createMany({
+    data: [
+      { tenantId, minutesBefore: 24 * 60, asksForConfirmation: true },
+      { tenantId, minutesBefore: 2 * 60 },
+    ],
+  });
+  await adminDb.messagingChannel.create({
+    data: { tenantId, provider: "fake", externalId: `canal-${unique()}` },
+  });
+  return { ...business, service, team };
+}
+
 interface MemberOptions {
   role?: MemberRole;
   professionalId?: string;

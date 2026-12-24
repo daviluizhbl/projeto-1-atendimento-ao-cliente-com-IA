@@ -1,0 +1,137 @@
+import { addMinutes } from "date-fns";
+import type { AppointmentSource, AppointmentStatus } from "@/generated/prisma/enums";
+import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
+import type { BookableService } from "@/server/modules/catalog/service-offer";
+import type { TenantDb } from "@/server/platform/db";
+import { NotFoundError } from "@/server/platform/errors";
+import { MINUTE_MS, occupiedRange } from "./availability";
+import { AppointmentNotActiveError, TooLateToChangeError } from "./errors";
+import type { BookedBy } from "./openings";
+import { scheduleReminders } from "./reminders";
+
+/** O que se conta sobre um agendamento a quem mexeu nele. */
+export interface AppointmentSummary {
+  id: string;
+  status: AppointmentStatus;
+  startsAt: Date;
+  endsAt: Date;
+  priceCents: number;
+  service: { id: string; name: string };
+  professional: { id: string; name: string };
+}
+
+const SUMMARY = {
+  id: true,
+  status: true,
+  startsAt: true,
+  endsAt: true,
+  priceCents: true,
+  service: { select: { id: true, name: true } },
+  professional: { select: { id: true, name: true } },
+} as const;
+
+/** Ainda vão acontecer: podem ser remarcados e cancelados. */
+const ACTIVE: AppointmentStatus[] = ["pending_confirmation", "confirmed"];
+
+export const isActive = (status: AppointmentStatus): boolean => ACTIVE.includes(status);
+
+/** Só gente da equipe passa por cima da grade e dos prazos do negócio. */
+export const rulesFor = (actor: Actor): BookedBy => (actor.type === "user" ? "staff" : "customer");
+
+export const describeAppointment = (
+  db: TenantDb,
+  tenantId: string,
+  id: string,
+): Promise<AppointmentSummary> =>
+  db.appointment.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id } }, select: SUMMARY });
+
+/** Os próximos horários de um cliente. */
+export const listUpcomingAppointments = (
+  db: TenantDb,
+  tenantId: string,
+  customerId: string,
+  now: Date,
+): Promise<AppointmentSummary[]> =>
+  db.appointment.findMany({
+    where: { tenantId, customerId, status: { in: ACTIVE }, startsAt: { gt: now } },
+    orderBy: { startsAt: "asc" },
+    select: SUMMARY,
+  });
+
+export async function findAppointment(db: TenantDb, tenantId: string, id: string) {
+  const appointment = await db.appointment.findUnique({ where: { tenantId_id: { tenantId, id } } });
+  if (!appointment) throw new NotFoundError("Não encontramos este agendamento.");
+  return appointment;
+}
+
+/** O agendamento como está agora, sem que ninguém mais o altere até o fim da transação. */
+export async function lockAppointment(db: TenantDb, tenantId: string, id: string) {
+  await db.$executeRaw`
+    SELECT 1 FROM appointments
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+    FOR UPDATE`;
+  return findAppointment(db, tenantId, id);
+}
+
+/** O encerrado não muda mais, e o cliente precisa avisar com a antecedência do negócio. */
+export function requireChangeable(
+  appointment: { status: AppointmentStatus; startsAt: Date },
+  actor: Actor,
+  minNoticeMinutes: number,
+  now: Date,
+): void {
+  if (!isActive(appointment.status)) throw new AppointmentNotActiveError();
+  const notice = appointment.startsAt.getTime() - now.getTime();
+  if (rulesFor(actor) === "customer" && notice < minNoticeMinutes * MINUTE_MS) {
+    throw new TooLateToChangeError(minNoticeMinutes);
+  }
+}
+
+export interface NewAppointment {
+  tenantId: string;
+  service: BookableService;
+  professionalId: string;
+  customerId: string;
+  startsAt: Date;
+  status: AppointmentStatus;
+  source: AppointmentSource;
+  /** O combinado ao marcar. Não acompanha o serviço nem muda ao remarcar. */
+  priceCents: number;
+  rescheduledFromId?: string;
+}
+
+/** Grava o agendamento, os lembretes e a auditoria. Quem chama já travou a agenda. */
+export async function createAppointment(
+  db: TenantDb,
+  actor: Actor,
+  { service, ...appointment }: NewAppointment,
+  now: Date,
+): Promise<string> {
+  const { tenantId, professionalId, customerId, startsAt, status, rescheduledFromId } = appointment;
+  const occupied = occupiedRange(startsAt.getTime(), service);
+  const { id } = await db.appointment.create({
+    data: {
+      ...appointment,
+      serviceId: service.id,
+      endsAt: addMinutes(startsAt, service.durationMinutes),
+      blockedFrom: new Date(occupied.start),
+      blockedUntil: new Date(occupied.end),
+    },
+    select: { id: true },
+  });
+  await scheduleReminders(db, { tenantId, id, startsAt }, now);
+  await recordAudit(db, tenantId, actor, {
+    entityType: "appointment",
+    entityId: id,
+    action: "booked",
+    after: {
+      status,
+      startsAt,
+      professionalId,
+      serviceId: service.id,
+      customerId,
+      rescheduledFromId,
+    },
+  });
+  return id;
+}
