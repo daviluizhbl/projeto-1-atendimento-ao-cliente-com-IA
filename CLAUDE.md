@@ -63,6 +63,7 @@ O ESLint cobra essas fronteiras.
 - Dinheiro em centavos inteiros (`price_cents`), sempre BRL.
 - Migration já aplicada não se edita: crie outra.
 - **Tabela nova com dados de negócio** precisa de: `tenant_id`, `@@unique([tenantId, id])` se alguém for referenciá-la, FKs compostas com `tenant_id` e, na migration, `SELECT app.protect_tenant_table('<tabela>', '<privilégios>')`. `tests/integration/schema-guards.test.ts` falha se faltar.
+- **Regra de valor nova (CHECK)** precisa de um caso em `tests/integration/valid-values.test.ts`, que também falha se faltar.
 
 ## Testes
 
@@ -76,7 +77,7 @@ O ESLint cobra essas fronteiras.
 - **Fuso na conexão.** O adapter `pg` do Prisma troca o offset por `+00:00` sem converter. Se a sessão do banco não estiver em UTC, todo horário é gravado errado sem erro nenhum. `platform/db/connection.ts` força UTC: não remova.
 - **Aviso `client.query() ... already executing`.** Vem do próprio Prisma ao carregar relações dentro de uma transação. É inofensivo com o `pg` 8, que está fixado.
 - **Prisma fixo na versão 7.** Não rode `npx prisma@latest`: o 8 é outro produto, com outra API (ver DECISIONS).
-- **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build.
+- **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build, e ler o relógio logo depois do cookie grava erro no log: antes, `await io()` (de `next/cache`), como em `painel/current-principal.ts`.
 - **Playwright fixo em 1.63.0**, a versão que casa com o Chromium pré-instalado no ambiente de nuvem.
 
 ## Subagentes

@@ -25,12 +25,13 @@ As 28 tabelas nascem juntas, inclusive as que só ganham código nas Fases 2 e 3
 
 ## Banco de dados
 
-### 4. Anti-conflito por constraint de exclusão
+### 4. Anti-conflito por constraint de exclusão, com fila por agenda
 
 Detalhes em [DATA_MODEL](DATA_MODEL.md#a-constraint-que-impede-conflito).
 
 **Por quê:** vale para qualquer caminho de escrita, inclusive um script ou um bug. Lock consultivo só protege quem lembra de pedi-lo.
-**Consequência:** a Fase 2 ainda usa lock por profissional para regras que cruzam tabelas (bloqueio criado ao mesmo tempo que um agendamento).
+**Por que também a fila:** a constraint sozinha garante um vencedor, mas não uma resposta rápida. Em 60 rodadas de 8 inserções simultâneas no mesmo horário, 147 dos 420 perdedores receberam deadlock em vez de conflito, a 2,4 s por rodada. Com a trava por profissional, pedida por um gatilho, foram zero deadlocks e 4 ms por rodada.
+**Consequência:** a Fase 2 usa a mesma trava nas regras que cruzam tabelas (bloqueio criado ao mesmo tempo que um agendamento).
 
 ### 5. Isolamento em camadas, com RLS por papel de banco
 
@@ -112,6 +113,8 @@ O adapter `pg` do Prisma 7 substitui o offset do `timestamptz` por `+00:00` sem 
 
 **Por quê e-mail + IP:** limitar só por e-mail deixaria qualquer um trancar o dono para fora.
 **Em IPv6,** conta o bloco /64, que é o que uma conexão recebe. Contar por endereço deixaria trocar de IP a cada tentativa.
+**Custo aceito:** quem divide a rede divide o limite. Alguém no Wi-Fi do salão que erre 5 vezes a senha do dono tranca aquela conta, só naquela rede, por até 15 minutos. Insistir além disso não tranca as outras.
+**Não cobre:** ataque a uma conta a partir de muitos endereços. Barrar por conta devolveria o problema de trancar o dono; a Fase 5 acrescenta um aviso.
 **Se o Redis cair:** o limite passa para a memória do processo, e o login continua.
 **Depende de:** o app estar atrás de um proxy que anexe o IP real em `x-forwarded-for`. `TRUSTED_PROXY_COUNT` diz quantos proxies existem.
 
@@ -145,3 +148,51 @@ Os cabeçalhos já proíbem embutir o painel em outro site, enviar formulário p
 ### 25. Limite de 100 kB no corpo das requisições
 
 **Por quê:** `request.json()` lê tudo antes de validar, então um corpo gigante ocuparia a memória do processo. A leitura para no limite. O webhook do WhatsApp (Fase 3) lê o corpo bruto para conferir a assinatura e terá limite próprio.
+
+## Acesso e dados pessoais
+
+### 26. Ninguém entra na equipe sem convite
+
+O papel do app não cria usuário nem vínculo. Até a Fase 4, contas nascem pelo seed ou por quem administra o banco.
+
+**Por quê:** a conta é global. Se um negócio pudesse criar a conta de `joao@exemplo.com` com uma senha escolhida por ele, entraria como João em qualquer outro negócio que o adicionasse depois.
+**Na Fase 4:** o convite é de uso único, a própria pessoa define a senha e o vínculo só vale depois do aceite. O mesmo mecanismo resolve o "esqueci a senha".
+
+### 27. Número de WhatsApp é cadastrado pela plataforma
+
+O negócio só liga e desliga o canal que já é dele.
+
+**Por quê:** o webhook descobre o negócio pelo número. Quem registrasse o número de outro receberia as conversas dele, e o RLS não ajudaria: o tenant já entraria errado.
+
+### 28. Cliente pode não ter telefone
+
+Basta um entre nome, telefone e ID do WhatsApp (`whatsapp_user_id`).
+
+**Por quê:** quem adota nome de usuário no WhatsApp pode chegar ao webhook [sem telefone, só com um ID da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids). Exigir telefone perderia o pedido. E no balcão há quem dê só o nome.
+**Custo aceito:** a mesma pessoa pode virar dois cadastros, um por telefone e outro pelo ID. A Fase 3 decide como juntá-los.
+
+### 29. Desativar encerra as sessões, por gatilho no banco
+
+**Por quê:** só bloquear deixaria a sessão de um celular perdido voltar a valer no dia em que a pessoa fosse reativada. No banco, vale para qualquer caminho, inclusive SQL à mão em uma emergência.
+**Custo aceito:** duas funções rodam com os privilégios do dono. Um teste impede que surja uma terceira sem ninguém notar.
+
+### 30. Retenção apaga o texto, não a linha
+
+`messages.body` e `ai_runs.output` viram nulos no prazo.
+
+**Por quê:** apagar a mensagem levaria junto, em cascata, o custo e a latência da IA, que não identificam ninguém e servem para decidir troca de modelo.
+
+## Dependências e interface
+
+### 31. `effect` e `mysql2` em versão forçada
+
+`overrides` no `package.json`.
+
+**Por quê:** as versões que o Prisma 7.10.1 pede têm quatro avisos de gravidade alta no `npm audit`. Vêm da linha de comando do Prisma, não do app no ar, mas um relatório sempre vermelho deixa de ser lido.
+**Remover** quando uma versão do Prisma 7 já trouxer as corrigidas.
+
+### 32. Aparência: só tema claro, com um destaque reservado
+
+O amarelo marca apenas o que espera uma ação da equipe. A fonte (Asap) vem do pacote npm.
+
+**Por quê:** o painel é lido de relance, no balcão e no celular, e destaque usado em tudo não destaca nada. Buscar a fonte no Google a cada build faria o CI depender de um site externo.

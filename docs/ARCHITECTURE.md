@@ -79,16 +79,20 @@ Regras, cobradas pelo ESLint:
 
 - `server/modules` não importa Next nem React: o worker usa o mesmo código.
 - `components` não importa `server`.
-- Só `server/platform/db` enxerga o cliente Prisma.
+- Só `server/platform/db` enxerga o cliente Prisma e o driver do Postgres.
+
+O ESLint vê o `import` do topo do arquivo, com `@/` ou caminho relativo. Um `import()` no meio do código escapa dele, mas não do banco, que nega qualquer consulta fora de `withTenant` e `withSystem`.
 
 ## Isolamento entre negócios
 
-Quatro camadas independentes. Um erro em uma não vaza dado:
+Quatro camadas. Esquecer um filtro, ou o próprio `withTenant`, não vaza dado:
 
 1. **Código.** Toda função recebe o tenant do usuário autenticado e filtra por `tenantId`. O tenant nunca vem do corpo da requisição.
 2. **Row Level Security.** `withTenant` abre a transação, assume o papel `agendaia_tenant` e fixa o tenant. Consulta sem filtro devolve só as linhas daquele negócio.
 3. **Chaves estrangeiras compostas.** `(tenant_id, professional_id)` referencia `(tenant_id, id)`: o banco recusa agendamento do negócio A com profissional do B.
 4. **Falha barulhenta.** O usuário de banco do app não tem privilégio próprio. Consulta fora de `withTenant`/`withSystem` dá "permission denied", não resultado vazio.
+
+**O que elas não corrigem é o tenant errado na entrada:** se o código passar a `withTenant` um ID vindo de fora, o banco obedece. Por isso o tenant só pode sair da sessão ou, no webhook da Fase 3, do número que recebeu a mensagem, que o negócio não consegue cadastrar sozinho.
 
 `withSystem` existe para o que acontece antes de se saber o tenant (login, validação de sessão). O papel `agendaia_system` só enxerga `users`, `sessions`, `memberships` e `tenants`: não lê cliente nem agendamento.
 
@@ -96,7 +100,8 @@ Quatro camadas independentes. Um erro em uma não vaza dado:
 
 - E-mail e senha, com Argon2id. Sem serviço externo.
 - Sessão é um token aleatório de 256 bits em cookie `HttpOnly`, `SameSite=Lax` e `Secure` em produção. O banco guarda só o SHA-256 dele, então vazar a tabela não permite entrar.
-- Expira com 7 dias sem uso ou 30 dias no total. Desativar usuário, vínculo ou negócio derruba o acesso na requisição seguinte.
+- Expira com 7 dias sem uso ou 30 dias no total. Suspender o negócio barra o acesso na requisição seguinte.
+- Desativar a pessoa ou o vínculo, ou trocar a senha, encerra as sessões no banco. Reativar depois não devolve o acesso a um aparelho perdido.
 - Login limitado por e-mail + IP e por IP. Senha errada e e-mail inexistente recebem a mesma resposta, e os dois pagam o custo de conferir uma senha: nem o texto nem o tempo revelam quem tem conta.
 - Requisição que altera dados com `Origin` de outro site é recusada (CSRF).
 - Uma pessoa pode ter vínculo com mais de um negócio, com papel diferente em cada um.
@@ -124,7 +129,7 @@ A fonte é `src/server/modules/auth/permissions.ts`; o teste ao lado trava a mat
 | IA devolve JSON inválido | Registra em `ai_runs`, tenta de novo, depois handoff. Nada é gravado na agenda | 3 |
 | Redis fora | Painel e página pública seguem. Limite de login passa para a memória do processo. Eventos esperam no outbox | 1 (login), 2 |
 | WhatsApp fora | Mensagem fica no outbox e é reenviada. Após N tentativas vira `dead` e aparece no painel | 3 |
-| Worker morre no meio | O evento continua pendente e outro worker retoma. A chave de idempotência impede envio duplo | 2 |
+| Worker morre no meio | O prazo do evento vence e outro worker o retoma. A chave de idempotência impede envio duplo | 2 |
 | Dois clientes no mesmo horário | A constraint do Postgres deixa um passar. O outro recebe alternativas | 1 (constraint), 2 |
 | Banco fora | `/health` responde 503 e o balanceador tira a instância | 1 |
 
@@ -149,6 +154,7 @@ interface MessagingProvider {
 
 ## Observabilidade
 
-- Log em JSON (pino) com `correlationId` em toda linha. Ele entra pelo cabeçalho `x-correlation-id` ou é gerado, volta na resposta e, a partir da Fase 2, segue nos jobs.
-- Chaves sensíveis (senha, token, cookie, telefone, e-mail, nome, texto de mensagem) são censuradas pelo logger como rede de proteção. A regra é não mandá-las.
+- Log em JSON (pino) com `correlationId` em toda linha. Ele entra pelo cabeçalho `x-correlation-id` ou é gerado, volta na resposta de páginas e rotas e, a partir da Fase 2, segue nos jobs.
+- Chaves sensíveis (senha, token, cookie, telefone, e-mail, nome, texto de mensagem) são censuradas pelo logger no primeiro e no segundo nível do objeto. É rede de proteção: lista e nível mais fundo passam, e a regra continua sendo não mandá-las.
+- Erro de página também aparece no console do próprio Next, fora do JSON. Por isso `withTenant` e `withSystem` tiram os dados da consulta da mensagem de erro do Prisma antes de ela subir.
 - `GET /health`: `ok`, `degraded` (Redis fora, painel funciona) ou `down` com 503 (banco fora). A fila entra na Fase 2.
