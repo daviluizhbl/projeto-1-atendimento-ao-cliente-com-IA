@@ -1,0 +1,72 @@
+{
+  "name": "agendaia",
+  "version": "0.1.0",
+  "description": "Agendamento com IA para negócios de serviço com hora marcada (SaaS multi-tenant).",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "next typegen && tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "test:e2e": "playwright test",
+    "db:setup": "npm run db:migrate && npm run db:seed",
+    "db:migrate": "prisma migrate deploy && tsx scripts/ensure-app-role.ts",
+    "db:migrate:new": "tsx scripts/new-migration.ts",
+    "db:seed": "tsx prisma/seed.ts",
+    "db:generate": "prisma generate",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@date-fns/tz": "1.5.0",
+    "@fontsource-variable/asap": "5.3.1",
+    "@node-rs/argon2": "2.2.2",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "class-variance-authority": "0.7.1",
+    "cn": "0.5.2",
+    "date-fns": "4.4.0",
+    "ioredis": "6.2.0",
+    "next": "16.5.3",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "radix-ui": "1.9.1",
+    "rate-limiter-flexible": "11.9.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@tailwindcss/turbopack": "4.3.5",
+    "@types/node": "22.20.8",
+    "@types/pg": "8.23.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "eslint": "10.17.0",
+    "eslint-config-next": "16.5.3",
+    "eslint-config-prettier": "10.2.0",
+    "prettier": "3.10.3",
+    "prettier-plugin-tailwindcss": "0.8.1",
+    "prisma": "7.10.1",
+    "tailwindcss": "4.3.5",
+    "tsx": "4.23.16",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  },
+  "overrides": {
+    "effect": "3.22.6",
+    "mysql2": "3.27.0"
+  }
+}

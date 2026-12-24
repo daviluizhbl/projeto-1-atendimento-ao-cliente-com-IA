@@ -1,0 +1,69 @@
+@import "tailwindcss";
+
+/*
+ * Só existe tema claro. Sem esta linha, os `dark:` que vêm nos componentes do shadcn
+ * ligariam sozinhos em aparelho no modo escuro.
+ */
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Papel, tinta e um marca-texto. O amarelo só marca o que espera uma ação da equipe:
+ * usado em outra coisa, ele deixa de chamar atenção.
+ *
+ * Aqui ficam só os tokens em uso. Um componente novo do shadcn pode citar outros
+ * (`popover`, `secondary`…), e os que abrem e fecham pedem também as variantes
+ * `data-open`/`data-closed` e o pacote `tw-animate-css`: traga-os junto com ele.
+ */
+:root {
+  color-scheme: light;
+
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.25 0.035 262);
+  --primary: oklch(0.25 0.035 262);
+  --primary-foreground: oklch(1 0 0);
+  --muted: oklch(0.95 0.007 262);
+  --muted-foreground: oklch(0.48 0.025 262);
+  --highlight: oklch(0.9 0.17 98);
+  --highlight-foreground: oklch(0.25 0.035 262);
+  --destructive: oklch(0.52 0.19 27);
+  --border: oklch(0.9 0.01 262);
+  --input: oklch(0.62 0.025 262);
+  --ring: oklch(0.25 0.035 262);
+}
+
+@theme inline {
+  --font-sans: var(--font-asap), ui-sans-serif, system-ui, sans-serif;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-highlight: var(--highlight);
+  --color-highlight-foreground: var(--highlight-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  /* Contorno, e não sombra: continua visível no modo de alto contraste do sistema. */
+  :focus-visible {
+    @apply outline-2 outline-offset-2;
+  }
+
+  /* As bolinhas da Asap são miúdas demais para conferir quantas letras foram digitadas. */
+  [type="password"] {
+    font-family: system-ui, sans-serif;
+  }
+}

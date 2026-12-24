@@ -1,0 +1,181 @@
+# Modelo de dados
+
+Fonte: [`prisma/schema.prisma`](../prisma/schema.prisma). O que o Prisma não expressa (constraint anti-conflito, CHECKs, índices parciais, gatilhos, papéis e RLS) está em SQL nas migrations `integrity_and_tenant_isolation` e `phase_1_hardening`.
+
+## Convenções
+
+- **Tenant em tudo.** Toda tabela de negócio tem `tenant_id`, e as chaves estrangeiras entre elas incluem `tenant_id`.
+- **Tempo.** Instantes em `timestamptz` (UTC). Horário recorrente é minuto desde a meia-noite local: 09:00 é `540`, meia-noite do fim do dia é `1440`. `weekday` vai de 0 (domingo) a 6 (sábado).
+- **Dinheiro.** Centavos inteiros, em real.
+- **IDs.** UUID v7, que nasce em ordem cronológica e mantém o índice compacto.
+- **Desativar em vez de apagar.** Profissional, serviço e vínculo têm `active` ou `disabled_at`, porque o histórico aponta para eles.
+
+## Negócio e equipe
+
+```mermaid
+erDiagram
+    tenants ||--|| tenant_settings : "políticas"
+    tenants ||--|| ai_settings : "configura a IA"
+    tenants ||--o{ business_hours : "abre em"
+    tenants ||--o{ business_closures : "fecha em"
+    tenants ||--o{ professionals : emprega
+    tenants ||--o{ services : oferece
+    tenants ||--o{ memberships : "dá acesso"
+    users ||--o{ memberships : possui
+    memberships ||--o{ sessions : abre
+    professionals |o--o| memberships : "é o login de"
+    professionals ||--o{ professional_shifts : "trabalha em"
+    professionals ||--o{ professional_breaks : "pausa em"
+    professionals |o--o{ time_blocks : "bloqueia"
+    professionals ||--o{ professional_services : executa
+    services ||--o{ professional_services : "executado por"
+```
+
+| Tabela | Guarda |
+| --- | --- |
+| `tenants` | Nome, slug do link público, fuso, situação |
+| `tenant_settings` | Passo dos horários, antecedência para cancelar e remarcar, prazo da oferta da lista de espera, retenção |
+| `business_hours` | Intervalos de funcionamento por dia da semana. Sem linha no dia = fechado |
+| `business_closures` | Feriados e folgas, dia inteiro |
+| `professionals` | Quem atende |
+| `professional_shifts`, `professional_breaks` | Turnos e pausas semanais |
+| `time_blocks` | Bloqueio pontual. Sem profissional = vale para o negócio todo |
+| `services` | Duração, preço, buffers, antecedência mínima e máxima |
+| `professional_services` | Quem executa o quê |
+| `users` | Login do painel. É global: a mesma pessoa pode atuar em vários negócios |
+| `memberships` | Papel do usuário em um negócio e o profissional que ele é |
+| `sessions` | SHA-256 do token do cookie |
+
+## Agenda
+
+```mermaid
+erDiagram
+    customers ||--o{ appointments : agenda
+    professionals ||--o{ appointments : atende
+    services ||--o{ appointments : "é prestado em"
+    appointments |o--o| appointments : "remarcado de"
+    appointments ||--o{ reminders : dispara
+    customers ||--o{ waitlist_entries : espera
+    waitlist_entries ||--o{ waitlist_offers : recebe
+```
+
+| Tabela | Guarda |
+| --- | --- |
+| `customers` | Nome, telefone e ID do WhatsApp do cliente final. Basta ter um dos três; telefone e ID não se repetem dentro do negócio |
+| `phone_verifications` | Hash do código enviado na página pública |
+| `appointments` | O agendamento, com preço congelado e a faixa ocupada com buffers |
+| `audit_logs` | Quem fez o quê, com antes e depois. Só inserção |
+| `reminder_rules`, `reminders` | Regras do negócio e lembretes gerados por agendamento |
+| `waitlist_entries`, `waitlist_offers` | Quem espera e o que foi oferecido |
+
+### A constraint que impede conflito
+
+```sql
+ALTER TABLE appointments
+  ADD CONSTRAINT appointments_no_double_booking
+  EXCLUDE USING gist (
+    professional_id WITH =,
+    tstzrange(blocked_from, blocked_until, '[)') WITH &&
+  )
+  WHERE (status IN ('pending_confirmation', 'confirmed', 'completed'));
+```
+
+- **Quem garante é o banco**, não uma consulta "está livre?" antes de gravar. Entre duas transações simultâneas, a segunda espera a primeira e recebe o erro `23P01`.
+- **Uma escrita por vez em cada agenda.** Antes de gravar, o gatilho `appointments_lock_agenda` chama `app.lock_agenda(professional_id)`, uma trava que dura até o fim da transação e não atinge os outros profissionais. Sem ela, duas inserções simultâneas podem esperar uma pela outra, e o Postgres desfaz uma por deadlock (`40P01`) em vez de acusar o conflito.
+- **Faixa semiaberta `[)`**: quem termina às 15:00 não conflita com quem começa às 15:00.
+- **Inclui os buffers.** Com 10 min depois de um e 5 min antes do outro, o intervalo mínimo entre os dois é 15 min.
+- **`cancelled`, `no_show` e `rescheduled` liberam o horário.** `completed` continua ocupando: o tempo foi usado de fato.
+
+O que a constraint não cobre fica com o backend, na mesma transação (Fase 2): horário de funcionamento, turnos, pausas, bloqueios, antecedência e se o profissional executa o serviço. Quem criar um bloqueio chama `app.lock_agenda` antes, para não disputar com um agendamento.
+
+### Situações do agendamento
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_confirmation : aguardando o cliente
+    [*] --> confirmed : cliente já confirmou
+    pending_confirmation --> confirmed
+    pending_confirmation --> cancelled
+    pending_confirmation --> rescheduled
+    confirmed --> completed
+    confirmed --> no_show
+    confirmed --> cancelled
+    confirmed --> rescheduled
+```
+
+Remarcar marca o antigo como `rescheduled` (o que libera o horário) e cria outro com `rescheduled_from_id`, na mesma transação. O histórico não se perde.
+
+## Atendimento e IA
+
+```mermaid
+erDiagram
+    messaging_channels ||--o{ conversations : recebe
+    customers ||--o{ conversations : conversa
+    memberships |o--o{ conversations : assume
+    conversations ||--o{ messages : contém
+    conversations ||--o{ ai_runs : interpreta
+    messages |o--o{ ai_runs : "é interpretada em"
+```
+
+| Tabela | Guarda |
+| --- | --- |
+| `messaging_channels` | Número de WhatsApp do negócio. O webhook descobre o tenant por `external_id` |
+| `conversations` | Situação, categoria, prioridade, etapa e dados já coletados |
+| `messages` | Entrada, saída e rascunhos |
+| `ai_runs` | Modelo, versão do prompt, latência, tokens, custo e saída validada. Não copia o texto do cliente |
+| `ai_settings` | Nome e tom do assistente, limiares, categorias automatizadas, mensagens padrão |
+
+## Confiabilidade
+
+| Tabela | Garante |
+| --- | --- |
+| `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura |
+| `idempotency_keys` | Clique duplo ou retry devolve a primeira resposta em vez de repetir a ação |
+| `messages.external_id` único | Webhook repetido é descartado |
+| `reminders` único por agendamento e antecedência | O mesmo lembrete não é criado duas vezes |
+| Uma conversa aberta por cliente e canal | Mensagens simultâneas não abrem duas conversas |
+
+## Isolamento no banco
+
+Dois usuários de conexão e dois papéis de grupo:
+
+| Nome | Tipo | Uso |
+| --- | --- | --- |
+| Dono (`DATABASE_ADMIN_URL`) | conexão | Migrations, seed e manutenção. Nunca no processo do app |
+| App (`DATABASE_URL`) | conexão | Web e worker. **Não tem privilégio próprio**: só pode assumir os papéis abaixo |
+| `agendaia_tenant` | papel | Assumido por `withTenant`. RLS limita ao tenant da transação |
+| `agendaia_system` | papel | Assumido por `withSystem`, antes de se conhecer o tenant |
+
+Privilégios de `agendaia_tenant` que fogem do "ler, inserir, alterar e apagar o que é seu":
+
+| Tabela | O que pode | Por quê |
+| --- | --- | --- |
+| `tenants` | Ler; alterar nome, slug, telefone e fuso | Suspender um negócio é decisão da plataforma |
+| `tenant_settings`, `ai_settings` | Ler e alterar | Nascem junto com o negócio |
+| `users` | Ler id, nome, e-mail e situação de quem é da equipe | O hash da senha é ilegível |
+| `sessions` | Nada | Só o login mexe em sessão. Desativar alguém ou trocar a senha as encerra por gatilho |
+| `memberships` | Ler; alterar papel, profissional ligado, permissão extra e situação | Vínculo não troca de pessoa, e ninguém entra na equipe sem convite (Fase 4) |
+| `messaging_channels` | Ler; ligar e desligar | Quem registrasse o número de outro receberia as conversas dele. Cadastrar é ação da plataforma |
+| `ai_runs` | Ler, inserir e apagar; alterar só `output` | Limpa a saída no prazo sem reescrever custo e latência |
+| `audit_logs` | Ler e inserir | Auditoria não se reescreve |
+| `professionals`, `services`, `customers`, `appointments`, `waitlist_*`, `reminders`, `outbox_events` | Sem apagar | Desativa, cancela ou anonimiza |
+
+`agendaia_system` lê `tenants`, `users` e `memberships`, e controla `sessions`. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
+
+Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a política e concede os privilégios. Um teste percorre o catálogo do Postgres e falha se alguma ficar de fora, ou se surgir outra política, view, função com os privilégios do dono ou privilégio que contorne o isolamento.
+
+## Dados pessoais (LGPD)
+
+| Onde | O quê | Saída |
+| --- | --- | --- |
+| `customers` | Nome, telefone e ID do WhatsApp | Anonimização: os três viram nulos, `anonymized_at` é preenchido e o histórico da agenda permanece sem identificar ninguém |
+| `messages.body` | Conversa | O texto vira nulo após `message_retention_days` (padrão: 180); a linha fica |
+| `ai_runs.output` | Interpretação e rascunho da IA, que podem citar o cliente | Vira nula junto com o texto da mensagem |
+| `conversations.state` | O que o cliente já informou na conversa | Volta a vazio quando expira ou a conversa fecha |
+| `idempotency_keys.response` | Resposta devolvida, que pode ter dados do agendamento | Linha apagada após expirar |
+| `phone_verifications` | Telefone | Linha apagada após expirar |
+| `users` | Nome e e-mail da equipe | Desativação |
+
+`audit_logs` e `outbox_events` guardam só IDs e campos de agenda; em `outbox_events.last_error` vai o código do erro, não a mensagem. As rotinas de retenção, exportação e exclusão são da Fase 5; o modelo já as comporta.
+
+Encerrar a conta de um negócio é um único `DELETE` em `tenants`, que apaga em cascata tudo o que é dele. Só o dono do banco consegue executá-lo. Os logins da equipe (`users`) ficam, porque a pessoa pode atuar em outro negócio; a Fase 5 limpa quem sobrou sem vínculo.

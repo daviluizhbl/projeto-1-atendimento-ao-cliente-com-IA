@@ -1,0 +1,43 @@
+# Infraestrutura local: só Postgres e Redis. A aplicação roda com `npm run dev`.
+# As portas ficam presas em 127.0.0.1 para não expor o banco na rede.
+name: agendaia
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      # Credenciais apenas de desenvolvimento local.
+      POSTGRES_USER: agendaia_owner
+      POSTGRES_PASSWORD: agendaia_owner
+      POSTGRES_DB: agendaia
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      # Checa por TCP: durante a inicialização o Postgres só atende pelo socket,
+      # e um teste pelo socket daria "pronto" cedo demais.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U agendaia_owner -d agendaia"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # noeviction é exigência do BullMQ: jobs nunca podem ser descartados por memória.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres_data:
+  redis_data:

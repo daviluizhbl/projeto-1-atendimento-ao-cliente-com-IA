@@ -1,0 +1,807 @@
+// Modelo de dados do AgendaIA. Explicação e diagramas em docs/DATA_MODEL.md.
+//
+// O que o Prisma não sabe expressar fica em SQL nas migrations: constraint
+// anti-conflito, CHECKs, índices parciais, papéis de banco e Row Level Security.
+//
+// Convenções:
+// - toda tabela de negócio tem tenant_id, e as FKs entre elas incluem tenant_id;
+// - instantes são timestamptz; horários recorrentes são minutos desde a meia-noite local;
+// - weekday: 0 = domingo ... 6 = sábado;
+// - dinheiro em centavos de real.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Negócio ─────────────────────────────
+
+enum TenantStatus {
+  active
+  suspended
+
+  @@map("tenant_status")
+}
+
+model Tenant {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  /// Identificador no link público de agendamento.
+  slug      String       @unique
+  name      String
+  phone     String?
+  /// Fuso IANA. Toda regra de "hoje" e de horário local parte daqui.
+  timezone  String       @default("America/Sao_Paulo")
+  status    TenantStatus @default(active)
+  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  settings             TenantSettings?
+  aiSettings           AiSettings?
+  businessHours        BusinessHour[]
+  closures             BusinessClosure[]
+  professionals        Professional[]
+  professionalShifts   ProfessionalShift[]
+  professionalBreaks   ProfessionalBreak[]
+  timeBlocks           TimeBlock[]
+  services             Service[]
+  professionalServices ProfessionalService[]
+  memberships          Membership[]
+  customers            Customer[]
+  phoneVerifications   PhoneVerification[]
+  appointments         Appointment[]
+  auditLogs            AuditLog[]
+  reminderRules        ReminderRule[]
+  reminders            Reminder[]
+  waitlistEntries      WaitlistEntry[]
+  waitlistOffers       WaitlistOffer[]
+  messagingChannels    MessagingChannel[]
+  conversations        Conversation[]
+  messages             Message[]
+  aiRuns               AiRun[]
+  outboxEvents         OutboxEvent[]
+  idempotencyKeys      IdempotencyKey[]
+
+  @@map("tenants")
+}
+
+/// Políticas de agenda e de retenção, aplicadas pelo backend.
+model TenantSettings {
+  tenantId                      String   @id @map("tenant_id") @db.Uuid
+  /// De quantos em quantos minutos um horário é oferecido.
+  slotStepMinutes               Int      @default(15) @map("slot_step_minutes")
+  cancelMinNoticeMinutes        Int      @default(120) @map("cancel_min_notice_minutes")
+  rescheduleMinNoticeMinutes    Int      @default(120) @map("reschedule_min_notice_minutes")
+  waitlistOfferMinutes          Int      @default(30) @map("waitlist_offer_minutes")
+  messageRetentionDays          Int      @default(180) @map("message_retention_days")
+  inactiveCustomerRetentionDays Int      @default(730) @map("inactive_customer_retention_days")
+  updatedAt                     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("tenant_settings")
+}
+
+model BusinessHour {
+  id          String @id @default(uuid(7)) @db.Uuid
+  tenantId    String @map("tenant_id") @db.Uuid
+  weekday     Int    @db.SmallInt
+  startMinute Int    @map("start_minute") @db.SmallInt
+  endMinute   Int    @map("end_minute") @db.SmallInt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, weekday, startMinute])
+  @@map("business_hours")
+}
+
+enum ClosureKind {
+  holiday
+  day_off
+
+  @@map("closure_kind")
+}
+
+/// Dia inteiro fechado. Folga semanal é a ausência de business_hours no dia.
+model BusinessClosure {
+  id       String      @id @default(uuid(7)) @db.Uuid
+  tenantId String      @map("tenant_id") @db.Uuid
+  date     DateTime    @db.Date
+  kind     ClosureKind
+  name     String
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, date])
+  @@map("business_closures")
+}
+
+// ─────────────────────── Profissionais e serviços ───────────────────────
+
+model Professional {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  name      String
+  /// Profissional que saiu é desativado, nunca apagado: o histórico aponta para ele.
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  shifts          ProfessionalShift[]
+  breaks          ProfessionalBreak[]
+  timeBlocks      TimeBlock[]
+  services        ProfessionalService[]
+  membership      Membership?
+  appointments    Appointment[]
+  waitlistEntries WaitlistEntry[]
+  waitlistOffers  WaitlistOffer[]
+
+  @@unique([tenantId, id])
+  @@map("professionals")
+}
+
+/// Turno semanal do profissional.
+model ProfessionalShift {
+  id             String @id @default(uuid(7)) @db.Uuid
+  tenantId       String @map("tenant_id") @db.Uuid
+  professionalId String @map("professional_id") @db.Uuid
+  weekday        Int    @db.SmallInt
+  startMinute    Int    @map("start_minute") @db.SmallInt
+  endMinute      Int    @map("end_minute") @db.SmallInt
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, professionalId, weekday, startMinute])
+  @@map("professional_shifts")
+}
+
+/// Pausa semanal recorrente (ex.: almoço).
+model ProfessionalBreak {
+  id             String  @id @default(uuid(7)) @db.Uuid
+  tenantId       String  @map("tenant_id") @db.Uuid
+  professionalId String  @map("professional_id") @db.Uuid
+  weekday        Int     @db.SmallInt
+  startMinute    Int     @map("start_minute") @db.SmallInt
+  endMinute      Int     @map("end_minute") @db.SmallInt
+  label          String?
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Cascade)
+
+  @@unique([tenantId, professionalId, weekday, startMinute])
+  @@map("professional_breaks")
+}
+
+/// Bloqueio pontual. Sem profissional, vale para o negócio inteiro.
+model TimeBlock {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  tenantId       String   @map("tenant_id") @db.Uuid
+  professionalId String?  @map("professional_id") @db.Uuid
+  startsAt       DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt         DateTime @map("ends_at") @db.Timestamptz(3)
+  reason         String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional? @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, startsAt])
+  @@map("time_blocks")
+}
+
+model Service {
+  id                  String   @id @default(uuid(7)) @db.Uuid
+  tenantId            String   @map("tenant_id") @db.Uuid
+  name                String
+  description         String?
+  durationMinutes     Int      @map("duration_minutes")
+  priceCents          Int      @map("price_cents")
+  bufferBeforeMinutes Int      @default(0) @map("buffer_before_minutes")
+  bufferAfterMinutes  Int      @default(0) @map("buffer_after_minutes")
+  minAdvanceMinutes   Int      @default(60) @map("min_advance_minutes")
+  maxAdvanceDays      Int      @default(60) @map("max_advance_days")
+  active              Boolean  @default(true)
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professionals   ProfessionalService[]
+  appointments    Appointment[]
+  waitlistEntries WaitlistEntry[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, name])
+  @@map("services")
+}
+
+/// Quais serviços cada profissional executa.
+model ProfessionalService {
+  tenantId       String @map("tenant_id") @db.Uuid
+  professionalId String @map("professional_id") @db.Uuid
+  serviceId      String @map("service_id") @db.Uuid
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Cascade)
+  service      Service      @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Cascade)
+
+  @@id([tenantId, professionalId, serviceId])
+  @@index([tenantId, serviceId])
+  @@map("professional_services")
+}
+
+// ─────────────────────────── Usuários do painel ───────────────────────────
+
+/// Pessoa que entra no painel. É global: o acesso a cada negócio vem de Membership.
+model User {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  /// Sempre em minúsculas (garantido por CHECK).
+  email        String    @unique
+  name         String
+  /// Argon2id no formato PHC. Ilegível para o papel agendaia_tenant.
+  passwordHash String    @map("password_hash")
+  disabledAt   DateTime? @map("disabled_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships Membership[]
+
+  @@map("users")
+}
+
+enum MemberRole {
+  owner
+  admin
+  staff
+
+  @@map("member_role")
+}
+
+/// Vínculo de um usuário com um negócio.
+model Membership {
+  id                  String     @id @default(uuid(7)) @db.Uuid
+  tenantId            String     @map("tenant_id") @db.Uuid
+  userId              String     @map("user_id") @db.Uuid
+  role                MemberRole
+  /// Liga o login ao profissional: é o que define "a própria agenda".
+  professionalId      String?    @map("professional_id") @db.Uuid
+  /// Exceção para staff: ver a agenda de todos.
+  canViewAllSchedules Boolean    @default(false) @map("can_view_all_schedules")
+  disabledAt          DateTime?  @map("disabled_at") @db.Timestamptz(3)
+  createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant                Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  professional          Professional?  @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
+  sessions              Session[]
+  assignedConversations Conversation[]
+  messages              Message[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, userId])
+  @@unique([tenantId, professionalId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+/// Sessão do painel. O cookie leva o token; aqui só fica o SHA-256 dele.
+model Session {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tokenHash String   @unique @map("token_hash")
+  userId    String   @map("user_id") @db.Uuid
+  /// Negócio em que a pessoa está trabalhando nesta sessão.
+  tenantId  String   @map("tenant_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  // Remover ou desativar o vínculo encerra as sessões dele (o segundo caso, por trigger).
+  membership Membership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Cascade)
+
+  @@index([tenantId, userId])
+  @@map("sessions")
+}
+
+// ────────────────────────────── Cliente final ──────────────────────────────
+
+/// Cliente do negócio. Tem ao menos um entre nome, telefone e ID do WhatsApp, até ser
+/// anonimizado, quando perde os três (CHECK).
+model Customer {
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  name           String?
+  /// E.164 com "+".
+  phone          String?
+  /// BSUID da Meta: é o que chega quando a pessoa usa nome de usuário em vez de telefone.
+  whatsappUserId String?   @map("whatsapp_user_id")
+  anonymizedAt   DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointments    Appointment[]
+  waitlistEntries WaitlistEntry[]
+  conversations   Conversation[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, phone])
+  @@unique([tenantId, whatsappUserId])
+  @@map("customers")
+}
+
+/// Código de confirmação de telefone da página pública.
+model PhoneVerification {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  phone      String
+  codeHash   String    @map("code_hash")
+  attempts   Int       @default(0) @db.SmallInt
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, phone, createdAt])
+  @@map("phone_verifications")
+}
+
+// ───────────────────────────────── Agenda ─────────────────────────────────
+
+enum AppointmentStatus {
+  pending_confirmation
+  confirmed
+  cancelled
+  completed
+  no_show
+  rescheduled
+
+  @@map("appointment_status")
+}
+
+enum AppointmentSource {
+  panel
+  public_page
+  whatsapp
+
+  @@map("appointment_source")
+}
+
+/// Pagamento está fora do MVP; a coluna existe para não exigir mudança de modelo depois.
+enum PaymentStatus {
+  not_required
+  pending
+  paid
+  refunded
+
+  @@map("payment_status")
+}
+
+/// A constraint appointments_no_double_booking (na migration) impede que dois
+/// agendamentos ativos do mesmo profissional tenham [blockedFrom, blockedUntil) sobrepostos.
+model Appointment {
+  id                String            @id @default(uuid(7)) @db.Uuid
+  tenantId          String            @map("tenant_id") @db.Uuid
+  customerId        String            @map("customer_id") @db.Uuid
+  professionalId    String            @map("professional_id") @db.Uuid
+  serviceId         String            @map("service_id") @db.Uuid
+  status            AppointmentStatus
+  source            AppointmentSource
+  startsAt          DateTime          @map("starts_at") @db.Timestamptz(3)
+  endsAt            DateTime          @map("ends_at") @db.Timestamptz(3)
+  /// Tempo realmente ocupado na agenda: atendimento mais os buffers do serviço.
+  blockedFrom       DateTime          @map("blocked_from") @db.Timestamptz(3)
+  blockedUntil      DateTime          @map("blocked_until") @db.Timestamptz(3)
+  /// Preço combinado no momento do agendamento; não muda se o serviço mudar.
+  priceCents        Int               @map("price_cents")
+  paymentStatus     PaymentStatus     @default(not_required) @map("payment_status")
+  /// Remarcar cria um agendamento novo que aponta para o antigo.
+  rescheduledFromId String?           @map("rescheduled_from_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant          Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer        Customer     @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  professional    Professional @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
+  service         Service      @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  rescheduledFrom Appointment? @relation("reschedule", fields: [tenantId, rescheduledFromId], references: [tenantId, id], onDelete: Restrict)
+  rescheduledTo   Appointment? @relation("reschedule")
+  reminders       Reminder[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, rescheduledFromId])
+  @@index([tenantId, startsAt])
+  @@index([tenantId, professionalId, startsAt])
+  @@index([tenantId, customerId, startsAt])
+  @@map("appointments")
+}
+
+enum ActorType {
+  user
+  ai
+  customer
+  system
+
+  @@map("actor_type")
+}
+
+/// Quem fez o quê, com antes e depois. Só inserção: o app não tem UPDATE nem DELETE aqui.
+/// before/after guardam IDs e campos de agenda, nunca nome ou telefone.
+model AuditLog {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  entityType    String    @map("entity_type")
+  entityId      String    @map("entity_id") @db.Uuid
+  action        String
+  actorType     ActorType @map("actor_type")
+  /// Membership ou Customer, conforme actorType. Nulo para IA e sistema.
+  actorId       String?   @map("actor_id") @db.Uuid
+  before        Json?
+  after         Json?
+  correlationId String?   @map("correlation_id")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, entityType, entityId, createdAt])
+  @@map("audit_logs")
+}
+
+/// Ex.: lembrar 24h antes pedindo confirmação, e 2h antes só avisando.
+model ReminderRule {
+  id                  String  @id @default(uuid(7)) @db.Uuid
+  tenantId            String  @map("tenant_id") @db.Uuid
+  minutesBefore       Int     @map("minutes_before")
+  asksForConfirmation Boolean @default(false) @map("asks_for_confirmation")
+  active              Boolean @default(true)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, minutesBefore])
+  @@map("reminder_rules")
+}
+
+enum ReminderStatus {
+  scheduled
+  sent
+  skipped
+  failed
+
+  @@map("reminder_status")
+}
+
+model Reminder {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  tenantId      String         @map("tenant_id") @db.Uuid
+  appointmentId String         @map("appointment_id") @db.Uuid
+  minutesBefore Int            @map("minutes_before")
+  dueAt         DateTime       @map("due_at") @db.Timestamptz(3)
+  status        ReminderStatus @default(scheduled)
+  sentAt        DateTime?      @map("sent_at") @db.Timestamptz(3)
+
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  appointment Appointment @relation(fields: [tenantId, appointmentId], references: [tenantId, id], onDelete: Cascade)
+
+  // O mesmo lembrete nunca é criado duas vezes para um agendamento.
+  @@unique([tenantId, appointmentId, minutesBefore])
+  @@index([status, dueAt])
+  @@map("reminders")
+}
+
+enum WaitlistStatus {
+  waiting
+  offered
+  booked
+  expired
+  cancelled
+
+  @@map("waitlist_status")
+}
+
+model WaitlistEntry {
+  id             String         @id @default(uuid(7)) @db.Uuid
+  tenantId       String         @map("tenant_id") @db.Uuid
+  customerId     String         @map("customer_id") @db.Uuid
+  serviceId      String         @map("service_id") @db.Uuid
+  /// Nulo = qualquer profissional.
+  professionalId String?        @map("professional_id") @db.Uuid
+  /// Janela em que o cliente aceita ser atendido.
+  earliestAt     DateTime       @map("earliest_at") @db.Timestamptz(3)
+  latestAt       DateTime       @map("latest_at") @db.Timestamptz(3)
+  status         WaitlistStatus @default(waiting)
+  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  customer     Customer        @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  service      Service         @relation(fields: [tenantId, serviceId], references: [tenantId, id], onDelete: Restrict)
+  professional Professional?   @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
+  offers       WaitlistOffer[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, serviceId])
+  @@map("waitlist_entries")
+}
+
+enum WaitlistOfferStatus {
+  pending
+  accepted
+  declined
+  expired
+
+  @@map("waitlist_offer_status")
+}
+
+/// Horário liberado e oferecido. A oferta não reserva: aceitar passa pelo agendamento normal.
+model WaitlistOffer {
+  id             String              @id @default(uuid(7)) @db.Uuid
+  tenantId       String              @map("tenant_id") @db.Uuid
+  entryId        String              @map("entry_id") @db.Uuid
+  professionalId String              @map("professional_id") @db.Uuid
+  startsAt       DateTime            @map("starts_at") @db.Timestamptz(3)
+  endsAt         DateTime            @map("ends_at") @db.Timestamptz(3)
+  status         WaitlistOfferStatus @default(pending)
+  expiresAt      DateTime            @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  entry        WaitlistEntry @relation(fields: [tenantId, entryId], references: [tenantId, id], onDelete: Cascade)
+  professional Professional  @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
+
+  @@index([tenantId, entryId])
+  @@index([status, expiresAt])
+  @@map("waitlist_offers")
+}
+
+// ───────────────────────────── Atendimento e IA ─────────────────────────────
+
+enum MessagingProviderKind {
+  whatsapp_cloud
+  fake
+
+  @@map("messaging_provider_kind")
+}
+
+/// Número de WhatsApp do negócio. O token de acesso fica em variável de ambiente, não aqui.
+/// Só a plataforma cadastra: o negócio que registrasse o número de outro leria as conversas dele.
+model MessagingChannel {
+  id           String                @id @default(uuid(7)) @db.Uuid
+  tenantId     String                @map("tenant_id") @db.Uuid
+  provider     MessagingProviderKind
+  /// phone_number_id da Meta: é por ele que o webhook descobre o negócio.
+  externalId   String                @map("external_id")
+  displayPhone String?               @map("display_phone")
+  active       Boolean               @default(true)
+  createdAt    DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant        Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversations Conversation[]
+
+  @@unique([tenantId, id])
+  @@unique([provider, externalId])
+  @@map("messaging_channels")
+}
+
+enum ConversationStatus {
+  automated
+  waiting_human
+  human
+  closed
+
+  @@map("conversation_status")
+}
+
+/// Mesmos valores do schema de saída da IA.
+enum ConversationCategory {
+  agendamento
+  financeiro
+  suporte
+  cancelamentos
+  reclamacoes
+
+  @@map("conversation_category")
+}
+
+enum ConversationPriority {
+  alta
+  media
+  baixa
+
+  @@map("conversation_priority")
+}
+
+model Conversation {
+  id                String                @id @default(uuid(7)) @db.Uuid
+  tenantId          String                @map("tenant_id") @db.Uuid
+  channelId         String                @map("channel_id") @db.Uuid
+  customerId        String                @map("customer_id") @db.Uuid
+  status            ConversationStatus    @default(automated)
+  category          ConversationCategory?
+  priority          ConversationPriority  @default(media)
+  assignedToId      String?               @map("assigned_to_id") @db.Uuid
+  /// Etapa atual e o que já foi coletado. Validado por Zod ao ler e ao gravar.
+  state             Json                  @default("{}")
+  stateExpiresAt    DateTime?             @map("state_expires_at") @db.Timestamptz(3)
+  /// Falhas seguidas de entendimento: duas levam a atendimento humano.
+  consecutiveMisses Int                   @default(0) @map("consecutive_misses") @db.SmallInt
+  lastMessageAt     DateTime              @default(now()) @map("last_message_at") @db.Timestamptz(3)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant     Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  channel    MessagingChannel @relation(fields: [tenantId, channelId], references: [tenantId, id], onDelete: Restrict)
+  customer   Customer         @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Restrict)
+  assignedTo Membership?      @relation(fields: [tenantId, assignedToId], references: [tenantId, id], onDelete: Restrict)
+  messages   Message[]
+  aiRuns     AiRun[]
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, lastMessageAt])
+  @@map("conversations")
+}
+
+enum MessageDirection {
+  inbound
+  outbound
+
+  @@map("message_direction")
+}
+
+enum MessageStatus {
+  received
+  draft
+  queued
+  sent
+  delivered
+  read
+  failed
+  discarded
+
+  @@map("message_status")
+}
+
+model Message {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  conversationId String           @map("conversation_id") @db.Uuid
+  direction      MessageDirection
+  status         MessageStatus
+  authorType     ActorType        @map("author_type")
+  /// Quem da equipe escreveu ou aprovou o envio.
+  authorId       String?          @map("author_id") @db.Uuid
+  /// Nulo depois do prazo de retenção: o texto some, a linha fica.
+  body           String?
+  /// ID da mensagem no provedor. Único: é o que descarta webhook repetido.
+  externalId     String?          @map("external_id")
+  createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Cascade)
+  author       Membership?  @relation(fields: [tenantId, authorId], references: [tenantId, id], onDelete: Restrict)
+  aiRuns       AiRun[]
+
+  @@unique([tenantId, id])
+  @@unique([tenantId, externalId])
+  @@index([tenantId, conversationId, createdAt])
+  @@map("messages")
+}
+
+enum AiRunStatus {
+  succeeded
+  invalid_output
+  timeout
+  provider_error
+
+  @@map("ai_run_status")
+}
+
+/// Uma chamada à IA. O texto do cliente não é copiado para cá: fica em messages.
+model AiRun {
+  id                  String      @id @default(uuid(7)) @db.Uuid
+  tenantId            String      @map("tenant_id") @db.Uuid
+  conversationId      String      @map("conversation_id") @db.Uuid
+  /// Mensagem do cliente que foi interpretada.
+  messageId           String?     @map("message_id") @db.Uuid
+  provider            String
+  model               String
+  promptVersion       String      @map("prompt_version")
+  status              AiRunStatus
+  latencyMs           Int         @map("latency_ms")
+  inputTokens         Int?        @map("input_tokens")
+  outputTokens        Int?        @map("output_tokens")
+  /// Milionésimos de dólar, para somar sem ponto flutuante.
+  estimatedCostMicros Int?        @map("estimated_cost_micros")
+  /// Saída já validada pelo schema. Pode citar o nome do cliente, então some junto com o
+  /// texto da mensagem. Nulo também quando houve erro.
+  output              Json?
+  errorCode           String?     @map("error_code")
+  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [tenantId, conversationId], references: [tenantId, id], onDelete: Cascade)
+  message      Message?     @relation(fields: [tenantId, messageId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([tenantId, conversationId, createdAt])
+  @@index([tenantId, createdAt])
+  @@map("ai_runs")
+}
+
+model AiSettings {
+  tenantId            String                 @id @map("tenant_id") @db.Uuid
+  enabled             Boolean                @default(true)
+  assistantName       String                 @default("Assistente") @map("assistant_name")
+  tone                String                 @default("cordial e objetivo")
+  /// A partir daqui o fluxo segue sozinho.
+  executeConfidence   Float                  @default(0.85) @map("execute_confidence")
+  /// Entre este e o de cima, pede esclarecimento. Abaixo, atendimento humano.
+  clarifyConfidence   Float                  @default(0.6) @map("clarify_confidence")
+  automatedCategories ConversationCategory[] @default([agendamento, cancelamentos, suporte]) @map("automated_categories")
+  /// Mensagens padrão. Nulo usa o texto do sistema.
+  greetingMessage     String?                @map("greeting_message")
+  handoffMessage      String?                @map("handoff_message")
+  fallbackMessage     String?                @map("fallback_message")
+  updatedAt           DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@map("ai_settings")
+}
+
+// ─────────────────────────────── Confiabilidade ───────────────────────────────
+
+enum OutboxStatus {
+  pending
+  processing
+  done
+  dead
+
+  @@map("outbox_status")
+}
+
+/// Intenção de fazer algo fora do banco, gravada na mesma transação da mudança.
+model OutboxEvent {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  tenantId    String       @map("tenant_id") @db.Uuid
+  type        String
+  /// Só IDs: quem processa busca os dados atuais.
+  payload     Json
+  /// Impede que a mesma intenção seja registrada duas vezes.
+  dedupeKey   String       @map("dedupe_key")
+  status      OutboxStatus @default(pending)
+  attempts    Int          @default(0) @db.SmallInt
+  /// A partir de quando pode ser pego. Quem pega marca `processing` e empurra este prazo:
+  /// se morrer no meio, o evento volta a ficar disponível sozinho.
+  availableAt DateTime     @default(now()) @map("available_at") @db.Timestamptz(3)
+  lastError   String?      @map("last_error")
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  processedAt DateTime?    @map("processed_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, dedupeKey])
+  @@map("outbox_events")
+}
+
+/// Resposta já dada a uma requisição, para que clique duplo ou retry não repita a ação.
+model IdempotencyKey {
+  tenantId    String   @map("tenant_id") @db.Uuid
+  scope       String
+  key         String
+  requestHash String   @map("request_hash")
+  response    Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, scope, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}

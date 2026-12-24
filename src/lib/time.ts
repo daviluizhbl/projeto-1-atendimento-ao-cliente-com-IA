@@ -1,0 +1,48 @@
+import { TZDate } from "@date-fns/tz";
+import { addDays, startOfDay } from "date-fns";
+
+/** Faixa semiaberta: inclui `start`, não inclui `end`. */
+export interface InstantRange {
+  start: Date;
+  end: Date;
+}
+
+/**
+ * O dia local que contém `instant`, em instantes UTC. Não é sempre 24 h: no dia em que o
+ * horário de verão começa ou termina tem 23 h ou 25 h.
+ */
+export function localDayRange(instant: Date, timezone: string): InstantRange {
+  const start = startOfDay(new TZDate(instant, timezone));
+  // startOfDay de novo: onde o horário de verão começa à meia-noite, o dia abre à 01:00, e
+  // somar um dia a isso cairia à 01:00 do dia seguinte.
+  return { start: toInstant(start), end: toInstant(startOfDay(addDays(start, 1))) };
+}
+
+/** Data local no formato AAAA-MM-DD. */
+export function localDate(instant: Date, timezone: string): string {
+  const local = new TZDate(instant, timezone);
+  return [
+    local.getFullYear(),
+    String(local.getMonth() + 1).padStart(2, "0"),
+    String(local.getDate()).padStart(2, "0"),
+  ].join("-");
+}
+
+/** Instante em que o relógio local marca `minuteOfDay` (540 = 09:00) no dia AAAA-MM-DD. */
+export function instantAt(date: string, minuteOfDay: number, timezone: string): Date {
+  const midnight = new TZDate(`${date}T00:00:00Z`, "UTC");
+  return toInstant(
+    new TZDate(
+      midnight.getFullYear(),
+      midnight.getMonth(),
+      midnight.getDate(),
+      Math.floor(minuteOfDay / 60),
+      minuteOfDay % 60,
+      timezone,
+    ),
+  );
+}
+
+// TZDate se comporta como Date, mas imprime e compara no próprio fuso. Fora daqui só
+// circulam instantes comuns.
+const toInstant = (date: Date): Date => new Date(date.getTime());

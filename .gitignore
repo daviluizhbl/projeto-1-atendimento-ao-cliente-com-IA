@@ -1,0 +1,38 @@
+# dependências
+node_modules/
+
+# next.js
+.next/
+out/
+next-env.d.ts
+
+# build
+build/
+dist/
+*.tsbuildinfo
+
+# prisma (gerado por `npm install` / `npm run db:generate`)
+src/generated/
+
+# testes
+coverage/
+test-results/
+playwright-report/
+.vitest/
+
+# ambiente: só o .env.example é versionado
+.env*
+!.env.example
+
+# relatórios de avaliação locais (os oficiais são versionados à mão)
+*.log
+npm-debug.log*
+
+# cópias de trabalho dos subagentes
+.claude/worktrees/
+
+# sistema e editores
+.DS_Store
+*.pem
+.idea/
+.vscode/

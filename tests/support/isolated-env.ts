@@ -1,0 +1,29 @@
+import { existsSync } from "node:fs";
+
+const TARGETS = {
+  integration: { database: "agendaia_test", redisIndex: 1, APP_URL: "http://localhost:3000" },
+  e2e: { database: "agendaia_e2e", redisIndex: 2, APP_URL: "http://localhost:3100" },
+};
+
+export type IsolatedEnv = ReturnType<typeof isolatedEnv>;
+
+/** Os servidores do .env, em outro banco: nenhum teste toca nos dados de desenvolvimento. */
+export function isolatedEnv(target: keyof typeof TARGETS) {
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  const { database, redisIndex, APP_URL } = TARGETS[target];
+  return {
+    APP_URL,
+    LOG_LEVEL: "error",
+    DATABASE_URL: withPath("DATABASE_URL", database),
+    DATABASE_ADMIN_URL: withPath("DATABASE_ADMIN_URL", database),
+    REDIS_URL: withPath("REDIS_URL", String(redisIndex)),
+  };
+}
+
+function withPath(variable: string, path: string): string {
+  const value = process.env[variable];
+  if (!value) throw new Error(`Defina ${variable} (copie .env.example para .env).`);
+  const url = new URL(value);
+  url.pathname = `/${path}`;
+  return url.toString();
+}
