@@ -1,0 +1,86 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { describe, expect, it } from "vitest";
+import { createPrismaClient } from "@/server/platform/db/connection";
+import { adminDb } from "../support/fixtures";
+
+// Convenções que uma migration futura pode quebrar sem que nenhuma tela perceba.
+
+const names = async (query: Promise<{ name: string }[]>) => (await query).map(({ name }) => name);
+
+describe("convenções do schema", () => {
+  it("toda tabela tem Row Level Security ligado", async () => {
+    const unprotected = await names(adminDb.$queryRaw`
+      SELECT relname::text AS name FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
+        AND NOT relrowsecurity AND relname <> '_prisma_migrations'`);
+    expect(unprotected).toEqual([]);
+  });
+
+  it("toda tabela com tenant_id tem a política de isolamento, menos sessions", async () => {
+    const withoutPolicy = await names(adminDb.$queryRaw`
+      SELECT c.table_name AS name FROM information_schema.columns c
+      WHERE c.table_schema = 'public' AND c.column_name = 'tenant_id'
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_policies p
+          WHERE p.schemaname = 'public' AND p.tablename = c.table_name
+            AND p.policyname = 'tenant_isolation'
+            AND p.qual = '(tenant_id = app.current_tenant_id())'
+            AND p.with_check = '(tenant_id = app.current_tenant_id())')`);
+    // Sessão não é visível para o negócio: só o login mexe nela.
+    expect(withoutPolicy).toEqual(["sessions"]);
+  });
+
+  it("toda chave estrangeira entre tabelas de negócio inclui tenant_id", async () => {
+    const loose = await names(adminDb.$queryRaw`
+      SELECT fk.conname::text AS name
+      FROM pg_constraint fk
+      JOIN pg_attribute target ON target.attrelid = fk.confrelid AND target.attname = 'tenant_id'
+      JOIN pg_attribute source ON source.attrelid = fk.conrelid AND source.attname = 'tenant_id'
+      WHERE fk.contype = 'f'
+        AND NOT (source.attnum = ANY (fk.conkey) AND target.attnum = ANY (fk.confkey))`);
+    expect(loose).toEqual([]);
+  });
+
+  it("todo instante é gravado com fuso", async () => {
+    const naive = await names(adminDb.$queryRaw`
+      SELECT table_name || '.' || column_name AS name FROM information_schema.columns
+      WHERE table_schema = 'public' AND data_type = 'timestamp without time zone'`);
+    expect(naive).toEqual([]);
+  });
+
+  it("schema.prisma e migrations descrevem o mesmo banco", async () => {
+    // Sai com código 2, e o teste falha, se houver mudança sem migration.
+    await promisify(execFile)(
+      "npx",
+      [
+        ...["prisma", "migrate", "diff", "--exit-code"],
+        ...["--from-config-datasource", "--to-schema", "prisma/schema.prisma"],
+      ],
+      { env: process.env },
+    );
+  });
+});
+
+describe("fuso da conexão", () => {
+  it("grava e lê o instante certo mesmo com o banco configurado em outro fuso", async () => {
+    const client = createPrismaClient(process.env.DATABASE_ADMIN_URL ?? "");
+    const [server] = await client.$queryRaw<{ banco: string; sessao: string }[]>`
+      SELECT (SELECT setconfig[1] FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+              WHERE d.datname = current_database()) AS banco,
+             current_setting('TimeZone') AS sessao`;
+    // O banco de teste nasce em America/Sao_Paulo de propósito.
+    expect(server).toEqual({ banco: "TimeZone=America/Sao_Paulo", sessao: "UTC" });
+
+    const instant = new Date("2027-01-15T18:00:00.000Z");
+    const user = await client.user.create({
+      data: { email: "fuso@exemplo.test", name: "Fuso", passwordHash: "x", createdAt: instant },
+    });
+    // Compara o que está no disco, sem depender da leitura do Prisma, que sofre do mesmo mal.
+    const [stored] = await client.$queryRaw<{ epoch: number }[]>`
+      SELECT extract(epoch FROM created_at)::float8 AS epoch FROM users WHERE id = ${user.id}::uuid`;
+    expect(stored?.epoch).toBe(instant.getTime() / 1000);
+    expect(user.createdAt).toEqual(instant);
+    await client.$disconnect();
+  });
+});

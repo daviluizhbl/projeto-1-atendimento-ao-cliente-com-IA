@@ -3,7 +3,9 @@ import { getEnv } from "../config/env";
 import { getLogger } from "../logging/logger";
 import { singleton } from "../singleton";
 
-const RESPONSE_LIMIT_MS = 2_000;
+const CONNECT_LIMIT_MS = 2_000;
+// Um comando leva poucos milissegundos. Esperar mais que isto só atrasaria o plano B.
+const COMMAND_LIMIT_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 5_000;
 
 /**
@@ -12,8 +14,8 @@ const MAX_RECONNECT_DELAY_MS = 5_000;
  */
 export function createRedis(url: string): Redis {
   const redis = new Redis(url, {
-    connectTimeout: RESPONSE_LIMIT_MS,
-    commandTimeout: RESPONSE_LIMIT_MS,
+    connectTimeout: CONNECT_LIMIT_MS,
+    commandTimeout: COMMAND_LIMIT_MS,
     maxRetriesPerRequest: 1,
     retryStrategy: (attempt) => Math.min(attempt * 200, MAX_RECONNECT_DELAY_MS),
   });
