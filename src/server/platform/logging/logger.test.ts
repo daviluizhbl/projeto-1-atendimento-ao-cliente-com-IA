@@ -27,12 +27,17 @@ describe("logger", () => {
             customer: { id: "c1", name: "Ana", phone: "+5511900000001" },
             password: "minha-senha",
             session: { token: "abc123" },
+            booking: { customerName: "Bia", customerPhone: "+5511900000002" },
+            whatsappUserId: "BR.1234567890",
+            block: { reason: "consulta da Carla" },
+            pause: { label: "terapia" },
           },
           "ops",
         ),
       ),
     );
     expect(output).not.toMatch(/ana@exemplo|"Ana"|5511900000001|minha-senha|abc123/);
+    expect(output).not.toMatch(/Bia|5511900000002|BR\.1234567890|Carla|terapia/);
     expect(output).toContain('"id":"c1"');
   });
 
