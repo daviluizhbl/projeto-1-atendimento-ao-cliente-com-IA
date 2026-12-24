@@ -1,0 +1,7 @@
+.next/
+src/generated/
+package-lock.json
+playwright-report/
+test-results/
+# Escritos à mão: o Prettier só realinharia tabelas.
+*.md

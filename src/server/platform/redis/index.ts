@@ -1,0 +1,25 @@
+import { Redis } from "ioredis";
+import { getEnv } from "../config/env";
+import { getLogger } from "../logging/logger";
+import { singleton } from "../singleton";
+
+const RESPONSE_LIMIT_MS = 2_000;
+const MAX_RECONNECT_DELAY_MS = 5_000;
+
+/**
+ * O Redis pode cair sem derrubar o painel: cada comando falha rápido, para que quem chama
+ * use o plano B, enquanto a reconexão continua por trás.
+ */
+export function createRedis(url: string): Redis {
+  const redis = new Redis(url, {
+    connectTimeout: RESPONSE_LIMIT_MS,
+    commandTimeout: RESPONSE_LIMIT_MS,
+    maxRetriesPerRequest: 1,
+    retryStrategy: (attempt) => Math.min(attempt * 200, MAX_RECONNECT_DELAY_MS),
+  });
+  // Sem este ouvinte, o ioredis escreve direto no console.
+  redis.on("error", (error) => getLogger().warn({ err: error }, "falha na conexão com o Redis"));
+  return redis;
+}
+
+export const getRedis = (): Redis => singleton("redis", () => createRedis(getEnv().REDIS_URL));
