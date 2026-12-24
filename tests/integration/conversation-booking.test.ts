@@ -1,4 +1,6 @@
+import { subSeconds } from "date-fns";
 import { describe, expect, it } from "vitest";
+import { receiveMessage } from "@/server/modules/conversations/receive";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { createHandlers } from "@/worker/handlers";
 import { startChat } from "../support/conversation";
@@ -227,6 +229,25 @@ describe("o sim que autoriza a gravar", () => {
     await chat.write("sim");
     expect((await chat.receive()).join("\n")).toContain("às 16:00");
     expect(await storedAppointments(business.tenantId)).toEqual([]);
+  });
+
+  it("um sim de antes do resumo, entregue com atraso junto de um obrigada, também não", async () => {
+    const { tenantId, channel, chat } = await atTheSummary();
+    const { messages } = await chat.stored();
+    const summarySentAt = messages.at(-1)?.sentAt ?? chat.now();
+    await receiveMessage(
+      channel,
+      {
+        externalId: "wamid.atrasada",
+        from: { phone: chat.phone, whatsappUserId: null },
+        profileName: "Bia",
+        sentAt: subSeconds(summarySentAt, 1),
+        text: "sim",
+      },
+      chat.now(),
+    );
+    expect(await chat.say("obrigada")).toContain("Nada mudou ainda.");
+    expect(await storedAppointments(tenantId)).toEqual([]);
   });
 
   it("um sim atrasado não marca: mostra o resumo de novo", async () => {

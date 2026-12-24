@@ -75,13 +75,22 @@ export async function createBrokenBusiness() {
 
 export type BookableBusiness = Awaited<ReturnType<typeof createBookableBusiness>>;
 
-/** Negócio aberto todo dia das 9h às 18h, com uma profissional e um serviço de 30 minutos. */
+/**
+ * Negócio aberto todo dia das 9h às 18h, com uma profissional, um serviço de 30 minutos e um
+ * número de WhatsApp simulado, que tem o mesmo nome do slug.
+ */
 export async function createBookableBusiness() {
   const slug = `e2e-${randomUUID()}`;
   const owner = `${slug}@agendaia.test`;
   const [tenantId, serviceId] = await withDatabase(async (prisma) => {
     const { id: tenantId } = await prisma.tenant.create({
-      data: { slug, name: "Estúdio Aberto", settings: { create: {} } },
+      data: {
+        slug,
+        name: "Estúdio Aberto",
+        settings: { create: {} },
+        aiSettings: { create: {} },
+        messagingChannels: { create: { provider: "fake", externalId: slug } },
+      },
     });
     const { id: professionalId } = await prisma.professional.create({
       data: { tenantId, name: "Rita" },

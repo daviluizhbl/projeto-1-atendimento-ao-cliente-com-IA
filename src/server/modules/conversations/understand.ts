@@ -126,7 +126,7 @@ export function judge(
       return { kind: "clear", meaning: { kind: "prices" } };
     case "ask_info":
       return { kind: "clear", meaning: { kind: "info" } };
-    // As três primeiras já foram para a equipe, lá em cima.
+    // As duas primeiras já foram para a equipe, lá em cima.
     case "complaint":
     case "billing":
     case "other":

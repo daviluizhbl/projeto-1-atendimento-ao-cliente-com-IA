@@ -100,6 +100,15 @@ describe("mensagem de cliente", () => {
     expect(await storedConversations(tenantId)).toHaveLength(1);
   });
 
+  it("repetido depois que a equipe encerrou a conversa, não abre outra vazia", async () => {
+    const { tenantId, channel } = await createOpenBusiness();
+    const notification = inboundWebhook(channel.externalId, { phone: digits(uniquePhone()) });
+    await deliver(notification);
+    await adminDb.conversation.updateMany({ where: { tenantId }, data: { status: "closed" } });
+    expect((await deliver(notification)).status).toBe(200);
+    expect(await storedConversations(tenantId)).toMatchObject([{ status: "closed" }]);
+  });
+
   it("várias no mesmo aviso, de pessoas diferentes, vão cada uma para a sua conversa", async () => {
     const { tenantId, channel } = await createOpenBusiness();
     const [ana, bia] = [digits(uniquePhone()), digits(uniquePhone())];

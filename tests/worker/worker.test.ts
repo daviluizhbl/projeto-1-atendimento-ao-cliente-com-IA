@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Redis } from "ioredis";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addDaysToDate, localDate } from "@/lib/time";
+import { addDaysToDate, instantAt, localDate } from "@/lib/time";
 import { startWorker, type RunningWorker, type WorkerOptions } from "@/worker/start-worker";
 import {
   addMinutes,
@@ -16,6 +16,7 @@ import {
   createCustomer,
   createOpenBusiness,
 } from "../support/fixtures";
+import { startChat } from "../support/conversation";
 import { recordingProvider } from "../support/outbox";
 import { at } from "../support/scheduling";
 
@@ -51,7 +52,7 @@ async function clearQueue(): Promise<void> {
 
 interface ProcessOptions {
   /** Onde ele para e fica esperando ser morto. */
-  hangsAt?: "antes de enviar" | "depois de enviar" | "antes do commit";
+  hangsAt?: "antes de enviar" | "depois de enviar" | "antes do commit" | "depois de mudar a agenda";
   sendMs?: number;
 }
 
@@ -225,6 +226,37 @@ describe("worker morto no meio", () => {
     ]);
     expect(new Set(offers.map(({ entryId }) => entryId)).size).toBe(2);
     expect(deliveries().attempts).toHaveLength(2);
+  });
+
+  it("depois do sim do cliente: marca uma vez, e ele fica sabendo uma vez", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId } = business;
+    const day = addDaysToDate(localDate(new Date(), "America/Sao_Paulo"), 2);
+    // No passado, para o relógio da conversa não correr à frente do relógio do worker.
+    const chat = startChat(business, { startsAt: addMinutes(new Date(), -5) });
+    const [, month, date] = day.split("-");
+    expect(await chat.say("quero marcar", `dia ${date}/${month} às 10h`)).toContain(
+      "Posso marcar? Responda SIM ou NÃO.",
+    );
+    await chat.write("sim");
+
+    const victim = await spawnWorker({ hangsAt: "depois de mudar a agenda" });
+    await waitUntilHung();
+    await kill(victim);
+    const appointments = () => adminDb.appointment.findMany({ where: { tenantId } });
+    expect(await appointments()).toHaveLength(1);
+    expect(deliveries().attempts).toEqual([]);
+
+    await spawnWorker();
+    await waitUntilDone(tenantId);
+    expect(await appointments()).toMatchObject([
+      { startsAt: instantAt(day, 600, "America/Sao_Paulo"), status: "confirmed" },
+    ]);
+    expect(deliveries().attempts).toHaveLength(1);
+    expect((await chat.stored()).messages.at(-1)).toMatchObject({
+      status: "sent",
+      body: expect.stringContaining("Marcado: Corte com Rita"),
+    });
   });
 
   it("várias vezes seguidas, em pontos quaisquer: tudo sai, e nada sai em dobro", async () => {

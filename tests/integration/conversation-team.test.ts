@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { replyToCustomer } from "@/server/modules/conversations/staff-actions";
 import { optOut } from "@/server/modules/customers/opt-out";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { joinWaitlist } from "@/server/modules/scheduling/waitlist/join";
@@ -7,6 +8,7 @@ import {
   addMinutes,
   adminDb,
   createCustomer,
+  createMember,
   createOpenBusiness,
   type OpenBusinessFixture,
 } from "../support/fixtures";
@@ -372,6 +374,29 @@ describe("responder ao lembrete", () => {
     expect(await chat.say("sim")).toContain("Presença confirmada");
     expect(await storedAppointments(tenantId)).toMatchObject([{ status: "confirmed" }]);
     expect(await chat.stored()).toMatchObject({ status: "waiting_human" });
+  });
+
+  it("saiu com a equipe na conversa, e a atendente falou depois: o sim é para ela", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, customer } = business;
+    await bookFor(business);
+    const chat = startChat(business, {
+      phone: customer.phone,
+      startsAt: addMinutes(at("10:00"), -24 * 60 - 5),
+    });
+    await chat.say("atendente");
+    chat.wait(6);
+    await processEvents(tenantId, chat.now());
+    const { id: conversationId, state } = await chat.stored();
+    expect(state).toMatchObject({ pending: { kind: "attendance" } });
+
+    const { membership } = await createMember(tenantId);
+    const actor = staffActor(membership.id);
+    const text = "Vai querer a hidratação também?";
+    await replyToCustomer({ tenantId, conversationId, actor, text }, newRequest(), chat.now());
+    expect(await chat.receive()).toEqual([text]);
+    expect(await chat.say("sim")).toBe("");
+    expect(await storedAppointments(tenantId)).toMatchObject([{ status: "pending_confirmation" }]);
   });
 
   it("chegou no meio de um agendamento: confirma, e o agendamento continua", async () => {

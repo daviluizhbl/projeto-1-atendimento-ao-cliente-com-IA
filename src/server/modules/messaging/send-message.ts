@@ -80,8 +80,8 @@ export async function sendMessage(
   resolveProvider: ProviderFor = providerFor,
 ): Promise<{ externalId: string | null }> {
   const signal = AbortSignal.timeout(SEND_LIMIT_MS);
-  // Se o provedor não desistir, desistimos dele: cinco envios presos parariam o worker. O
-  // prazo entra depois do envio: se este falhar na hora, não sobra rejeição sem dono.
+  // Se o provedor não desistir, desistimos dele: uns poucos envios presos parariam o worker.
+  // O prazo entra depois do envio: se este falhar na hora, não sobra rejeição sem dono.
   const receipt = await Promise.race([
     resolveProvider(kind).send({ from, to, idempotencyKey, content }, signal),
     expiryOf(signal),

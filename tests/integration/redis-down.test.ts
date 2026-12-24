@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { POST as staffBook } from "@/app/api/appointments/route";
+import { POST as reply } from "@/app/api/conversations/[id]/messages/route";
+import { GET as listConversations } from "@/app/api/conversations/route";
 import { POST as publicBook } from "@/app/api/public/[slug]/appointments/route";
 import { POST as confirm } from "@/app/api/public/[slug]/verifications/[id]/confirm/route";
 import { POST as sendCode } from "@/app/api/public/[slug]/verifications/route";
@@ -17,6 +19,9 @@ import {
   uniquePhone,
 } from "../support/fixtures";
 import { attemptLogin, call, request, uniqueIp } from "../support/http";
+import { storedEvents } from "../support/scheduling";
+import { deliver } from "../support/webhook";
+import { inboundWebhook } from "../support/whatsapp";
 
 vi.hoisted(() => {
   // Porta em que ninguém responde. Precisa vir antes de qualquer módulo ler o ambiente.
@@ -73,6 +78,27 @@ describe("com o Redis fora do ar", () => {
       answers.push((await call(sendCode, "POST", { params, body: { phone } })).status);
     }
     expect(answers).toEqual([201, 201, 201, 201, 429]);
+  });
+
+  it("a mensagem do cliente fica guardada, e a equipe lê e responde", async () => {
+    const { tenantId, channel } = await createOpenBusiness();
+    const phone = uniquePhone();
+    const notification = inboundWebhook(channel.externalId, { phone: phone.slice(1), text: "Oi" });
+    const startedAt = performance.now();
+    expect((await deliver(notification)).status).toBe(200);
+    expect((await deliver(notification, { signature: "sha256=falsa" })).status).toBe(401);
+
+    const cookie = await signIn(tenantId, { role: "admin" });
+    const { conversations } = (await call(listConversations, "GET", { cookie })).body;
+    expect(conversations).toMatchObject([{ customer: { phone }, lastMessage: { text: "Oi" } }]);
+    const answer = { cookie, params: { id: conversations[0].id }, body: { text: "Oi, Bia!" } };
+    expect((await call(reply, "POST", answer)).status).toBe(201);
+    expect(performance.now() - startedAt).toBeLessThan(5_000);
+    // Os dois esperam no banco até o worker ter o Redis de volta.
+    expect(await storedEvents(tenantId)).toMatchObject([
+      { type: "conversation.received", status: "pending" },
+      { type: "message.queued", status: "pending" },
+    ]);
   });
 
   it("o limite de tentativas continua valendo", async () => {
