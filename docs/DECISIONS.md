@@ -237,16 +237,19 @@ O cliente marca nos horários oferecidos e com a antecedência do serviço. A eq
 Marcar, remarcar, bloquear, entrar na espera e aceitar oferta. Sem o cabeçalho, 400.
 
 **Por quê:** no celular a resposta se perde e a pessoa toca de novo; sem a chave, seriam dois horários. É obrigatória para que uma tela nova não possa esquecê-la.
-**Como:** vale por operação e por pessoa, durante 24 horas. Repetir com os mesmos dados devolve o que já foi criado; com outros dados, 422. A chave é gravada na transação do pedido: se ele falhar, ela não fica gasta.
+**Como:** vale por operação e por pessoa, durante 24 horas. No link, a pessoa é o telefone, não a visita: quem precisou confirmá-lo de novo no meio do pedido não marca duas vezes. Repetir com os mesmos dados devolve o que já foi criado; com outros dados, 422. A chave é gravada na transação do pedido: se ele falhar, ela não fica gasta.
 
-### 38. Lista de espera: uma oferta por pessoa, por ordem de chegada
+### 38. Lista de espera: cada horário a uma pessoa por vez, por ordem de chegada
 
 - Só entra quem não tem horário livre no período que quer.
-- Cada horário aberto vai a uma pessoa por vez. Recusado ou vencido, vai à próxima.
-- Quem não quis um horário não recebe de novo o que se sobrepõe a ele, com o mesmo profissional.
+- Recusado ou sem resposta, o horário vai à próxima pessoa. Quem não o quis não recebe de novo o que se sobrepõe a ele, com o mesmo profissional.
+- Quem disse "sim" e perdeu a disputa, ou nem chegou a ser avisado, não recusou nada: pode receber o mesmo horário de novo.
+- Três avisos seguidos sem resposta encerram a espera. A pessoa pode voltar quando quiser.
 - Quem marca por conta própria um horário que servia sai da lista.
 
 **Por quê:** avisar todo mundo ao mesmo tempo poria cinco pessoas correndo atrás da mesma vaga, e quatro ficariam com a decepção.
+**Por que parar em três:** quando um dia inteiro abre de uma vez, quem não responde receberia uma mensagem paga a cada meia hora, até o último horário.
+**Quem não foi avisado espera os outros,** porque um telefone que não recebe nada prenderia a vaga para sempre.
 **Custo aceito:** com 30 minutos por oferta, um horário aberto em cima da hora pode acabar antes de chegar a quem o queria.
 
 ### 39. Código por telefone em vez de cadastro

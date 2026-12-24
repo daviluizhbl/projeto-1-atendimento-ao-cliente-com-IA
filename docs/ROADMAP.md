@@ -25,14 +25,14 @@ Motor de disponibilidade, agendar, remarcar e cancelar em transação, bloqueios
 **Pronto quando:** uma conversa simulada agenda, remarca e cancela; com a IA desligada nada se perde; saída inválida não chega à agenda. Os testes cobrem também o horário ocupado no meio da conversa e o cliente que some e volta depois.
 
 **Riscos conhecidos:**
-- **Nono dígito.** O `wa_id` da Meta pode vir sem o 9 para celulares brasileiros. Sem normalizar, o mesmo cliente vira dois cadastros. Vale também para o telefone digitado na página pública (`customers/phone.ts`).
+- **Nono dígito.** O `wa_id` da Meta pode vir sem o 9 para celulares brasileiros. Sem normalizar, o mesmo cliente vira dois cadastros e ganha em dobro os limites por telefone. Vale também para o telefone digitado na página pública (`customers/phone.ts`).
 - **Cliente sem telefone.** Quem usa nome de usuário no WhatsApp pode chegar só com um [ID da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids), que muda se a pessoa trocar de número. O modelo já aceita; falta decidir quando pedir o telefone e como juntar dois cadastros da mesma pessoa.
 - **Janela de 24 horas.** Fora dela o WhatsApp só aceita modelos aprovados pela Meta. Lembretes e ofertas da lista de espera dependem disso. A análise de cada modelo leva [até 24 horas](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-review/), segundo a Meta; a verificação da empresa é um processo à parte, com prazo próprio. Vale começar os dois antes da Fase 3.
 - **Pedido para não receber mensagens.** "PARAR" precisa silenciar lembretes. Entra como coluna em `customers`.
 - **Mensagem repetida.** Se o worker morre logo depois de enviar, a mensagem sai de novo com a mesma chave. Falta descobrir se a Meta descarta a cópia ou se o adapter precisa fazer isso.
-- **Erro que não adianta repetir.** Número inválido não pode gastar 12 tentativas, e a mensagem de erro da Meta não pode levar o telefone para o log.
+- **Erro que não adianta repetir.** Número inválido não pode gastar 12 tentativas nem continuar na lista de espera, e a mensagem de erro da Meta não pode levar o telefone para o log.
 - **ID de mensagem da Meta.** O `wamid` traz o telefone do cliente codificado. Fica só em `messages`, nunca em log nem na fila.
-- **Oferta de madrugada.** Um cancelamento às 3h gera oferta às 3h. Falta um horário de silêncio por negócio.
+- **Oferta de madrugada.** Um cancelamento às 3h gera oferta às 3h, e quem dorme durante três delas sai da lista. Falta um horário de silêncio por negócio.
 - **Preço do código.** Cada código por telefone é uma mensagem paga. Conferir o preço do modelo de autenticação e se os limites atuais bastam.
 
 ## Fase 4: Painel e página pública

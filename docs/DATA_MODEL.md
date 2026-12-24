@@ -66,7 +66,7 @@ erDiagram
 | `appointments` | O agendamento, com preço congelado e a faixa ocupada com buffers |
 | `audit_logs` | Quem fez o quê, com antes e depois. Só inserção |
 | `reminder_rules`, `reminders` | Regras do negócio e lembretes gerados por agendamento |
-| `waitlist_entries`, `waitlist_offers` | Quem espera e o que foi oferecido |
+| `waitlist_entries`, `waitlist_offers` | Quem espera; o que foi oferecido, se o aviso saiu e como terminou |
 
 ### A constraint que impede conflito
 
@@ -174,7 +174,7 @@ Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a
 | `ai_runs.output` | Interpretação e rascunho da IA, que podem citar o cliente | Vira nula junto com o texto da mensagem |
 | `conversations.state` | O que o cliente já informou na conversa | Volta a vazio quando expira ou a conversa fecha |
 | `phone_verifications` | Telefone | Linha apagada após expirar |
-| `idempotency_keys.request_hash` | Hash de um pedido que levava nome e telefone | Linha apagada após expirar |
+| `idempotency_keys.request_hash` e `scope` | Hash de um pedido que levava nome e telefone; no link, também o do telefone | Linha apagada após expirar |
 | `time_blocks.reason`, `professional_breaks.label` | Texto livre da equipe, que pode citar alguém | Some com o bloqueio ou a pausa. Não vai para a auditoria |
 | `users` | Nome e e-mail da equipe | Desativação |
 

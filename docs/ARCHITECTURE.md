@@ -147,11 +147,12 @@ A [constraint do banco](DATA_MODEL.md#a-constraint-que-impede-conflito) continua
 
 ### Lista de espera
 
-- **Entra** quem não encontrou horário no período que queria. Se houver um livre, a resposta o mostra em vez de pôr a pessoa na fila.
+- **Entra** quem não encontrou horário no período que queria. Se houver um livre, a resposta o mostra em vez de pôr a pessoa na fila. Pelo link, são até cinco esperas abertas por cliente.
 - **Horário que abre** (cancelamento, remarcação, bloqueio removido, turno novo) vira evento. O worker oferece a cada pessoa, por ordem de chegada, o primeiro horário que serve a ela e que ninguém mais está avaliando.
-- **A oferta não reserva o horário.** Aceitar passa pelos cinco passos acima: quem confirma primeiro leva, e quem perde volta para a lista.
-- **Recusada ou vencida,** a oferta passa ao próximo. Quem não quis continua esperando e não recebe de novo o que se sobrepõe ao que recusou, com o mesmo profissional.
-- **Sai** quem marca por conta própria um horário que servia, quem desiste e quem chega ao fim do período.
+- **A oferta não reserva o horário.** Aceitar passa pelos cinco passos acima: quem confirma primeiro leva. Quem perde volta para a lista e pode receber o mesmo horário, se ele abrir de novo.
+- **Recusada ou sem resposta,** a oferta passa ao próximo. Quem não quis continua esperando e não recebe de novo o que se sobrepõe a ela, com o mesmo profissional, nem por outro serviço que também espere.
+- **O aviso não saiu?** Não conta como recusa. O horário passa aos outros e, se ninguém o quiser, volta a quem não soube dele.
+- **Sai** quem marca por conta própria um horário que servia, quem desiste, quem deixa três avisos seguidos sem resposta e quem chega ao fim do período.
 
 ## Outbox e worker
 
@@ -161,7 +162,7 @@ O que precisa acontecer depois de uma mudança vira uma linha em `outbox_events`
 | --- | --- | --- |
 | `reminder.due` | Na hora de cada lembrete | Confere se ainda faz sentido e envia |
 | `agenda.released` | Assim que algo deixa de ocupar a agenda | Oferece o horário a quem espera |
-| `waitlist.offered` | Assim que a oferta é criada | Avisa o cliente |
+| `waitlist.offered` | Assim que a oferta é criada | Avisa o cliente e anota que o aviso saiu |
 | `waitlist.offer_expired` | No prazo da oferta | Encerra e passa ao próximo |
 | `waitlist.returned` | Quando uma oferta acaba sem agendamento | Procura outro horário em todo o período da pessoa |
 | `waitlist.entry_expired` | No fim do período desejado | Encerra a espera |
@@ -200,7 +201,7 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `GET` e `POST /waitlist`, `DELETE /waitlist/{id}` | A própria espera |
 | `POST /waitlist/offers/{id}/accept` e `/decline` | Responde a uma oferta |
 
-Marcar, remarcar, bloquear, entrar na espera e aceitar oferta exigem o cabeçalho `Idempotency-Key`: quem chama gera uma chave por intenção e a repete se precisar tentar de novo. Ela vale 24 horas. As outras ações não precisam: repetidas, não fazem nada de novo.
+Marcar, remarcar, bloquear, entrar na espera e aceitar oferta exigem o cabeçalho `Idempotency-Key`: quem chama gera uma chave por intenção e a repete se precisar tentar de novo. Ela vale 24 horas e, no link, acompanha o telefone: confirmar de novo no meio do pedido não o repete. As outras ações não precisam: repetidas, não mudam mais nada. Algumas respondem como na primeira vez; recusar uma oferta já respondida dá 409, e remover um bloqueio que não existe mais, 404.
 
 ### Quem é o cliente na página pública
 
@@ -215,8 +216,9 @@ Marcar, remarcar, bloquear, entrar na espera e aceitar oferta exigem o cabeçalh
 | Painel | pessoa no negócio | 600 por minuto |
 | Página pública, leitura | IP | 300 por minuto |
 | Página pública, escrita | IP | 60 a cada 15 minutos |
-| Códigos enviados | telefone | 5 por hora |
+| Códigos enviados | telefone | 5 por hora, sem contar os que não saíram |
 | Códigos enviados | IP | 20 a cada 15 minutos |
+| Esperas abertas, para quem entra pelo link | cliente | 5 |
 | Horários futuros, para quem marca pelo link | cliente | 10 |
 
 O último é aproximado: pedidos simultâneos para profissionais diferentes podem passar um pouco dele.
