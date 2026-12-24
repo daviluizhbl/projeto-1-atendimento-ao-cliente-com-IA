@@ -100,6 +100,14 @@ describe("convenções do schema", () => {
     expect(loose).toEqual([]);
   });
 
+  it("juntar dois cadastros do mesmo cliente alcança toda tabela ligada a ele", async () => {
+    const linked = await names(adminDb.$queryRaw`
+      SELECT conrelid::regclass::text AS name FROM pg_constraint
+      WHERE contype = 'f' AND confrelid = 'customers'::regclass ORDER BY 1`);
+    // Tabela nova aqui precisa entrar em customers/merge-customers.ts.
+    expect(linked).toEqual(["appointments", "conversations", "waitlist_entries"]);
+  });
+
   it("todo instante é gravado com fuso", async () => {
     const naive = await names(adminDb.$queryRaw`
       SELECT table_name || '.' || column_name AS name FROM information_schema.columns

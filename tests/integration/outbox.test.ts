@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
 import { describe, expect, it, vi } from "vitest";
-import type { MessagingProvider, OutboundMessage } from "@/server/modules/messaging/provider";
+import {
+  DeliveryError,
+  type MessagingProvider,
+  type OutboundMessage,
+} from "@/server/modules/messaging/provider";
 import { findDueEvents, isOutboxLate } from "@/server/modules/outbox/due-events";
 import { publish } from "@/server/modules/outbox/events";
 import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
@@ -117,7 +121,7 @@ describe("processar um evento do outbox", () => {
       processedAt: later,
     });
     expect(await reminderOf(tenantId)).toMatchObject({ status: "sent", sentAt: later });
-    // O provedor recebeu duas vezes a mesma chave: é por ela que descarta a repetição.
+    // O provedor recebeu duas vezes a mesma chave: é por ela que se reconhece a repetição.
     expect(sent).toHaveLength(2);
     expect(new Set(sent.map(({ idempotencyKey }) => idempotencyKey))).toEqual(new Set([event.id]));
   });
@@ -253,6 +257,55 @@ describe("processar um evento do outbox", () => {
     });
   });
 
+  it.each(["refused", "unreachable"] as const)(
+    "recusa definitiva (%s) não gasta as 12 tentativas",
+    async (problem) => {
+      const { tenantId, event } = await createDueReminder();
+      const send = vi.fn().mockRejectedValue(new DeliveryError("meta_131026", problem));
+      await processEvent(event, at24h({ resolveProvider: providerThat(send) }));
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(await eventNow(event.id)).toMatchObject({
+        status: "dead",
+        attempts: 1,
+        lastError: "meta_131026",
+      });
+      expect(await reminderOf(tenantId)).toMatchObject({ status: "failed" });
+    },
+  );
+
+  it("recusa passageira é tentada de novo", async () => {
+    const { event } = await createDueReminder();
+    const send = vi.fn().mockRejectedValue(new DeliveryError("meta_131056", "temporary"));
+    await processEvent(event, at24h({ resolveProvider: providerThat(send) }));
+    expect(await eventNow(event.id)).toMatchObject({
+      status: "pending",
+      lastError: "meta_131056",
+    });
+  });
+
+  it("saiu, mas o banco falhou ao anotar: a próxima tentativa conclui sem mandar de novo", async () => {
+    const { tenantId, event } = await createDueReminder();
+    const { sent, resolveProvider } = recordingProvider();
+    const broken: Processing["handlers"] = {
+      ...handlers,
+      "reminder.due": {
+        ...handlers["reminder.due"],
+        finish: async () => {
+          throw new Error("o banco caiu");
+        },
+      },
+    };
+    await processEvent(event, at24h({ resolveProvider, handlers: broken }));
+    expect(await eventNow(event.id)).toMatchObject({ status: "pending", sentAt: DUE });
+
+    const later = addMinutes(DUE, 1);
+    await processEvent(event, at24h({ resolveProvider, clock: () => later }));
+    expect(sent).toHaveLength(1);
+    expect(await eventNow(event.id)).toMatchObject({ status: "done", sentAt: DUE });
+    // Vale a hora em que saiu, não a da segunda tentativa.
+    expect(await reminderOf(tenantId)).toMatchObject({ status: "sent", sentAt: DUE });
+  });
+
   it("carrega o correlation ID da requisição que o originou", async () => {
     const correlationId = `teste-${randomUUID()}`;
     const { event } = await runInRequestContext({ correlationId }, createDueReminder);
@@ -302,5 +355,44 @@ describe("varrer o outbox", () => {
     expect(await isOutboxLate(2 * 60_000, LONG_AGO)).toBe(true);
     expect(await isOutboxLate(4 * 60_000, LONG_AGO)).toBe(false);
     await adminDb.outboxEvent.deleteMany({ where: { type: "teste" } });
+  });
+
+  it("dos que têm a mesma chave, só o primeiro que ainda não terminou", async () => {
+    const [one, other] = [await createOpenBusiness(), await createOpenBusiness()];
+    let order = 0;
+    const create = (tenantId: string, orderingKey: string | null, minutes: number) =>
+      adminDb.outboxEvent.create({
+        data: {
+          tenantId,
+          orderingKey,
+          type: "teste-ordem",
+          payload: {},
+          dedupeKey: `${order++}`,
+          availableAt: addMinutes(LONG_AGO, minutes),
+        },
+      });
+    const first = await create(one.tenantId, "conversa", -1);
+    // Vence antes, mas foi publicado depois: a ordem é a de publicação.
+    const second = await create(one.tenantId, "conversa", -9);
+    const sameKeyElsewhere = await create(other.tenantId, "conversa", -5);
+    const [free, alsoFree] = [
+      await create(one.tenantId, null, -4),
+      await create(one.tenantId, null, -3),
+    ];
+    const dueIds = async () => (await findDueEvents(10, LONG_AGO)).map(({ id }) => id);
+    const others = [sameKeyElsewhere.id, free.id, alsoFree.id];
+    expect(await dueIds()).toEqual([...others, first.id]);
+
+    const settleFirst = (data: { status: "processing" | "pending" | "dead"; availableAt: Date }) =>
+      adminDb.outboxEvent.update({ where: { id: first.id }, data });
+    // Em andamento ou esperando nova tentativa, ele ainda segura os seguintes.
+    for (const status of ["processing", "pending"] as const) {
+      await settleFirst({ status, availableAt: addMinutes(LONG_AGO, 1) });
+      expect(await dueIds()).toEqual(others);
+    }
+    // Abandonado, não segura mais ninguém.
+    await settleFirst({ status: "dead", availableAt: LONG_AGO });
+    expect(await dueIds()).toEqual([second.id, ...others]);
+    await adminDb.outboxEvent.deleteMany({ where: { type: "teste-ordem" } });
   });
 });
