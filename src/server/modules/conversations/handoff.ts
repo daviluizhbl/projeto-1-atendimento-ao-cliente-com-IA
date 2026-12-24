@@ -1,5 +1,5 @@
 import type { ConversationCategory, ConversationPriority } from "@/generated/prisma/enums";
-import { recordAudit, SYSTEM } from "@/server/modules/audit/record-audit";
+import { recordAudit, SYSTEM, type Actor } from "@/server/modules/audit/record-audit";
 import type { TenantDb } from "@/server/platform/db";
 import type { Conversation } from "./open-conversation";
 
@@ -33,7 +33,8 @@ export async function handOver(
     data: { status: "waiting_human", category, priority, consecutiveMisses: 0 },
   });
   await discardDrafts(db, tenantId, conversationId);
-  if (draft) {
+  const body = draft?.trim();
+  if (body) {
     await db.message.create({
       data: {
         tenantId,
@@ -41,7 +42,7 @@ export async function handOver(
         direction: "outbound",
         status: "draft",
         authorType: "ai",
-        body: draft,
+        body,
         createdAt: now,
       },
     });
@@ -51,6 +52,27 @@ export async function handOver(
     entityId: conversationId,
     action: "handed_over",
     after: { reason, category, priority },
+  });
+}
+
+/** O robô volta a responder, do zero. Pediu o cliente, com MENU, ou a equipe. */
+export async function returnToBot(
+  db: TenantDb,
+  { tenantId, id, status, assignedToId }: Conversation,
+  actor: Actor,
+): Promise<void> {
+  const after = { status: "automated", assignedToId: null } as const;
+  await db.conversation.update({
+    where: { tenantId_id: { tenantId, id } },
+    data: { ...after, state: {}, consecutiveMisses: 0 },
+  });
+  await discardDrafts(db, tenantId, id);
+  await recordAudit(db, tenantId, actor, {
+    entityType: "conversation",
+    entityId: id,
+    action: "returned_to_bot",
+    before: { status, assignedToId },
+    after,
   });
 }
 

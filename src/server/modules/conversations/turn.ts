@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 import { addHours } from "date-fns";
-import { recordAudit, SYSTEM } from "@/server/modules/audit/record-audit";
+import { SYSTEM } from "@/server/modules/audit/record-audit";
 import type { Interpret } from "@/server/modules/ai/interpreter";
 import type { ReceivedEvent } from "@/server/modules/outbox/process-event";
 import type { TenantDb } from "@/server/platform/db";
 import { ANSWER_HOURS } from "./flow";
-import { discardDrafts, handOver } from "./handoff";
-import { lockConversation, type Conversation } from "./open-conversation";
+import { handOver, returnToBot } from "./handoff";
+import { lockConversation } from "./open-conversation";
 import { openTurn, type Turn } from "./open-turn";
 import { queueMessage } from "./outgoing";
 import { respond, type Outcome } from "./respond";
@@ -52,6 +52,8 @@ async function conclude(db: TenantDb, turn: Turn, outcome: Outcome): Promise<voi
   });
   if (text === null) return;
 
+  // Antes do estado novo: devolver ao robô esvazia o antigo.
+  if (returnsToBot) await returnToBot(db, current, SYSTEM);
   const { id: conversationId } = current;
   const author = SYSTEM;
   const messageId = await queueMessage(db, { tenantId, conversationId, text, author }, now);
@@ -66,7 +68,6 @@ async function conclude(db: TenantDb, turn: Turn, outcome: Outcome): Promise<voi
     },
   });
   if (handoff) await handOver(db, current, handoff, now);
-  if (returnsToBot) await returnToBot(db, current);
 }
 
 /** Uma pergunta de sim ou não passa a apontar para a mensagem que a faz. */
@@ -75,22 +76,6 @@ const stateAfter = (next: Outcome["next"], messageId: string): ConversationState
   const { question, ...rest } = next;
   return { ...rest, pending: question && { ...question, messageId } };
 };
-
-/** O cliente preferiu o menu a esperar a equipe. */
-async function returnToBot(db: TenantDb, { tenantId, id, status }: Conversation): Promise<void> {
-  await db.conversation.update({
-    where: { tenantId_id: { tenantId, id } },
-    data: { status: "automated" },
-  });
-  await discardDrafts(db, tenantId, id);
-  await recordAudit(db, tenantId, SYSTEM, {
-    entityType: "conversation",
-    entityId: id,
-    action: "returned_to_bot",
-    before: { status },
-    after: { status: "automated" },
-  });
-}
 
 /** Não deu para responder, por mais que se tentasse: alguém da equipe precisa ver. */
 export async function giveUp(
