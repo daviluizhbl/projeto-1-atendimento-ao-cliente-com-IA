@@ -30,7 +30,7 @@ Documentos, esqueleto, Docker Compose, schema e migrations com anti-conflito e i
 
 **Riscos conhecidos:**
 - **Nono dígito.** O `wa_id` da Meta pode vir sem o 9 para celulares brasileiros. Sem normalizar, o mesmo cliente vira dois cadastros.
-- **Janela de 24 horas.** Fora dela o WhatsApp só aceita modelos aprovados pela Meta. Lembretes e ofertas da lista de espera dependem dessa aprovação, que leva dias: vale pedir antes da Fase 3.
+- **Janela de 24 horas.** Fora dela o WhatsApp só aceita modelos aprovados pela Meta. Lembretes e ofertas da lista de espera dependem disso. A análise de cada modelo leva [até 24 horas](https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-review/), segundo a Meta; a verificação da empresa é um processo à parte, com prazo próprio. Vale começar os dois antes da Fase 3.
 - **Pedido para não receber mensagens.** "PARAR" precisa silenciar lembretes. Entra como coluna em `customers`.
 
 ## Fase 4: Painel e página pública

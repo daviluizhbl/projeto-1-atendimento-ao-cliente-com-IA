@@ -111,6 +111,7 @@ O adapter `pg` do Prisma 7 substitui o offset do `timestamptz` por `+00:00` sem 
 5 falhas em 15 minutos por e-mail + IP e 30 por IP. A tentativa é contada **antes** de checar a senha, para que requisições paralelas não passem todas juntas.
 
 **Por quê e-mail + IP:** limitar só por e-mail deixaria qualquer um trancar o dono para fora.
+**Em IPv6,** conta o bloco /64, que é o que uma conexão recebe. Contar por endereço deixaria trocar de IP a cada tentativa.
 **Se o Redis cair:** o limite passa para a memória do processo, e o login continua.
 **Depende de:** o app estar atrás de um proxy que anexe o IP real em `x-forwarded-for`. `TRUSTED_PROXY_COUNT` diz quantos proxies existem.
 

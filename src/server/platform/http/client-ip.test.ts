@@ -17,6 +17,17 @@ describe("clientIp", () => {
     expect(clientIp(forwarded("1.1.1.1, 203.0.113.7"), 1)).toBe("203.0.113.7");
   });
 
+  it.each([
+    { address: "2001:db8:1:2:aaaa::1", network: "2001:db8:1:2::/64" },
+    { address: "2001:db8:1:2:bbbb:cccc:dddd:eeee", network: "2001:db8:1:2::/64" },
+    { address: "2001:0DB8:0001:0002::9", network: "2001:db8:1:2::/64" },
+    { address: "2001:db8::1", network: "2001:db8:0:0::/64" },
+    { address: "::1", network: "0:0:0:0::/64" },
+    { address: "::ffff:203.0.113.7", network: "203.0.113.7" },
+  ])("trata $address como $network", ({ address, network }) => {
+    expect(clientIp(forwarded(address), 1)).toBe(network);
+  });
+
   it("sem o cabeçalho, todos caem no mesmo balde em vez de ficar sem limite", () => {
     expect(clientIp(new Headers(), 1)).toBe("unknown");
   });
