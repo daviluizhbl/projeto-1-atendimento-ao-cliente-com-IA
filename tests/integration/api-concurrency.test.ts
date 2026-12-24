@@ -51,7 +51,7 @@ function expectWinners(answers: Answer[], winners: number, disputed: string) {
 }
 
 describe("pedidos simultâneos para o mesmo horário", () => {
-  it.each([2, 10, 50])("de %i clientes, exatamente um consegue", async (count) => {
+  it.each([2, 10, 100])("de %i clientes, exatamente um consegue", async (count) => {
     const business = await createOpenBusiness();
     const people = await visitors(business, count);
     const answers = await Promise.all(

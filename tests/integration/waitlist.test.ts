@@ -15,6 +15,7 @@ import { joinWaitlist, type WaitlistRequest } from "@/server/modules/scheduling/
 import { leaveWaitlist } from "@/server/modules/scheduling/waitlist/leave";
 import { listWaitlist } from "@/server/modules/scheduling/waitlist/list-waitlist";
 import { acceptOffer, declineOffer } from "@/server/modules/scheduling/waitlist/offers";
+import { searchAgain } from "@/server/modules/scheduling/waitlist/search-again";
 import { withTenant } from "@/server/platform/db";
 import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import {
@@ -24,6 +25,7 @@ import {
   createOpenBusiness,
   type OpenBusinessFixture,
 } from "../support/fixtures";
+import { untilBlocking, untilQueuedFor } from "../support/locks";
 import { processEvents } from "../support/outbox";
 import {
   allowed,
@@ -186,6 +188,14 @@ describe("entrar na lista de espera", () => {
     expect(await adminDb.waitlistEntry.count({ where: { tenantId: business.tenantId } })).toBe(1);
   });
 
+  it("nem pedindo ao mesmo tempo por profissionais diferentes", async () => {
+    const business = await createFullBusiness({ professionals: 4 });
+    const attempts = await Promise.allSettled(
+      business.team.map(({ id }) => join(business, { professionalId: id })),
+    );
+    expect(attempts.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  });
+
   it("repetir o pedido com a mesma chave devolve a mesma espera", async () => {
     const business = await createFullBusiness();
     const key = newRequest();
@@ -258,6 +268,45 @@ describe("horário liberado", () => {
     expect(await pendingOfferOf(first)).toMatchObject({ startsAt: at("10:00") });
     expect(await pendingOfferOf(second.entryId)).toMatchObject({ startsAt: at("10:45") });
     expect(await entryOf(third.entryId)).toMatchObject({ status: "waiting", offers: [] });
+  });
+
+  it("procurando para várias pessoas ao mesmo tempo, não vai a duas", async () => {
+    const business = await createFullBusiness();
+    const { tenantId } = business;
+    const waiting: string[] = [];
+    while (waiting.length < 5) {
+      waiting.push((await joinSomeoneElse(business, { until: at("10:30") })).entryId);
+    }
+    await adminDb.timeBlock.deleteMany({ where: { tenantId } });
+    await Promise.all(
+      waiting.map((entryId) =>
+        withTenant(tenantId, (db) => searchAgain(db, tenantId, entryId, NOW)),
+      ),
+    );
+    expect(await adminDb.waitlistOffer.count({ where: { tenantId } })).toBe(1);
+  });
+
+  it("alcança quem estava entrando na lista no instante em que ele foi liberado", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, customer, professional } = business;
+    const rival = await createCustomer(tenantId);
+    const { id: appointmentId } = await bookFor(business, { customer: rival });
+
+    let joining: Promise<string> | undefined;
+    let working: Promise<unknown> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      // Quem entra já viu a agenda cheia e para aqui, antes de gravar a espera.
+      await tx.$executeRaw`SELECT 1 FROM customers WHERE id = ${customer.id}::uuid FOR UPDATE`;
+      joining = join(business, { until: at("10:30") });
+      await untilBlocking(tx);
+
+      const actor = customerActor();
+      await cancelAppointment({ tenantId, appointmentId, actor, authorize: allowed }, NOW);
+      working = processEvents(tenantId);
+      await Promise.race([working, untilQueuedFor(professional.id)]);
+    });
+    await working;
+    expect(await pendingOfferOf((await joining) ?? "")).toMatchObject({ startsAt: at("10:00") });
   });
 
   it("só é oferecido a quem ele serve", async () => {
@@ -408,6 +457,20 @@ describe("responder à oferta", () => {
     expect(refused).toHaveLength(2);
     for (const { reason } of refused) expect(reason).toBeInstanceOf(OfferClosedError);
     expect(await storedAppointments(tenantId)).toHaveLength(1);
+  });
+
+  it("aceitar enquanto o worker distribui ofertas na mesma agenda não trava nenhum dos dois", async () => {
+    const { tenantId, entryId, offer } = await createOffer();
+    let accepting: ReturnType<typeof accept> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      // O worker trava a agenda e, depois, as esperas: quem aceita precisa seguir a ordem.
+      await tx.$executeRaw`SELECT app.lock_agenda(${offer.professionalId}::uuid)`;
+      accepting = accept(tenantId, offer.id);
+      accepting.catch(() => undefined);
+      await untilBlocking(tx);
+      await tx.$executeRaw`SELECT 1 FROM waitlist_entries WHERE id = ${entryId}::uuid FOR UPDATE`;
+    });
+    expect(await accepting).toMatchObject({ startsAt: offer.startsAt, status: "confirmed" });
   });
 
   it("recusar passa ao próximo, e quem recusou não recebe de novo nada que se sobreponha", async () => {

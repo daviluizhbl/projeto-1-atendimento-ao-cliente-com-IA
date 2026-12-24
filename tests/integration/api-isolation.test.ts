@@ -24,6 +24,8 @@ import { DELETE as deleteBlock } from "@/app/api/time-blocks/[id]/route";
 import { GET as listBlocks, POST as block } from "@/app/api/time-blocks/route";
 import { DELETE as leave } from "@/app/api/waitlist/[id]/route";
 import { GET as listWaiting, POST as wait } from "@/app/api/waitlist/route";
+import { publish } from "@/server/modules/outbox/events";
+import { withTenant } from "@/server/platform/db";
 import type { RouteHandler } from "@/server/platform/http/route";
 import { DAY, signIn, slot, visit } from "../support/api";
 import {
@@ -35,6 +37,7 @@ import {
   uniquePhone,
 } from "../support/fixtures";
 import { call, type Method } from "../support/http";
+import { processEvents } from "../support/outbox";
 import { at } from "../support/scheduling";
 
 type Answer = Awaited<ReturnType<typeof call>>;
@@ -48,6 +51,9 @@ async function createTarget(phone: string) {
   const endsAt = addMinutes(startsAt, 30);
   const appointment = await adminDb.appointment.create({
     data: { ...appointmentData(business, { startsAt }), customerId: customer.id },
+  });
+  const reminder = await adminDb.reminder.create({
+    data: { tenantId, appointmentId: appointment.id, minutesBefore: 120, dueAt: startsAt },
   });
   const timeBlock = await adminDb.timeBlock.create({
     data: { tenantId, startsAt: at("17:00", DAY), endsAt: at("18:00", DAY) },
@@ -73,7 +79,7 @@ async function createTarget(phone: string) {
       expiresAt: endsAt,
     },
   });
-  return { ...business, customer, appointment, timeBlock, entry, offer };
+  return { ...business, customer, appointment, reminder, timeBlock, entry, offer };
 }
 
 /** Tudo o que o banco guarda de um negócio, tabela por tabela. */
@@ -292,6 +298,27 @@ it("a mesma chave de idempotência em dois negócios são dois pedidos", async (
   const [here, there] = [await bookAt(mine, cookie), await bookAt(theirs, theirCookie)];
   expect([here.status, there.status]).toEqual([201, 201]);
   expect(here.body.appointment.id).not.toBe(there.body.appointment.id);
+});
+
+it("evento do worker com os IDs de outro negócio não alcança nada lá", async () => {
+  const before = await snapshot(theirs.tenantId);
+  const { from, until } = window;
+  const [reminderId, offerId, entryId] = [theirs.reminder.id, theirs.offer.id, theirs.entry.id];
+  const professionalId = theirs.professional.id;
+  await withTenant(mine.tenantId, (db) =>
+    publish(db, mine.tenantId, [
+      { type: "reminder.due", subject: "x", payload: { reminderId } },
+      { type: "agenda.released", subject: "x", payload: { professionalId, from, until } },
+      { type: "waitlist.offered", subject: "x", payload: { offerId } },
+      { type: "waitlist.offer_expired", subject: "x", payload: { offerId } },
+      { type: "waitlist.returned", subject: "x", payload: { entryId } },
+      { type: "waitlist.entry_expired", subject: "x", payload: { entryId } },
+    ]),
+  );
+  expect(await processEvents(mine.tenantId, new Date())).toEqual([]);
+  expect(await snapshot(theirs.tenantId)).toEqual(before);
+  const untouched = { tenantId: mine.tenantId, attempts: 0, availableAt: { lte: new Date() } };
+  expect(await adminDb.outboxEvent.count({ where: untouched })).toBe(0);
 });
 
 describe("toda rota da API exige quem é", async () => {

@@ -126,6 +126,11 @@ describe("agenda pelo painel", () => {
     const first = await call(book, "POST", same);
     const second = await call(book, "POST", same);
     expect(second).toMatchObject({ status: 201, body: first.body });
+
+    // Na mão de outra pessoa, a mesma chave é outro pedido: o horário já está ocupado.
+    const colleague = await signIn(business.tenantId);
+    const third = await call(book, "POST", { ...same, cookie: colleague });
+    expect(third).toMatchObject({ status: 409, body: { error: { code: "slot_unavailable" } } });
   });
 
   it("sem Idempotency-Key, recusa antes de marcar", async () => {
