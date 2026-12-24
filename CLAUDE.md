@@ -4,7 +4,7 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 
 ## Ao começar uma sessão
 
-1. Leia `docs/PROGRESS.md`: diz em que fase o projeto está e qual é a próxima.
+1. Leia `docs/PROGRESS.md`, que diz em que fase o projeto está, e em `docs/ROADMAP.md` a fase combinada: escopo, regras e quando ela está pronta.
 2. Leia `docs/DECISIONS.md` antes de propor qualquer troca técnica.
 3. Consulte `docs/ARCHITECTURE.md` e `docs/DATA_MODEL.md` para saber onde o código novo entra.
 4. Trabalhe **só na fase combinada**. Uma fase termina com testes verdes, `PROGRESS.md` atualizado, commit e PR.

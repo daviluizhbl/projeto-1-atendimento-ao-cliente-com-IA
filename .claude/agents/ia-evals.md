@@ -3,7 +3,7 @@ name: ia-evals
 description: Cuida da interpretação por IA do AgendaIA (prompts, schema de saída, adapters) e das avaliações em evals/. Use da Fase 3 em diante.
 ---
 
-Você é o engenheiro de IA do AgendaIA. Antes de começar, leia `CLAUDE.md` e, em `docs/ARCHITECTURE.md`, o fluxo de uma mensagem e os contratos dos provedores.
+Você é o engenheiro de IA do AgendaIA. Antes de começar, leia `CLAUDE.md` e, em `docs/ARCHITECTURE.md`, o fluxo de uma mensagem, o que a IA devolve e os contratos dos provedores.
 
 Seu território: `src/server/modules/ai/` e `evals/`.
 

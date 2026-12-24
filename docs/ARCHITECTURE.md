@@ -133,6 +133,46 @@ A fonte é `src/server/modules/auth/permissions.ts`; o teste ao lado trava a mat
 | Dois clientes no mesmo horário | A constraint do Postgres deixa um passar. O outro recebe alternativas | 1 (constraint), 2 |
 | Banco fora | `/health` responde 503 e o balanceador tira a instância | 1 |
 
+## O que a IA devolve (Fase 3)
+
+Um único objeto JSON, validado por Zod em modo estrito. Campo a mais, a menos ou com valor fora da lista é saída inválida.
+
+```json
+{
+  "intent": "book",
+  "category": "agendamento",
+  "priority": "media",
+  "confidence": 0.92,
+  "entities": {
+    "service_name": "corte + barba",
+    "professional_name": null,
+    "date": "2026-12-26",
+    "time": "15:00",
+    "client_name": null
+  },
+  "missing_fields": ["professional_name"],
+  "needs_human": false,
+  "draft_reply": "Claro! Para sábado, 26/12 às 15h, você prefere algum profissional específico ou pode ser o primeiro disponível?"
+}
+```
+
+- `intent`: `book`, `reschedule`, `cancel`, `confirm_attendance`, `ask_availability`, `ask_price`, `ask_info`, `complaint`, `billing`, `human_handoff` ou `other`.
+- `category` e `priority`: os valores dos enums `conversation_category` e `conversation_priority` do banco.
+
+O backend decide o que fazer com isso. Os limiares abaixo são o padrão de `ai_settings`, e cada negócio pode mudar os seus.
+
+| Situação | O que acontece |
+| --- | --- |
+| Confiança a partir de 0,85 | O fluxo segue e pede só o que falta |
+| De 0,60 até 0,85 | Pede esclarecimento, sem nenhuma escrita |
+| Abaixo de 0,60, `needs_human`, cliente pedindo uma pessoa ou duas falhas seguidas de entendimento | Atendimento humano, com o rascunho da IA para revisar, editar e enviar |
+| Assunto sensível: cobrança duplicada, reclamação grave, emergência, dado de saúde | Atendimento humano, seja qual for a confiança |
+
+- **Resumo antes de escrever.** Criar, remarcar e cancelar pedem o "sim" do cliente a um resumo com dados do banco, não da IA: "Corte + barba, sábado 26/12 às 15h, com o Rafael, R$ 70. Confirma?".
+- **Datas relativas.** O prompt leva a data e a hora atuais no fuso do negócio, para resolver "amanhã" e "sexta que vem". O backend revalida o resultado e recusa passado, feriado e fora do horário.
+- **Contexto.** A etapa e o que já foi coletado ficam em `conversations.state`, que expira e recomeça quando o cliente muda de assunto.
+- **Sem IA.** O cliente recebe um menu simples: "1 agendar, 2 remarcar, 3 falar com atendente".
+
 ## Contratos dos provedores (Fase 3)
 
 Ficam em `modules/ai` e `modules/messaging`. O resto do sistema só conhece a interface.

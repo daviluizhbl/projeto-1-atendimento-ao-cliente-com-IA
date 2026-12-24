@@ -22,14 +22,15 @@ Documentos, esqueleto, Docker Compose, schema e migrations com anti-conflito e i
 
 ## Fase 3: IA, WhatsApp e fila
 
-- Webhook com assinatura e deduplicação. `MessagingProvider` com adapter da Meta e `fake`.
-- `AiProvider` com adapters Anthropic, OpenAI e `fake`; schema Zod estrito; `ai_runs`.
-- Máquina de estados da conversa, resumo de confirmação antes de escrever, limiares e handoff com rascunho.
+- Webhook com assinatura, deduplicação e limite de requisições. `MessagingProvider` com adapter da Meta e `fake`.
+- `AiProvider` com adapters Anthropic, OpenAI e `fake`, escolhido por variável de ambiente; modelo e versão do prompt em configuração; `ai_runs`.
+- [Formato da saída da IA](ARCHITECTURE.md#o-que-a-ia-devolve-fase-3), limiares, resumo de confirmação antes de escrever e handoff com rascunho.
+- Máquina de estados da conversa, com expiração e recomeço quando o cliente muda de assunto.
 - Menu por palavras-chave sem IA, retries, `dead` e circuit breaker.
 - Cadastro do número de WhatsApp pela plataforma, fora do painel do negócio.
 - Uma mensagem de cada conversa por vez, para a segunda resposta não sair antes da primeira.
 
-**Pronto quando:** uma conversa simulada agenda, remarca e cancela; com a IA desligada nada se perde; saída inválida não chega à agenda.
+**Pronto quando:** uma conversa simulada agenda, remarca e cancela; com a IA desligada nada se perde; saída inválida não chega à agenda. Os testes cobrem também o horário ocupado no meio da conversa e o cliente que some e volta depois.
 
 **Riscos conhecidos:**
 - **Nono dígito.** O `wa_id` da Meta pode vir sem o 9 para celulares brasileiros. Sem normalizar, o mesmo cliente vira dois cadastros.
@@ -39,7 +40,14 @@ Documentos, esqueleto, Docker Compose, schema e migrations com anti-conflito e i
 
 ## Fase 4: Painel e página pública
 
-Dashboard do dia, agenda visual, inbox com rascunho editável, cadastros, configurações da IA, página pública por slug e troca de negócio para quem tem mais de um vínculo.
+- **Dashboard do dia:** agendamentos, confirmações pendentes, faltas e ocupação por profissional.
+- **Agenda visual** de dia e de semana, por profissional, com criar, editar e cancelar.
+- **Inbox:** categoria, prioridade, situação, histórico completo, rascunho da IA editável e botão de assumir ou devolver para a IA.
+- **Cadastros:** serviços, profissionais, horários, bloqueios e políticas.
+- **Configurações da IA:** nome do assistente, tom de voz, limiares, mensagens padrão e automação ligada ou desligada por categoria.
+- **Página pública** por slug: serviço, profissional, horário livre real, dados do cliente e confirmação. Sem cadastro, com código por telefone quando necessário.
+- **Página de status interna** e alerta do que virou `dead`.
+- **Troca de negócio** para quem tem mais de um vínculo.
 
 **Regras que a fase precisa cumprir:**
 - **Equipe por convite,** e senha redefinida pela própria pessoa ([decisão 26](DECISIONS.md#26-ninguém-entra-na-equipe-sem-convite)). O envio de e-mail fica atrás de interface própria, com adapter `fake`.
@@ -48,7 +56,8 @@ Dashboard do dia, agenda visual, inbox com rascunho editável, cadastros, config
 
 ## Fase 5: Qualidade
 
-- `evals/` com 100 mensagens ou mais rotuladas à mão, `npm run eval` e comparação entre versões de prompt e de modelo.
+- `evals/` com 100 mensagens ou mais em pt-BR, rotuladas à mão (intenção, categoria e entidades). Inclui gíria, erro de digitação, áudio transcrito, data ambígua, cliente irritado, tentativa de prompt injection e pedido fora do escopo.
+- `npm run eval` gera em `evals/reports/` a acurácia de intenção e de categoria, a precisão das entidades, a taxa de handoff correto e os erros críticos, com meta zero. Compara versões de prompt e de modelo no formato "41/50 vs. 44/50".
 - E2E dos fluxos críticos e carga leve no webhook e na disponibilidade.
 - Avisos de vulnerabilidade nas dependências (Dependabot). Os lembretes do próprio Next ficam desligados porque criam arquivo no repositório.
 - Revisão de segurança: política de conteúdo (CSP) com nonce e aviso quando uma conta sofre tentativas de muitos endereços.
@@ -59,6 +68,18 @@ Dashboard do dia, agenda visual, inbox com rascunho editável, cadastros, config
 Dockerfile de produção, guia de deploy, runbook de incidentes (IA caiu, fila travada, WhatsApp fora) e checklist de go-live.
 
 O checklist inclui conferir `TRUSTED_PROXY_COUNT` contra o proxy real. Errado, ele falha calado: para menos, um visitante tranca o login de todos; para mais, qualquer um forja o próprio endereço.
+
+## O MVP está pronto quando
+
+- `docker compose up` e os comandos do README sobem o sistema do zero.
+- Dá para agendar, remarcar e cancelar pelo painel, pela página pública e por uma conversa simulada de WhatsApp.
+- De dois pedidos simultâneos para o mesmo horário, um vence e o outro recebe alternativa, provado por teste.
+- Com a IA desligada, as mensagens esperam na fila, o painel funciona e nada se perde.
+- Saída inválida da IA não quebra o fluxo nem grava lixo.
+- Conversa de baixa confiança ou assunto sensível cai na inbox com rascunho.
+- Um negócio não acessa dados de outro, provado por teste.
+- `npm run eval` gera o relatório com zero erros críticos.
+- Testes, lint e tipos estão limpos, e a documentação acompanha o código.
 
 ## Depois do MVP
 
