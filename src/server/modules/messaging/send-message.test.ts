@@ -1,8 +1,12 @@
-import { afterEach, expect, it, vi } from "vitest";
-import type { MessagingProvider } from "./provider";
-import { isTimeout, sendMessage, type Draft } from "./send-message";
-
-afterEach(() => vi.restoreAllMocks());
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  isTimeout,
+  MessagingUnavailableError,
+  sendMessage,
+  type Draft,
+  type ProviderFor,
+} from "./send-message";
 
 const DRAFT: Draft = {
   provider: "fake",
@@ -10,13 +14,37 @@ const DRAFT: Draft = {
   content: { kind: "verification_code", businessName: "Negócio de teste", code: "123456" },
 };
 
-it("desiste no prazo mesmo de um provedor que não desiste", async () => {
-  const clock = new AbortController();
-  const limit = vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
-  const stuck: MessagingProvider = { name: "fake", send: () => new Promise(() => {}) };
-  const sending = sendMessage(DRAFT, "chave", () => stuck).catch((error: unknown) => error);
+let clock: AbortController;
+const timeIsUp = () => clock.abort(new DOMException("tempo esgotado", "TimeoutError"));
 
-  expect(limit).toHaveBeenCalledWith(10_000);
-  clock.abort(new DOMException("tempo esgotado", "TimeoutError"));
-  expect(isTimeout(await sending)).toBe(true);
+beforeEach(() => {
+  clock = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
+});
+afterEach(() => vi.restoreAllMocks());
+
+const failureOf = (resolveProvider: ProviderFor) =>
+  sendMessage(DRAFT, "chave", resolveProvider).then(
+    () => null,
+    (error: unknown) => error,
+  );
+
+it("desiste no prazo mesmo de um provedor que não desiste", async () => {
+  const failure = failureOf(() => ({ name: "fake", send: () => new Promise(() => {}) }));
+  expect(AbortSignal.timeout).toHaveBeenCalledWith(10_000);
+  timeIsUp();
+  expect(isTimeout(await failure)).toBe(true);
+});
+
+it("provedor que falha na hora não deixa erro solto, que derrubaria o worker", async () => {
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  const failure = await failureOf(() => {
+    throw new MessagingUnavailableError();
+  });
+  expect(failure).toBeInstanceOf(MessagingUnavailableError);
+  timeIsUp();
+  await nextTurn();
+  process.off("unhandledRejection", unhandled);
+  expect(unhandled).not.toHaveBeenCalled();
 });
