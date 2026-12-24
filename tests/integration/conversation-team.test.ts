@@ -568,6 +568,27 @@ describe("responder à vaga da lista de espera", () => {
     expect(optedOutAt).not.toBeNull();
   });
 
+  it("não e parar de uma vez: sai da lista, sem ler que continua nela", async () => {
+    const { tenantId, business, chat } = await offered();
+    expect(await chat.say("não", "parar")).toBe(
+      "Pronto: você não vai mais receber lembretes nem avisos de vaga. Por isso, também saiu da lista de espera. Para voltar a receber, responda RECEBER.",
+    );
+    expect(await offersOf(business)).toMatchObject([{ status: "declined" }]);
+    expect(await adminDb.waitlistEntry.findFirstOrThrow({ where: { tenantId } })).toMatchObject({
+      status: "cancelled",
+    });
+  });
+
+  it("sim e parar, mas alguém marcou antes: também não lê que continua na lista", async () => {
+    const { tenantId, business, chat } = await offered();
+    const { id } = await createCustomer(tenantId);
+    await bookFor(business, { startsAt: at("10:00"), customer: { id } });
+    const reply = await chat.say("sim", "parar");
+    expect(reply).toContain("também saiu da lista de espera");
+    expect(reply).toContain("Esse horário acabou de ser ocupado.");
+    expect(reply).not.toContain("continua na lista");
+  });
+
   it("duas vagas no ar: quem responde a uma ainda é perguntado da outra", async () => {
     const { tenantId, business, customer, professional, chat, free } = await offered();
     const { id: serviceId } = await adminDb.service.create({

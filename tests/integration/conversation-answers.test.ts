@@ -220,6 +220,15 @@ describe("resposta a um aviso que não pergunta nada", () => {
     expect(await chat.say("sim")).toContain("Para que dia?");
   });
 
+  it.each([
+    ["Não, obrigada", /^$/],
+    ["não", /^Tudo bem\.\n\nComo posso ajudar\?/],
+  ])("quem recusa o convite com %s não é perguntado do outro horário", async (refusal, reply) => {
+    const { chat, ...business } = await changedByStaff("cancelled");
+    await bookFor(business, { startsAt: at("15:00") });
+    expect(await chat.say(refusal)).toMatch(reply);
+  });
+
   it("não, sem nenhum horário marcado, recebe o menu", async () => {
     const { chat } = await changedByStaff("cancelled");
     expect(await chat.say("não")).toContain("Como posso ajudar?\n\n1. Agendar");

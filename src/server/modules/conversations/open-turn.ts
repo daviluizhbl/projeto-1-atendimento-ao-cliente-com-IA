@@ -3,7 +3,7 @@ import { localDate } from "@/lib/time";
 import { describeCatalog } from "@/server/modules/catalog/public-catalog";
 import { withTenant } from "@/server/platform/db";
 import type { Desk } from "./flow";
-import { readCourtesy } from "./keywords";
+import { isCommand, readCourtesy } from "./keywords";
 import { findConversation } from "./open-conversation";
 import { readState } from "./state";
 
@@ -15,6 +15,9 @@ export interface Line {
   /** O que ela responde: a mensagem citada ou, sem citar nenhuma, a última que tinha chegado. */
   answering: { id: string; sentAt: Date | null } | null;
 }
+
+const preferenceIn = ({ text }: Line) =>
+  (["stop", "resume"] as const).find((command) => isCommand(command, text));
 
 /** Tudo o que é preciso para responder ao que o cliente escreveu, ou nulo se não há nada novo. */
 export async function openTurn(tenantId: string, conversationId: string, now: Date) {
@@ -66,11 +69,12 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     catalog,
     now,
   };
-  const lines = unread.flatMap(({ body, createdAt, quotedId }) => {
+  const written = unread.flatMap(({ body, createdAt, quotedId }) => {
     const cited = quoted.find(({ externalId }) => externalId === quotedId) ?? null;
     const answering = quotedId === null ? lastRead : cited;
     return linesOf(body).map((text): Line => ({ text, writtenAt: createdAt, answering }));
   });
+  const lines = written.filter((line) => !preferenceIn(line));
   const writtenAt = last.createdAt;
   const state = readState(conversation.state);
   // Quem some por horas e volta recomeça. A pergunta tem o prazo dela, que pode ser outro.
@@ -81,6 +85,9 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     ...found,
     desk,
     catalog,
+    /** PARAR ou RECEBER, se ela pediu. Vale o último. */
+    preference: written.map(preferenceIn).findLast(Boolean),
+    /** O resto do que ela escreveu. */
     lines,
     /** Sem os cumprimentos e agradecimentos. */
     spoken: lines.filter(({ text }) => readCourtesy(text) === null),

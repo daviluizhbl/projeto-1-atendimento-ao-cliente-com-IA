@@ -10,6 +10,7 @@ import {
   adminDb,
   createCustomer,
   createOpenBusiness,
+  type OpenBusinessFixture,
   uniquePhone,
 } from "../support/fixtures";
 import { uniqueIp } from "../support/http";
@@ -269,6 +270,17 @@ describe("quem pode mandar avisos", () => {
 });
 
 describe("reconhecer quem escreveu", () => {
+  /** Mensagens e respostas com a hora escolhida, em minutos a partir de agora. */
+  const talk = ({ tenantId, channel }: OpenBusinessFixture) => ({
+    write(from: Contact, minute: number, text: string) {
+      const now = addMinutes(NOW, minute);
+      const externalId = `wamid.${randomUUID()}`;
+      const message = { externalId, from, profileName: null, sentAt: now, quotedId: null, text };
+      return receiveMessage(channel, message, now);
+    },
+    work: (minute: number) => processEvents(tenantId, addMinutes(NOW, minute)),
+  });
+
   it("com ou sem o nono dígito, é a mesma pessoa", async () => {
     const { tenantId, channel } = await createOpenBusiness();
     const { phone } = await createCustomer(tenantId, { phone: "+5511987654321" });
@@ -397,15 +409,9 @@ describe("reconhecer quem escreveu", () => {
 
   it("os cadastros viraram um enquanto o sim era gravado: marca uma vez, para o que ficou", async () => {
     const business = await createOpenBusiness();
-    const { tenantId, channel, customer, professional } = business;
+    const { tenantId, customer, professional } = business;
+    const { write, work } = talk(business);
     const whatsappUserId = "BR.888";
-    const write = (from: Contact, minute: number, text: string) => {
-      const now = addMinutes(NOW, minute);
-      const externalId = `wamid.${randomUUID()}`;
-      const message = { externalId, from, profileName: null, sentAt: now, quotedId: null, text };
-      return receiveMessage(channel, message, now);
-    };
-    const work = (minute: number) => processEvents(tenantId, addMinutes(NOW, minute));
 
     await write({ phone: null, whatsappUserId }, 0, "agendar\nquinta às 10h");
     expect(JSON.stringify(await work(1))).toContain("Posso marcar?");
@@ -421,6 +427,44 @@ describe("reconhecer quem escreveu", () => {
     const replies = [...(await working.interrupted), ...(await work(5))];
     expect(JSON.stringify(replies).match(/Marcado:/g)).toHaveLength(1);
     expect(await storedAppointments(tenantId)).toMatchObject([{ customerId: customer.id }]);
+  });
+
+  it.each([
+    ["agendar", "Marcado"],
+    ["remarcar", "Remarcado"],
+  ])("%s e parar enquanto os cadastros viram um: faz os dois", async (command, done) => {
+    const business = await createOpenBusiness();
+    const { tenantId, customer } = business;
+    const { write, work } = talk(business);
+    const { phone } = customer;
+    const whatsappUserId = "BR.777";
+    const { id } = await createCustomer(tenantId, { phone: null, whatsappUserId });
+    const { id: theirs } = await bookFor(business, { startsAt: at("15:00"), customer: { id } });
+    await bookFor(business);
+
+    await write({ phone, whatsappUserId: null }, 0, command);
+    await work(1);
+    await write({ phone, whatsappUserId: null }, 2, "quinta às 11h");
+    expect(JSON.stringify(await work(3))).toContain("Responda SIM ou NÃO");
+    await write({ phone, whatsappUserId: null }, 4, "sim\nparar");
+    const { merging, working } = await adminDb.$transaction(async (tx) => {
+      // Quem junta os cadastros para aqui, já com os dois na mão.
+      await tx.$executeRaw`SELECT 1 FROM appointments WHERE id = ${theirs}::uuid FOR UPDATE`;
+      const merging = write({ phone, whatsappUserId }, 4, "👍").catch((error: unknown) => error);
+      await untilBlocking(tx);
+      const working = work(5);
+      await untilBlocking(tx, 2);
+      return { merging, working };
+    });
+    expect(await merging).toBeUndefined();
+    const replies = JSON.stringify(await working);
+    expect(replies).toContain("não vai mais receber");
+    expect(replies).toContain(`${done}: Corte com Rita, quinta-feira, 04/03, às 11:00`);
+    expect(await storedAppointments(tenantId)).toMatchObject(
+      ["15:00", "10:00", "11:00"].map((time) => ({ customerId: customer.id, startsAt: at(time) })),
+    );
+    const [kept] = await storedCustomers(tenantId);
+    expect(kept).toMatchObject({ id: customer.id, optedOutAt: expect.any(Date) });
   });
 
   it("escrever enquanto os cadastros viram um: a mensagem vai para o que ficou", async () => {

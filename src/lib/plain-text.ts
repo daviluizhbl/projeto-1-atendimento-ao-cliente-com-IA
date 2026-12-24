@@ -1,6 +1,6 @@
 /**
  * O texto como se compara: sem acento, maiúscula, pontuação nem emoji. "Às 15h!" vira
- * "as 15h". Vírgula, barra e dois-pontos entre números ficam: fazem parte de hora e data.
+ * "as 15h". Barra e dois-pontos entre números ficam: fazem parte de hora e data.
  */
 export const plain = (text: string): string =>
   text

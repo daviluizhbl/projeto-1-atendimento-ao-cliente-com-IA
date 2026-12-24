@@ -98,6 +98,13 @@ const entryOf = (id: string) =>
     include: { offers: { orderBy: { id: "asc" } } },
   });
 
+/** A Meta manda juntos o telefone do cliente e o ID que estava em outro cadastro. */
+const mergeWith = (whatsappUserId: string, { channel, customer }: OpenBusinessFixture) => {
+  const from = { phone: customer.phone, whatsappUserId };
+  const message = { externalId: "m1", from, profileName: null, quotedId: null, text: "Oi" };
+  return receiveMessage(channel, { ...message, sentAt: NOW }, NOW);
+};
+
 /** A oferta que a pessoa ainda pode responder. */
 async function pendingOfferOf(entryId: string) {
   const { offers } = await entryOf(entryId);
@@ -201,6 +208,29 @@ describe("entrar na lista de espera", () => {
       business.team.map(({ id }) => join(business, { professionalId: id })),
     );
     expect(attempts.filter(({ status }) => status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("entrar enquanto dois cadastros viram um não trava nenhum dos dois", async () => {
+    const business = await createFullBusiness();
+    const { tenantId, customer } = business;
+    const whatsappUserId = "BR.1";
+    const { id } = await createCustomer(tenantId, { phone: null, whatsappUserId });
+    await bookFor(business, { startsAt: at("15:00"), customer: { id } });
+
+    const both: Promise<unknown>[] = [];
+    await adminDb.$transaction(async (tx) => {
+      // Quem junta os cadastros para aqui, já com os dois na mão.
+      await tx.$executeRaw`SELECT 1 FROM appointments WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      for (const start of [() => mergeWith(whatsappUserId, business), () => join(business)]) {
+        both.push(start());
+        await untilBlocking(tx, both.length);
+      }
+    });
+    const outcomes = await Promise.allSettled(both);
+    expect(outcomes.map(({ status }) => status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(await adminDb.waitlistEntry.findFirst({ where: { tenantId } })).toMatchObject({
+      customerId: customer.id,
+    });
   });
 
   it("cinco esperas abertas por cliente, mas a equipe pode pôr mais", async () => {
@@ -571,15 +601,13 @@ describe("responder à oferta", () => {
     "aceitar enquanto dois cadastros viram um, e %s: marca para o que ficou, sem travar",
     async (order) => {
       const business = await createFullBusiness();
-      const { tenantId, channel, customer } = business;
+      const { tenantId, customer } = business;
       const whatsappUserId = "BR.1";
       const other = await createCustomer(tenantId, { phone: null, whatsappUserId });
       const entryId = await join(business, { customer: { id: other.id } });
       await business.reopen();
       const offer = await pendingOfferOf(entryId);
-      const from = { phone: customer.phone, whatsappUserId };
-      const message = { externalId: "m1", from, profileName: null, quotedId: null, text: "Oi" };
-      const merge = () => receiveMessage(channel, { ...message, sentAt: NOW }, NOW);
+      const merge = () => mergeWith(whatsappUserId, business);
       const answer = () => accept(tenantId, offer.id);
 
       const both: Promise<unknown>[] = [];

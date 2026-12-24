@@ -14,13 +14,13 @@ import {
   passOffer,
   turnDown,
   type Notice,
+  type Offered,
   type Tell,
 } from "./answers";
 import { advance, isRefusal, menu, type Desk, type Reply } from "./flow";
 import type { Handoff } from "./handoff";
 import {
   guessTopic,
-  isCommand,
   isMenuWord,
   isNoThanks,
   readAnswer,
@@ -28,7 +28,7 @@ import {
   readSensitive,
 } from "./keywords";
 import { readNotice } from "./notices";
-import type { Line, Turn } from "./open-turn";
+import type { Turn } from "./open-turn";
 import type { Pending } from "./state";
 import { categoryOf, judge, meaningOf, readLine, type Meaning, type Setting } from "./understand";
 
@@ -71,19 +71,12 @@ export async function respond(
   interpret: Interpret | null,
   conclude: Save,
 ): Promise<(db: TenantDb) => Promise<void>> {
-  const { settings, conversation, lines, spoken, lastRead } = turn;
+  const { settings, conversation, preference, lines, lastRead } = turn;
   const isOver = settings.tenant.status !== "active" || conversation.status === "closed";
-  const isPreference = ({ text }: Line) => isCommand("stop", text) || isCommand("resume", text);
-  const preference = lines.findLast(isPreference);
-  const rest = {
-    ...turn,
-    lines: lines.filter((line) => !isPreference(line)),
-    spoken: spoken.filter((line) => !isPreference(line)),
-  };
   const isFirstContact = lastRead === null && conversation.status === "automated";
   const save: Save = async (db, outcome) => {
     // PARAR vale sempre, mesmo quando já não cabe responder.
-    const confirmation = preference && (await setPreference(db, turn, preference.text));
+    const confirmation = preference && (await setPreference(db, turn, preference));
     const parts = [
       !isOver && !isOverLimit(turn) && confirmation,
       outcome.text !== null && (outcome.greets || isFirstContact) && greetingOf(turn),
@@ -92,8 +85,8 @@ export async function respond(
     await conclude(db, { ...outcome, text: parts.length > 0 ? parts.join("\n\n") : null });
   };
 
-  const saidOnlyThat = preference !== undefined && rest.lines.length === 0;
-  const outcome = isOver || saidOnlyThat ? SILENCE : await converse(rest, interpret, save);
+  const saidOnlyThat = preference !== undefined && lines.length === 0;
+  const outcome = isOver || saidOnlyThat ? SILENCE : await converse(turn, interpret, save);
   return async (db) => {
     if (!outcome.isSaved) await save(db, outcome);
   };
@@ -103,10 +96,14 @@ const greetingOf = ({ settings, catalog }: Turn): string =>
   settings.greetingMessage ??
   `Olá! Aqui é o atendimento automático de ${catalog.business.name}. Meu nome é ${settings.assistantName}.`;
 
-async function setPreference(db: TenantDb, { desk }: Turn, command: string): Promise<string> {
+async function setPreference(
+  db: TenantDb,
+  { desk }: Turn,
+  preference: NonNullable<Turn["preference"]>,
+): Promise<string> {
   const { tenantId, customer, now } = desk;
   const who = { tenantId, customerId: customer.id };
-  if (isCommand("resume", command)) {
+  if (preference === "resume") {
     await optIn(db, who);
     return "Pronto: você voltou a receber lembretes e avisos.";
   }
@@ -152,9 +149,7 @@ async function standBy(turn: Turn, save: Save): Promise<Outcome> {
   const aside = { ...turn, plan: undefined };
   try {
     if (answer === "yes") return await settle(aside, pending, carryOut, save);
-    if (answer === "no" && pending.kind === "offer") {
-      return await settle(aside, pending, passOffer, save);
-    }
+    if (answer === "no" && pending.kind === "offer") return await pass(aside, pending, save);
     // Quem não vem precisa remarcar ou cancelar, e isso já é conversa.
     return SILENCE;
   } catch (error) {
@@ -213,7 +208,7 @@ async function answerQuestion(turn: Turn, save: Save): Promise<Outcome | null> {
   const isValid = isAnswering(turn, pending) && isOnTime;
   try {
     if (isValid && answer === "yes") return await settle(turn, pending, carryOut, save);
-    if (isValid && pending.kind === "offer") return await settle(turn, pending, passOffer, save);
+    if (isValid && pending.kind === "offer") return await pass(turn, pending, save);
     if (answer === "no" && pending.kind !== "offer" && (isValid || !isNotice(pending))) {
       return turnDown(pending, plan);
     }
@@ -228,7 +223,10 @@ async function answerQuestion(turn: Turn, save: Save): Promise<Outcome | null> {
     if (!(error instanceof SlotUnavailableError)) return menu(error.publicMessage);
     const taken = "Esse horário acabou de ser ocupado.";
     return pending.kind === "offer"
-      ? resume({ ...turn, pending: undefined }, `${taken} Você continua na lista de espera.`)
+      ? resume(
+          { ...turn, pending: undefined },
+          turn.preference === "stop" ? taken : `${taken} Você continua na lista de espera.`,
+        )
       : introduce(taken, await advance(desk, plan));
   }
 }
@@ -242,8 +240,9 @@ async function answerUnasked(turn: Turn, said: string): Promise<Outcome | null> 
   const answered = spoken.at(-1)?.answering;
   const notice = answered ? await readNotice(tenantId, answered.id) : null;
   // O aviso de cancelamento convida a marcar outro.
-  if (answer === "yes" && notice?.isCancellation) {
-    return act(turn, { kind: "plan", plan: plan ?? { goal: "book" } });
+  if (notice?.isCancellation) {
+    if (answer === "yes") return act(turn, { kind: "plan", plan: plan ?? { goal: "book" } });
+    return isNoThanks(said) ? SILENCE : resume(turn, "Tudo bem.");
   }
   if (!notice && (plan || options)) return null;
   // Um segundo "sim", ou um "não, obrigado" com tudo já resolvido.
@@ -273,6 +272,10 @@ async function settle<Asked extends Pending>(
   );
   return { text: null, isSaved: true };
 }
+
+/** O "não" a uma vaga. PARAR já a recusa e tira da espera: não sobra o que dizer. */
+const pass = async (turn: Turn, offer: Offered, save: Save): Promise<Outcome> =>
+  turn.preference === "stop" ? SILENCE : settle(turn, offer, passOffer, save);
 
 const pendingNotice = ({ pending }: Turn): Notice | null =>
   pending && isNotice(pending) ? pending : null;

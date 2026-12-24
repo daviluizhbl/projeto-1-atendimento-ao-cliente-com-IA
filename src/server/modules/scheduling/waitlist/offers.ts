@@ -58,7 +58,7 @@ export async function acceptOffer(
         await db.$executeRaw`
           SELECT 1 FROM customers
           WHERE tenant_id = ${tenantId}::uuid AND id = ${entry.customerId}::uuid
-          FOR KEY SHARE`;
+          FOR NO KEY UPDATE`;
         const { pendingOffer, ...current } = await lockEntry(db, tenantId, entry.id);
         if (pendingOffer?.id !== offerId || pendingOffer.expiresAt <= now) {
           throw new OfferClosedError();
