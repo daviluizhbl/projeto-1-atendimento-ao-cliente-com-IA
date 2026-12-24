@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "@/server/platform/crypto";
 import { countUse, rateLimiter } from "@/server/platform/http/rate-limit";
 
 const WINDOW_SECONDS = 15 * 60;
@@ -38,5 +38,4 @@ export async function forgiveLoginAttempt(attempt: Attempt): Promise<void> {
 
 // E-mail + IP, e não só e-mail: senão qualquer um trancaria o dono para fora errando a
 // senha dele de propósito. O hash evita guardar e-mail no Redis.
-const accountKey = ({ email, ip }: Attempt): string =>
-  createHash("sha256").update(`${email}|${ip}`).digest("hex");
+const accountKey = ({ email, ip }: Attempt): string => sha256(`${email}|${ip}`);

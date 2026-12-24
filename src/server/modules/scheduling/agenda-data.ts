@@ -1,6 +1,6 @@
 import type { AppointmentStatus } from "@/generated/prisma/enums";
 import type { Range } from "@/lib/ranges";
-import { instantAt } from "@/lib/time";
+import { localDatesRange } from "@/lib/time";
 import type { TenantDb } from "@/server/platform/db";
 import { MINUTE_MS, reachableDates, type Agenda } from "./availability";
 import type { Business } from "./business";
@@ -33,8 +33,7 @@ export async function loadAgendas(
 ): Promise<Agenda[]> {
   const dates = reachableDates(from, to);
   const [firstDate = from, lastDate = to] = [dates.at(0), dates.at(-1)];
-  const start = instantAt(firstDate, 0, timezone);
-  const end = instantAt(lastDate, 24 * 60, timezone);
+  const { start, end } = localDatesRange(firstDate, lastDate, timezone);
 
   const ofProfessionals = { tenantId, professionalId: { in: [...professionalIds] } };
   const interval = { weekday: true, startMinute: true, endMinute: true };

@@ -1,6 +1,7 @@
+import type { InstantRange } from "@/lib/time";
 import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
 import { withTenant, type TenantDb } from "@/server/platform/db";
-import { NotFoundError } from "@/server/platform/errors";
+import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { AFFECTED, type AffectedAppointment } from "./affected";
 import { lockAgendas } from "./agenda-data";
@@ -36,6 +37,8 @@ export function createTimeBlock(
 ): Promise<{ block: TimeBlock; affected: AffectedAppointment[] }> {
   return withTenant(tenantId, async (db) => {
     const id = await runOnce(db, { tenantId, ...key, request: block }, now, async () => {
+      // Quase sempre é a data errada, e quem pediu acharia que a agenda está fechada.
+      if (block.endsAt <= now) throw new ValidationError({ endsAt: ["Este período já passou."] });
       // Quem está marcando neste instante termina antes: o agendamento dele entra na lista.
       await lockAgendas(db, await blockedProfessionals(db, tenantId, block.professionalId));
       const created = await db.timeBlock.create({ data: { tenantId, ...block } });
@@ -89,11 +92,11 @@ export function deleteTimeBlock(
   });
 }
 
-/** Bloqueios que tocam o período. Com `professionalId`, os dele e os do negócio inteiro. */
+/** Bloqueios que tocam o período: todos, ou os de um profissional e os do negócio inteiro. */
 export function listTimeBlocks(
   tenantId: string,
-  { start, end }: { start: Date; end: Date },
-  professionalId?: string,
+  { start, end }: InstantRange,
+  professionalId: string | null,
 ): Promise<TimeBlock[]> {
   return withTenant(tenantId, (db) =>
     db.timeBlock.findMany({
@@ -101,7 +104,7 @@ export function listTimeBlocks(
         tenantId,
         startsAt: { lt: end },
         endsAt: { gt: start },
-        ...(professionalId && { OR: [{ professionalId }, { professionalId: null }] }),
+        ...(professionalId !== null && { OR: [{ professionalId }, { professionalId: null }] }),
       },
       orderBy: { startsAt: "asc" },
       select: FIELDS,

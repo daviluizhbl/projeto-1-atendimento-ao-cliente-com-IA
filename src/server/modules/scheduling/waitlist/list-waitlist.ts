@@ -26,16 +26,27 @@ export interface WaitlistItem {
   customer: { id: string; name: string | null };
 }
 
+interface WaitlistFilter {
+  customerId?: string;
+  /** Só quem espera por este profissional. Nulo ou ausente: todo mundo. */
+  professionalId?: string | null;
+}
+
 /** Quem está esperando, por ordem de chegada. */
 export function listWaitlist(
   tenantId: string,
-  filter: { customerId?: string; professionalId?: string } = {},
+  { customerId, professionalId }: WaitlistFilter = {},
   now = new Date(),
 ): Promise<WaitlistItem[]> {
   const named = { select: { id: true, name: true } };
   return withTenant(tenantId, async (db) => {
     const entries = await db.waitlistEntry.findMany({
-      where: { tenantId, status: { in: OPEN }, ...filter },
+      where: {
+        tenantId,
+        status: { in: OPEN },
+        ...(customerId && { customerId }),
+        ...(professionalId && { professionalId }),
+      },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         id: true,

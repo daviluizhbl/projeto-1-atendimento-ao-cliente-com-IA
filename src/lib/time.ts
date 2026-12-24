@@ -18,6 +18,12 @@ export function localDayRange(instant: Date, timezone: string): InstantRange {
   return { start: toInstant(start), end: toInstant(startOfDay(addDays(start, 1))) };
 }
 
+/** Do começo da data local `from` ao fim da data local `to`. */
+export const localDatesRange = (from: string, to: string, timezone: string): InstantRange => ({
+  start: instantAt(from, 0, timezone),
+  end: instantAt(to, 24 * 60, timezone),
+});
+
 const DAY_MS = 24 * 60 * 60_000;
 
 /** Datas são texto AAAA-MM-DD: a conta de calendário é feita em UTC, onde todo dia tem 24 h. */

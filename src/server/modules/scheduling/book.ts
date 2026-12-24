@@ -6,6 +6,7 @@ import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import {
   createAppointment,
   describeAppointment,
+  requireFewUpcoming,
   rulesFor,
   type AppointmentSummary,
 } from "./appointments";
@@ -46,6 +47,7 @@ export async function book(db: TenantDb, booking: Booking, now: Date): Promise<s
   const place = await lockPlace(db, tenantId, wish);
   const professionalId = await assignHost(db, place, wish, now);
   const customerId = await resolveCustomer(db, tenantId, booking.customer);
+  if (wish.bookedBy === "customer") await requireFewUpcoming(db, tenantId, customerId, now);
   const { service } = place;
   return createAppointment(
     db,

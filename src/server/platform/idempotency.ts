@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { AppError } from "./errors";
+import { sha256 } from "./crypto";
 import type { TenantDb } from "./db";
+import { AppError } from "./errors";
 
 const HEADER = "idempotency-key";
 const KEY_FORMAT = /^[A-Za-z0-9_-]{8,100}$/;
@@ -61,7 +61,7 @@ export async function runOnce(
 ): Promise<string> {
   const id = { tenantId, scope, key };
   // O pedido leva nome e telefone; aqui só fica o resumo dele.
-  const requestHash = createHash("sha256").update(JSON.stringify(request)).digest("hex");
+  const requestHash = sha256(JSON.stringify(request));
 
   await db.idempotencyKey.deleteMany({ where: { ...id, expiresAt: { lte: now } } });
   // Se outra transação acabou de gravar a mesma chave, esta linha espera ela terminar.

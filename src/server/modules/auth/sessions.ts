@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
 import { withSystem, type SystemDb } from "@/server/platform/db";
+import { createToken, sha256 } from "@/server/platform/crypto";
 import { permissionsOf } from "./permissions";
 import type { Principal } from "./principal";
 
@@ -9,10 +9,10 @@ export const SESSION_MAX_AGE_MS = 30 * DAY_MS;
 /** Renovar a cada acesso seria uma escrita por página aberta. */
 const RENEW_AFTER_MS = DAY_MS;
 
-/** O banco guarda só o hash: quem ler a tabela não consegue entrar. */
-const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
-
-/** Abre a sessão e devolve o token, que só existe no cookie de quem entrou. */
+/**
+ * Abre a sessão e devolve o token, que só existe no cookie de quem entrou. O banco guarda o
+ * hash: quem ler a tabela não consegue entrar.
+ */
 export async function openSession(
   db: SystemDb,
   member: { userId: string; tenantId: string },
@@ -20,11 +20,11 @@ export async function openSession(
 ): Promise<string> {
   await db.session.deleteMany({ where: { ...member, expiresAt: { lte: now } } });
 
-  const token = randomBytes(32).toString("base64url");
+  const token = createToken();
   await db.session.create({
     data: {
       ...member,
-      tokenHash: hashToken(token),
+      tokenHash: sha256(token),
       createdAt: now,
       expiresAt: new Date(now.getTime() + IDLE_LIMIT_MS),
     },
@@ -33,7 +33,7 @@ export async function openSession(
 }
 
 export async function closeSession(token: string): Promise<void> {
-  await withSystem((db) => db.session.deleteMany({ where: { tokenHash: hashToken(token) } }));
+  await withSystem((db) => db.session.deleteMany({ where: { tokenHash: sha256(token) } }));
 }
 
 /**
@@ -43,7 +43,7 @@ export async function closeSession(token: string): Promise<void> {
 export function findPrincipal(token: string, now = new Date()): Promise<Principal | null> {
   return withSystem(async (db) => {
     const session = await db.session.findUnique({
-      where: { tokenHash: hashToken(token) },
+      where: { tokenHash: sha256(token) },
       select: {
         id: true,
         createdAt: true,

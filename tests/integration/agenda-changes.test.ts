@@ -126,8 +126,8 @@ describe("bloqueio de agenda", () => {
       deleteTimeBlock(mine.tenantId, theirs.id, staffActor(), allowed, NOW),
     ).rejects.toThrow(NotFoundError);
     const day = { start: at("00:00"), end: at("24:00") };
-    expect(await listTimeBlocks(mine.tenantId, day)).toEqual([]);
-    expect(await listTimeBlocks(other.tenantId, day)).toEqual([theirs]);
+    expect(await listTimeBlocks(mine.tenantId, day, null)).toEqual([]);
+    expect(await listTimeBlocks(other.tenantId, day, null)).toEqual([theirs]);
   });
 });
 

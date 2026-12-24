@@ -2,10 +2,14 @@ import { addMinutes } from "date-fns";
 import type { AppointmentSource, AppointmentStatus } from "@/generated/prisma/enums";
 import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
 import type { BookableService } from "@/server/modules/catalog/service-offer";
-import type { TenantDb } from "@/server/platform/db";
+import { withTenant, type TenantDb } from "@/server/platform/db";
 import { NotFoundError } from "@/server/platform/errors";
 import { MINUTE_MS, occupiedRange } from "./availability";
-import { AppointmentNotActiveError, TooLateToChangeError } from "./errors";
+import {
+  AppointmentNotActiveError,
+  TooLateToChangeError,
+  TooManyAppointmentsError,
+} from "./errors";
 import type { BookedBy } from "./openings";
 import { scheduleReminders } from "./reminders";
 import { closeSatisfiedEntries } from "./waitlist/entries";
@@ -47,17 +51,38 @@ export const describeAppointment = (
   db.appointment.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id } }, select: SUMMARY });
 
 /** Os próximos horários de um cliente. */
+const upcoming = (tenantId: string, customerId: string, now: Date) => ({
+  tenantId,
+  customerId,
+  status: { in: ACTIVE },
+  startsAt: { gt: now },
+});
+
 export const listUpcomingAppointments = (
+  tenantId: string,
+  customerId: string,
+  now = new Date(),
+): Promise<AppointmentSummary[]> =>
+  withTenant(tenantId, (db) =>
+    db.appointment.findMany({
+      where: upcoming(tenantId, customerId, now),
+      orderBy: { startsAt: "asc" },
+      select: SUMMARY,
+    }),
+  );
+
+const MAX_UPCOMING = 10;
+
+/** Um telefone confirmado não pode tomar a agenda inteira. A equipe não tem este teto. */
+export async function requireFewUpcoming(
   db: TenantDb,
   tenantId: string,
   customerId: string,
   now: Date,
-): Promise<AppointmentSummary[]> =>
-  db.appointment.findMany({
-    where: { tenantId, customerId, status: { in: ACTIVE }, startsAt: { gt: now } },
-    orderBy: { startsAt: "asc" },
-    select: SUMMARY,
-  });
+): Promise<void> {
+  const count = await db.appointment.count({ where: upcoming(tenantId, customerId, now) });
+  if (count >= MAX_UPCOMING) throw new TooManyAppointmentsError();
+}
 
 export async function findAppointment(db: TenantDb, tenantId: string, id: string) {
   const appointment = await db.appointment.findUnique({ where: { tenantId_id: { tenantId, id } } });

@@ -35,6 +35,16 @@ export class TooLateToChangeError extends AppError {
   }
 }
 
+export class TooManyAppointmentsError extends AppError {
+  constructor() {
+    super(
+      "too_many_appointments",
+      409,
+      "Você já tem muitos horários marcados. Para marcar outro, fale com o estabelecimento.",
+    );
+  }
+}
+
 export class SameSlotError extends AppError {
   constructor() {
     super("same_slot", 422, "O agendamento já está neste horário.");

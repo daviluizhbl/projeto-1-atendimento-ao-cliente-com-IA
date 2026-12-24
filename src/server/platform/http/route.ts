@@ -108,7 +108,7 @@ async function readInput<Params, Query, Body>(
   };
 }
 
-export function readParams<Params>(schema: z.ZodType<Params>, params: unknown): Params {
+function readParams<Params>(schema: z.ZodType<Params>, params: unknown): Params {
   const result = schema.safeParse(params);
   if (!result.success) throw new NotFoundError();
   return result.data;
