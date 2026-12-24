@@ -35,9 +35,7 @@ export async function createBusiness(overrides: Partial<Prisma.TenantCreateInput
   const service = await adminDb.service.create({
     data: { tenantId, name: "Corte", durationMinutes: 30, priceCents: 50_00 },
   });
-  const customer = await adminDb.customer.create({
-    data: { tenantId, name: "Cliente", phone: uniquePhone() },
-  });
+  const customer = await createCustomer(tenantId);
   return { tenant, tenantId, professional, service, customer };
 }
 
@@ -97,6 +95,13 @@ export async function createOpenBusiness(options: OpenBusinessOptions = {}) {
   });
   return { ...business, service, team };
 }
+
+/** Mais um cliente do negócio, com telefone próprio. */
+export const createCustomer = (
+  tenantId: string,
+  data: Partial<Prisma.CustomerUncheckedCreateInput> = {},
+) =>
+  adminDb.customer.create({ data: { tenantId, name: "Cliente", phone: uniquePhone(), ...data } });
 
 interface MemberOptions {
   role?: MemberRole;

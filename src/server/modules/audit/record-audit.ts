@@ -8,6 +8,9 @@ export interface Actor {
   id: string | null;
 }
 
+/** Sem ninguém por trás: foi o relógio, ou a consequência de outra ação. */
+export const SYSTEM: Actor = { type: "system", id: null };
+
 interface AuditedChange {
   entityType: "appointment" | "time_block" | "professional" | "waitlist_entry" | "waitlist_offer";
   entityId: string;

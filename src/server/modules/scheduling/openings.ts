@@ -1,3 +1,4 @@
+import { addMinutes } from "date-fns";
 import { addDaysToDate, localDate } from "@/lib/time";
 import type { BookableService } from "@/server/modules/catalog/service-offer";
 import type { DateSpan } from "./agenda-data";
@@ -45,6 +46,29 @@ export function listOpenings(
   return [...hostsByStart]
     .sort(([a], [b]) => a - b)
     .map(([start, professionalIds]) => ({ startsAt: new Date(start), professionalIds }));
+}
+
+/** Período em que o atendimento inteiro precisa caber. */
+export interface TimeWindow {
+  from: Date;
+  until: Date;
+}
+
+/** As datas em que um atendimento pode começar sem sair da janela. */
+export const datesOf = ({ from, until }: TimeWindow, timezone: string): DateSpan => ({
+  from: localDate(from, timezone),
+  to: localDate(until, timezone),
+});
+
+export function openingsWithin(
+  agendas: readonly Agenda[],
+  rules: BookingRules,
+  window: TimeWindow,
+): Opening[] {
+  const lastStart = addMinutes(window.until, -rules.service.durationMinutes);
+  return listOpenings(agendas, rules, datesOf(window, rules.business.timezone)).filter(
+    ({ startsAt }) => window.from <= startsAt && startsAt <= lastStart,
+  );
 }
 
 /**

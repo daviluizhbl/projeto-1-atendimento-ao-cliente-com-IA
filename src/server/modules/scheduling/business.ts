@@ -3,6 +3,8 @@ import type { TenantDb } from "@/server/platform/db";
 /** O fuso e as políticas de agenda de um negócio. */
 export interface Business {
   tenantId: string;
+  /** Falso para o suspenso: ele não manda mensagem nem oferece horário. */
+  active: boolean;
   timezone: string;
   slotStepMinutes: number;
   cancelMinNoticeMinutes: number;
@@ -19,8 +21,9 @@ export async function loadBusiness(db: TenantDb, tenantId: string): Promise<Busi
       cancelMinNoticeMinutes: true,
       rescheduleMinNoticeMinutes: true,
       waitlistOfferMinutes: true,
-      tenant: { select: { timezone: true } },
+      tenant: { select: { timezone: true, status: true } },
     },
   });
-  return { tenantId, timezone: tenant.timezone, ...policies };
+  const { timezone, status } = tenant;
+  return { tenantId, timezone, active: status === "active", ...policies };
 }

@@ -1,0 +1,41 @@
+import { AppError } from "@/server/platform/errors";
+import type { Opening } from "../openings";
+
+/** Não há o que esperar: é só escolher um dos horários livres. */
+export class SlotsAvailableError extends AppError {
+  constructor(readonly alternatives: Opening[]) {
+    super("slots_available", 409, "Já existe horário livre no período escolhido.");
+  }
+
+  override get details() {
+    return { alternatives: this.alternatives };
+  }
+}
+
+export class AlreadyWaitingError extends AppError {
+  constructor() {
+    super("already_waiting", 409, "Já existe uma espera por este serviço neste período.");
+  }
+}
+
+export class CustomerUnreachableError extends AppError {
+  constructor() {
+    super(
+      "customer_unreachable",
+      422,
+      "Cadastre o telefone do cliente para avisá-lo quando abrir um horário.",
+    );
+  }
+}
+
+export class WaitlistEntryClosedError extends AppError {
+  constructor() {
+    super("waitlist_entry_closed", 409, "Esta espera já foi encerrada.");
+  }
+}
+
+export class OfferClosedError extends AppError {
+  constructor() {
+    super("offer_closed", 409, "Esta oferta já foi respondida ou passou do prazo.");
+  }
+}

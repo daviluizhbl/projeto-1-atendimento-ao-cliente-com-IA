@@ -12,6 +12,17 @@ export interface BookableService {
   priceCents: number;
 }
 
+export const BOOKABLE_SERVICE = {
+  id: true,
+  name: true,
+  durationMinutes: true,
+  bufferBeforeMinutes: true,
+  bufferAfterMinutes: true,
+  minAdvanceMinutes: true,
+  maxAdvanceDays: true,
+  priceCents: true,
+} as const;
+
 export interface ServiceChoice {
   serviceId: string;
   /** Nulo: quem estiver livre. */
@@ -44,17 +55,7 @@ export async function findServiceOffer(
 ): Promise<ServiceOffer> {
   const service = await db.service.findUnique({
     where: { tenantId_id: { tenantId, id: serviceId } },
-    select: {
-      id: true,
-      name: true,
-      durationMinutes: true,
-      bufferBeforeMinutes: true,
-      bufferAfterMinutes: true,
-      minAdvanceMinutes: true,
-      maxAdvanceDays: true,
-      priceCents: true,
-      active: true,
-    },
+    select: { ...BOOKABLE_SERVICE, active: true },
   });
   if (!service || !(service.active || alreadyBooked)) throw new ServiceUnavailableError();
 

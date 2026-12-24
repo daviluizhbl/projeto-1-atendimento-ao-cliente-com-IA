@@ -8,6 +8,7 @@ import { MINUTE_MS, occupiedRange } from "./availability";
 import { AppointmentNotActiveError, TooLateToChangeError } from "./errors";
 import type { BookedBy } from "./openings";
 import { scheduleReminders } from "./reminders";
+import { closeSatisfiedEntries } from "./waitlist/entries";
 
 /** O que se conta sobre um agendamento a quem mexeu nele. */
 export interface AppointmentSummary {
@@ -100,7 +101,10 @@ export interface NewAppointment {
   rescheduledFromId?: string;
 }
 
-/** Grava o agendamento, os lembretes e a auditoria. Quem chama já travou a agenda. */
+/**
+ * Grava o agendamento, os lembretes e a auditoria, e encerra a espera de quem aguardava por
+ * ele. Quem chama já travou a agenda.
+ */
 export async function createAppointment(
   db: TenantDb,
   actor: Actor,
@@ -108,30 +112,26 @@ export async function createAppointment(
   now: Date,
 ): Promise<string> {
   const { tenantId, professionalId, customerId, startsAt, status, rescheduledFromId } = appointment;
+  const serviceId = service.id;
+  const endsAt = addMinutes(startsAt, service.durationMinutes);
   const occupied = occupiedRange(startsAt.getTime(), service);
   const { id } = await db.appointment.create({
     data: {
       ...appointment,
-      serviceId: service.id,
-      endsAt: addMinutes(startsAt, service.durationMinutes),
+      serviceId,
+      endsAt,
       blockedFrom: new Date(occupied.start),
       blockedUntil: new Date(occupied.end),
     },
     select: { id: true },
   });
   await scheduleReminders(db, { tenantId, id, startsAt }, now);
+  await closeSatisfiedEntries(db, { tenantId, customerId, serviceId, startsAt, endsAt }, now);
   await recordAudit(db, tenantId, actor, {
     entityType: "appointment",
     entityId: id,
     action: "booked",
-    after: {
-      status,
-      startsAt,
-      professionalId,
-      serviceId: service.id,
-      customerId,
-      rescheduledFromId,
-    },
+    after: { status, startsAt, professionalId, serviceId, customerId, rescheduledFromId },
   });
   return id;
 }

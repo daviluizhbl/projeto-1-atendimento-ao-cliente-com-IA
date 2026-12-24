@@ -1,0 +1,127 @@
+import type { AppointmentSource } from "@/generated/prisma/enums";
+import { recordAudit, SYSTEM, type Actor } from "@/server/modules/audit/record-audit";
+import { publish } from "@/server/modules/outbox/events";
+import { withTenant, type TenantDb } from "@/server/platform/db";
+import { NotFoundError } from "@/server/platform/errors";
+import { runOnce, type RequestKey } from "@/server/platform/idempotency";
+import { lockAgendas } from "../agenda-data";
+import { describeAppointment, type AppointmentSummary } from "../appointments";
+import { book } from "../book";
+import { claimSlot } from "../claim-slot";
+import { SlotUnavailableError } from "../errors";
+import { closeEntry, lockEntry, releaseOffered } from "./entries";
+import { OfferClosedError } from "./errors";
+
+interface Answer {
+  tenantId: string;
+  offerId: string;
+  actor: Actor;
+  /** Lança se a oferta não é de quem está respondendo. */
+  authorize: (entry: { customerId: string }) => void;
+}
+
+/**
+ * Aceitar passa pelo agendamento normal: a oferta não reserva o horário. Se alguém o marcou
+ * antes, a pessoa volta para a lista e recebe outras opções.
+ */
+export async function acceptOffer(
+  { tenantId, offerId, actor, authorize, source }: Answer & { source: AppointmentSource },
+  key: RequestKey,
+  now = new Date(),
+): Promise<AppointmentSummary> {
+  const offer = await withTenant(tenantId, (db) => findOffer(db, offerId));
+  const { professionalId, startsAt, entry } = offer;
+  authorize(entry);
+
+  const { serviceId, customerId } = entry;
+  const wish = { serviceId, professionalId, startsAt, bookedBy: "customer" as const };
+  try {
+    return await claimSlot(tenantId, wish, now, async (db) => {
+      const id = await runOnce(db, { tenantId, ...key, request: { offerId } }, now, async () => {
+        // A agenda antes da espera: a mesma ordem de quem distribui as ofertas.
+        await lockAgendas(db, [professionalId]);
+        const { pendingOffer, ...current } = await lockEntry(db, tenantId, entry.id);
+        if (pendingOffer?.id !== offerId || pendingOffer.expiresAt <= now) {
+          throw new OfferClosedError();
+        }
+        await settleOffer(db, offer, "accepted", actor);
+        await closeEntry(db, { ...current, pendingOffer: null }, "booked", actor, now);
+        return book(db, { tenantId, actor, source, ...wish, customer: { id: customerId } }, now);
+      });
+      return describeAppointment(db, tenantId, id);
+    });
+  } catch (error) {
+    if (error instanceof SlotUnavailableError) {
+      await withTenant(tenantId, (db) => endOffer(db, offer, "expired", SYSTEM, now));
+    }
+    throw error;
+  }
+}
+
+/** Recusa a oferta e continua na lista, à espera de outro horário. */
+export function declineOffer(
+  { tenantId, offerId, actor, authorize }: Answer,
+  now = new Date(),
+): Promise<void> {
+  return withTenant(tenantId, async (db) => {
+    const offer = await findOffer(db, offerId);
+    authorize(offer.entry);
+    const ended = await endOffer(db, offer, "declined", actor, now);
+    if (!ended) throw new OfferClosedError();
+  });
+}
+
+/** O prazo da oferta passou sem resposta. */
+export async function expireOffer(db: TenantDb, offerId: string, now: Date): Promise<void> {
+  await endOffer(db, await findOffer(db, offerId), "expired", SYSTEM, now);
+}
+
+type Offer = Awaited<ReturnType<typeof findOffer>>;
+
+async function findOffer(db: TenantDb, id: string) {
+  const offer = await db.waitlistOffer.findUnique({ where: { id }, include: { entry: true } });
+  if (!offer) throw new NotFoundError("Não encontramos esta oferta.");
+  return offer;
+}
+
+/**
+ * Encerra a oferta sem agendamento: a pessoa volta a esperar e o horário vai ao próximo da
+ * lista. Devolve falso se a oferta já não estava pendente.
+ */
+async function endOffer(
+  db: TenantDb,
+  offer: Offer,
+  outcome: "declined" | "expired",
+  actor: Actor,
+  now: Date,
+): Promise<boolean> {
+  const { id, tenantId, entryId } = offer;
+  const { pendingOffer } = await lockEntry(db, tenantId, entryId);
+  if (pendingOffer?.id !== id) return false;
+
+  await settleOffer(db, offer, outcome, actor);
+  await db.waitlistEntry.update({
+    where: { tenantId_id: { tenantId, id: entryId } },
+    data: { status: "waiting" },
+  });
+  await releaseOffered(db, offer, now);
+  // Enquanto ela avaliava a oferta, outros horários podem ter passado sem que a olhassem.
+  await publish(db, tenantId, [{ type: "waitlist.returned", payload: { entryId }, subject: id }]);
+  return true;
+}
+
+async function settleOffer(
+  db: TenantDb,
+  { id, tenantId }: Offer,
+  status: "accepted" | "declined" | "expired",
+  actor: Actor,
+): Promise<void> {
+  await db.waitlistOffer.update({ where: { id }, data: { status } });
+  await recordAudit(db, tenantId, actor, {
+    entityType: "waitlist_offer",
+    entityId: id,
+    action: status,
+    before: { status: "pending" },
+    after: { status },
+  });
+}
