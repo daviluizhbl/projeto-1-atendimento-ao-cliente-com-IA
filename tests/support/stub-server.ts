@@ -16,7 +16,7 @@ export type StubServer = Awaited<ReturnType<typeof startStubServer>>;
  */
 export async function startStubServer() {
   const requests: ReceivedRequest[] = [];
-  let replies: ({ status: number; body: unknown } | "hang")[] = [];
+  let replies: ({ status: number; body: unknown } | "hang" | "stall")[] = [];
 
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
@@ -30,6 +30,11 @@ export async function startStubServer() {
       });
       const reply = replies.shift() ?? { status: 500, body: "sem resposta marcada" };
       if (reply === "hang") return;
+      if (reply === "stall") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.write('{"id":');
+        return;
+      }
       const isText = typeof reply.body === "string";
       response.writeHead(reply.status, {
         "content-type": isText ? "text/html" : "application/json",
@@ -46,6 +51,8 @@ export async function startStubServer() {
     reply: (status: number, body: unknown) => void replies.push({ status, body }),
     /** Recebe o pedido e nunca responde. */
     hang: () => void replies.push("hang"),
+    /** Começa a responder e para no meio. */
+    stall: () => void replies.push("stall"),
     reset: () => {
       requests.length = 0;
       replies = [];
