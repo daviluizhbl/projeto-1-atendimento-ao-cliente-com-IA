@@ -73,7 +73,10 @@ export const listUpcomingAppointments = (
 
 const MAX_UPCOMING = 10;
 
-/** Um telefone confirmado não pode tomar a agenda inteira. A equipe não tem este teto. */
+/**
+ * Um telefone confirmado não pode tomar a agenda inteira. A equipe não tem este teto. Ele é
+ * aproximado: pedidos simultâneos em agendas diferentes não veem um ao outro.
+ */
 export async function requireFewUpcoming(
   db: TenantDb,
   tenantId: string,

@@ -44,8 +44,6 @@ export function startWorker(options: WorkerOptions = {}): RunningWorker {
     concurrency: CONCURRENCY,
     lockDuration: lockMs,
     stalledInterval: lockMs,
-    // Quem conta as tentativas é o outbox. Aqui, desistir de um job só atrasaria o evento.
-    maxStalledCount: Number.MAX_SAFE_INTEGER,
   });
   // Sem ouvinte de "error", uma queda do Redis encerraria o processo. Dela a própria conexão
   // já dá notícia.
@@ -94,7 +92,8 @@ async function enqueueDueEvents(queue: Queue<EventRef>): Promise<void> {
       name: "event",
       data: event,
       // O ID do evento é o do job: enquanto ele estiver na fila, as próximas varreduras não o
-      // repetem. Ao terminar ele precisa sair dela, ou uma nova tentativa seria ignorada.
+      // repetem. Ao terminar, mesmo mal, ele precisa sair dela: ficando, uma nova tentativa
+      // seria ignorada. Quem conta as tentativas é o outbox, não o BullMQ.
       opts: { jobId: event.id, removeOnComplete: true, removeOnFail: true },
     })),
   );

@@ -11,17 +11,20 @@ import { DELETE as deleteBlock } from "@/app/api/time-blocks/[id]/route";
 import { GET as listBlocks, POST as block } from "@/app/api/time-blocks/route";
 import { DELETE as leave } from "@/app/api/waitlist/[id]/route";
 import { GET as listWaiting, POST as wait } from "@/app/api/waitlist/route";
+import { PANEL_LIMIT } from "@/server/modules/auth/protected-route";
+import { rateLimiter } from "@/server/platform/http/rate-limit";
 import { DAY, signIn, slot } from "../support/api";
 import {
   addMinutes,
   adminDb,
   appointmentData,
   createCustomer,
+  createMember,
   createOpenBusiness,
   uniquePhone,
   type OpenBusinessFixture,
 } from "../support/fixtures";
-import { call, request } from "../support/http";
+import { call, request, sessionCookieFor } from "../support/http";
 import { at } from "../support/scheduling";
 
 const day = { from: DAY, to: DAY };
@@ -495,6 +498,19 @@ describe("quem só cuida da própria agenda", () => {
     const attempt = await call(book, "POST", { cookie: loose, body: booking("17:30", null) });
     expect(attempt.status).toBe(403);
   });
+});
+
+it("segura uma tela em laço, sem parar o resto da equipe", async () => {
+  const { tenantId } = await createOpenBusiness();
+  const { user, membership } = await createMember(tenantId);
+  const [looping, colleague] = [await sessionCookieFor(user.email), await signIn(tenantId)];
+  const open = (cookie: string) => call(listAppointments, "GET", { cookie, query: day });
+
+  await rateLimiter(PANEL_LIMIT).consume(membership.id, PANEL_LIMIT.points - 1);
+  expect((await open(looping)).status).toBe(200);
+  const refused = await open(looping);
+  expect(refused).toMatchObject({ status: 429, body: { error: { code: "rate_limited" } } });
+  expect((await open(colleague)).status).toBe(200);
 });
 
 it("o negócio usa o próprio fuso para dizer o que é o dia", async () => {

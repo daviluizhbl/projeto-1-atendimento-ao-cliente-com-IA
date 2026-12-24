@@ -31,6 +31,7 @@ import {
 const block = (
   { tenantId, professional }: OpenBusinessFixture,
   overrides: { professionalId?: string | null; startsAt?: Date; endsAt?: Date } = {},
+  key = newRequest(),
 ) =>
   createTimeBlock(
     {
@@ -42,7 +43,7 @@ const block = (
       reason: "Consulta da Ana",
       ...overrides,
     },
-    newRequest(),
+    key,
     NOW,
   );
 
@@ -60,6 +61,14 @@ describe("bloqueio de agenda", () => {
     );
     const stored = await storedAppointments(business.tenantId);
     expect(stored.map(({ status }) => status)).toEqual(["confirmed", "confirmed", "confirmed"]);
+  });
+
+  it("clique repetido cria um bloqueio só", async () => {
+    const business = await createOpenBusiness();
+    const key = newRequest();
+    const clicks = await Promise.all([1, 2, 3].map(() => block(business, {}, key)));
+    expect(new Set(clicks.map(({ block: { id } }) => id)).size).toBe(1);
+    expect(await adminDb.timeBlock.count({ where: { tenantId: business.tenantId } })).toBe(1);
   });
 
   it("sem profissional, vale para o negócio inteiro", async () => {

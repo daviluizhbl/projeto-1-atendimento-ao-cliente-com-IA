@@ -209,6 +209,17 @@ describe("isFree", () => {
     expect(isFreeBetween("08:59", "09:29")).toBe(false);
     expect(isFreeBetween("11:31", "12:01")).toBe(false);
   });
+
+  it("acompanha o turno que vira a noite", () => {
+    const night = agenda({
+      openingHours: weekly("00:00-24:00"),
+      shifts: weekly("00:00-02:00 18:00-24:00"),
+    });
+    const isFreeUntil = (end: string) =>
+      isFree(night, { start: at(THURSDAY, "23:00"), end: at(FRIDAY, end) });
+    expect(isFreeUntil("02:00")).toBe(true);
+    expect(isFreeUntil("02:01")).toBe(false);
+  });
 });
 
 describe("busyTimeOn", () => {

@@ -205,6 +205,14 @@ describe("código por telefone", () => {
     }
   });
 
+  it("visitar outro negócio no mesmo navegador não desfaz esta visita", async () => {
+    const visits = [await visit(business), await visit(await createOpenBusiness())];
+    const cookie = visits.map((each) => each.cookie).join("; ");
+    for (const { params } of visits) {
+      expect((await call(myAppointments, "GET", { params, cookie })).status).toBe(200);
+    }
+  });
+
   it("a visita termina em uma hora", async () => {
     const { cookie, params } = await visit(business);
     expect((await call(myAppointments, "GET", { params, cookie })).status).toBe(200);

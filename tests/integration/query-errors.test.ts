@@ -1,6 +1,7 @@
 import { inspect } from "node:util";
 import { beforeAll, describe, expect, it } from "vitest";
 import { withTenant, type TenantDb } from "@/server/platform/db";
+import { OverloadedError } from "@/server/platform/errors";
 import { createBusiness } from "../support/fixtures";
 
 // Quem registra um erro nem sempre é o nosso logger: o Next e o próprio Node também escrevem
@@ -36,4 +37,18 @@ describe("erro de consulta não carrega dado de cliente", () => {
     expect(error.message).toContain("customers_valid_phone");
     expect(inspect(error, { depth: Infinity })).not.toMatch(/Fulana|11999990000/);
   });
+});
+
+it("sem conexão livre no banco, pede para tentar de novo em vez de dar erro interno", async () => {
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  // Mais do que a reserva de conexões aguenta: as que sobram desistem de esperar.
+  const crowd = Array.from({ length: 30 }, () => withTenant(tenantId, () => released));
+  const refusals: unknown[] = [];
+  for (const attempt of crowd) attempt.catch((error: unknown) => refusals.push(error));
+
+  await expect.poll(() => refusals.length, { timeout: 4_000 }).toBeGreaterThan(0);
+  release();
+  await Promise.allSettled(crowd);
+  for (const error of refusals) expect(error).toBeInstanceOf(OverloadedError);
 });

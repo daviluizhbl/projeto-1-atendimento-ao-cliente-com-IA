@@ -6,12 +6,18 @@ import { adminDb } from "./fixtures";
 
 const GIVE_UP_MS = 4_000;
 
-/** Espera alguém ficar parado por causa de uma trava desta transação. */
-export async function untilBlocking(holder: Prisma.TransactionClient): Promise<void> {
+/** Espera alguém ficar parado por causa desta transação, ou atrás de quem já está. */
+export async function untilBlocking(holder: Prisma.TransactionClient, count = 1): Promise<void> {
   const [backend] = await holder.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
   await until(
     () => adminDb.$queryRaw`
-      SELECT 1 FROM pg_stat_activity WHERE ${backend?.pid}::int = ANY (pg_blocking_pids(pid))`,
+      WITH RECURSIVE blocked(pid) AS (
+        SELECT ${backend?.pid}::int
+        UNION
+        SELECT waiting.pid FROM pg_stat_activity waiting
+        JOIN blocked ON blocked.pid = ANY (pg_blocking_pids(waiting.pid))
+      )
+      SELECT 1 FROM blocked HAVING count(*) > ${count}::int`,
   );
 }
 

@@ -8,6 +8,7 @@ import {
   TooLateToChangeError,
 } from "@/server/modules/scheduling/errors";
 import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
+import { searchOpenings } from "@/server/modules/scheduling/search-openings";
 import { ServiceUnavailableError } from "@/server/modules/catalog/service-offer";
 import { IdempotencyKeyReusedError } from "@/server/platform/idempotency";
 import { NotFoundError } from "@/server/platform/errors";
@@ -92,15 +93,19 @@ describe("agendar", () => {
     expect(traces).not.toContain(phone.slice(1));
   });
 
-  it("horário ocupado: não grava nada e oferece os mais próximos", async () => {
-    const business = await createOpenBusiness();
-    await bookFor(business);
-    expect(await alternativesTo(bookFor(business))).toEqual(
-      // 09:00 e 11:00 estão à mesma distância: no empate, o mais cedo.
-      isoAt("09:00", "09:15", "09:30", "10:30", "10:45"),
-    );
-    expect(await storedAppointments(business.tenantId)).toHaveLength(1);
-  });
+  it.each(["pending_confirmation", "confirmed", "completed"] as const)(
+    "horário ocupado (%s): não grava nada e oferece os mais próximos",
+    async (status) => {
+      const business = await createOpenBusiness();
+      const { id } = await bookFor(business);
+      await adminDb.appointment.update({ where: { id }, data: { status } });
+      expect(await alternativesTo(bookFor(business))).toEqual(
+        // 09:00 e 11:00 estão à mesma distância: no empate, o mais cedo.
+        isoAt("09:00", "09:15", "09:30", "10:30", "10:45"),
+      );
+      expect(await storedAppointments(business.tenantId)).toHaveLength(1);
+    },
+  );
 
   it.each([
     { reason: "o negócio está fechado", clock: "08:00" },
@@ -155,6 +160,47 @@ describe("agendar", () => {
     await bookFor(business, { startsAt: at("11:00", "2027-03-01") });
     await bookFor(business, { startsAt: at("17:30", "2027-03-04") });
     await alternativesTo(bookFor(business, { startsAt: at("09:00", "2027-03-05") }));
+  });
+
+  it("a equipe vê também os horários que a antecedência esconde do cliente", async () => {
+    const { tenantId, service } = await createOpenBusiness({
+      service: { minAdvanceMinutes: 4 * 24 * 60, maxAdvanceDays: 5 },
+    });
+    const [tooSoon, tooFar] = [THURSDAY, "2027-03-07"];
+    const countFor = async (bookedBy: "customer" | "staff", date: string) => {
+      const search = { serviceId: service.id, professionalId: null, bookedBy };
+      return (await searchOpenings(tenantId, { ...search, from: date, to: date }, NOW)).length;
+    };
+    expect(await countFor("customer", tooSoon)).toBe(0);
+    expect(await countFor("customer", tooFar)).toBe(0);
+    expect(await countFor("staff", tooSoon)).toBe(35);
+    expect(await countFor("staff", tooFar)).toBe(35);
+  });
+
+  it("atendimento de mais de um dia fecha também os dias vizinhos", async () => {
+    const oneDay = 24 * 60;
+    const business = await createOpenBusiness({
+      service: {
+        durationMinutes: oneDay,
+        bufferBeforeMinutes: oneDay,
+        bufferAfterMinutes: oneDay,
+      },
+    });
+    const { tenantId, service } = business;
+    const allDay = { where: { tenantId }, data: { startMinute: 0, endMinute: oneDay } };
+    await adminDb.businessHour.updateMany(allDay);
+    await adminDb.professionalShift.updateMany(allDay);
+    // Marcado para quinta ao meio-dia, toma da quarta ao sábado, sempre ao meio-dia.
+    await bookFor(business, { startsAt: at("12:00") });
+
+    const startsOn = async (date: string) => {
+      const search = { serviceId: service.id, professionalId: null, bookedBy: "staff" as const };
+      const openings = await searchOpenings(tenantId, { ...search, from: date, to: date }, NOW);
+      return openings.map(({ startsAt }) => startsAt);
+    };
+    expect((await startsOn("2027-03-01")).at(-1)).toEqual(at("12:00", "2027-03-01"));
+    expect(await startsOn("2027-03-02")).toEqual([]);
+    expect((await startsOn("2027-03-07")).at(0)).toEqual(at("12:00", "2027-03-07"));
   });
 
   it("a equipe encaixa fora da grade e da antecedência, mas não em cima de outro", async () => {

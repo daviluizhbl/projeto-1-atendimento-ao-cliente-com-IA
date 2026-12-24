@@ -1,12 +1,17 @@
+import { randomUUID } from "node:crypto";
+import { EventEmitter, once } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import type { MessagingProvider, OutboundMessage } from "@/server/modules/messaging/provider";
 import { findDueEvents, isOutboxLate } from "@/server/modules/outbox/due-events";
+import { publish } from "@/server/modules/outbox/events";
 import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
+import { cancelAppointment } from "@/server/modules/scheduling/cancel";
+import { withTenant } from "@/server/platform/db";
 import { currentRequestContext, runInRequestContext } from "@/server/platform/request-context";
 import { handlers } from "@/worker/handlers";
 import { addMinutes, adminDb, createOpenBusiness } from "../support/fixtures";
 import { recordingProvider } from "../support/outbox";
-import { at, bookFor, storedEvents } from "../support/scheduling";
+import { allowed, at, bookFor, staffActor, storedEvents } from "../support/scheduling";
 
 const DUE = addMinutes(at("10:00"), -24 * 60);
 
@@ -14,10 +19,10 @@ const DUE = addMinutes(at("10:00"), -24 * 60);
 async function createDueReminder() {
   const business = await createOpenBusiness();
   const { tenantId } = business;
-  await bookFor(business);
+  const { id: appointmentId } = await bookFor(business);
   const [event] = await adminDb.outboxEvent.findMany({ where: { tenantId, availableAt: DUE } });
   if (!event) throw new Error("O lembrete não gerou evento.");
-  return { ...business, event };
+  return { ...business, appointmentId, event };
 }
 
 const eventNow = (id: string) => adminDb.outboxEvent.findUniqueOrThrow({ where: { id } });
@@ -32,6 +37,16 @@ const at24h = (overrides: Partial<Processing> = {}): Processing => ({
 });
 
 const providerThat = (send: MessagingProvider["send"]) => () => ({ name: "fake" as const, send });
+
+it("a mesma origem não registra um evento duas vezes, nem desfaz a transação", async () => {
+  const { tenantId } = await createOpenBusiness();
+  const payload = { entryId: randomUUID() };
+  const event = { type: "waitlist.returned" as const, subject: "oferta", payload };
+  for (let time = 0; time < 2; time++) {
+    await withTenant(tenantId, (db) => publish(db, tenantId, [event]));
+  }
+  expect(await storedEvents(tenantId)).toMatchObject([{ type: event.type, payload }]);
+});
 
 describe("processar um evento do outbox", () => {
   it("dois workers ao mesmo tempo: um só processa", async () => {
@@ -107,6 +122,35 @@ describe("processar um evento do outbox", () => {
     expect(new Set(sent.map(({ idempotencyKey }) => idempotencyKey))).toEqual(new Set([event.id]));
   });
 
+  it("quem perdeu o prazo e falha não tira o evento de quem ainda está trabalhando", async () => {
+    const { event } = await createDueReminder();
+    const later = addMinutes(DUE, 2);
+    const second = new EventEmitter();
+    let working: Promise<void> | undefined;
+
+    const first = providerThat(async () => {
+      const resolveProvider = providerThat(async () => {
+        second.emit("enviando");
+        await once(second, "enviado");
+        return { externalId: "segundo" };
+      });
+      working = processEvent(event, at24h({ resolveProvider, clock: () => later }));
+      await once(second, "enviando");
+      throw new Error("provedor fora do ar");
+    });
+    await processEvent(event, at24h({ resolveProvider: first }));
+    expect(await eventNow(event.id)).toMatchObject({
+      status: "processing",
+      attempts: 2,
+      availableAt: addMinutes(later, 1),
+      lastError: null,
+    });
+
+    second.emit("enviado");
+    await working;
+    expect(await eventNow(event.id)).toMatchObject({ status: "done", processedAt: later });
+  });
+
   it("falhou: nada fica pela metade e a próxima tentativa espera cada vez mais", async () => {
     const { tenantId, event } = await createDueReminder();
     const refuse = at24h({
@@ -160,6 +204,22 @@ describe("processar um evento do outbox", () => {
       lastError: "Error",
     });
     expect(await reminderOf(tenantId)).toMatchObject({ status: "failed", sentAt: null });
+  });
+
+  it.each([
+    ["saiu, fica como enviado", true, "sent"],
+    ["falhou de vez, fica como ignorado: não há o que resolver", false, "skipped"],
+  ])("cancelado durante o envio, o lembrete que %s", async (_, delivered, status) => {
+    const { tenantId, appointmentId, event } = await createDueReminder();
+    await adminDb.outboxEvent.update({ where: { id: event.id }, data: { attempts: 11 } });
+    const resolveProvider = providerThat(async () => {
+      const change = { tenantId, appointmentId, actor: staffActor(), authorize: allowed };
+      await cancelAppointment(change, DUE);
+      if (!delivered) throw new Error("fora do ar");
+      return { externalId: "enviado" };
+    });
+    await processEvent(event, at24h({ resolveProvider }));
+    expect(await reminderOf(tenantId)).toMatchObject({ status });
   });
 
   it("evento que derruba quem o pega é abandonado sem ser executado de novo", async () => {

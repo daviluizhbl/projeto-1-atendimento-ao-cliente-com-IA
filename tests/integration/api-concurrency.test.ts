@@ -118,12 +118,15 @@ describe("pedidos simultâneos para o mesmo horário", () => {
   });
 
   it("o mesmo telefone em oito abas vira um cliente só", async () => {
-    const business = await createOpenBusiness();
+    // Um profissional por aba: a fila da agenda não ajuda quem está cadastrando o cliente.
+    const business = await createOpenBusiness({ professionals: 8 });
     const who = await visit(business);
-    const clocks = ["09:00", "09:30", "10:00", "10:30", "11:00", "11:30", "12:00", "12:30"];
     const answers = await Promise.all(
-      clocks.map((clock) =>
-        call(bookByCustomer, "POST", { ...who, body: wanted(business, clock) }),
+      business.team.map(({ id }) =>
+        call(bookByCustomer, "POST", {
+          ...who,
+          body: { ...wanted(business, "10:00"), professionalId: id },
+        }),
       ),
     );
     expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([201]));

@@ -100,13 +100,23 @@ const refusals: [rule: string, situation: string, write: () => Promise<unknown>]
   ],
   [
     "services_valid_buffers",
-    "intervalo negativo",
+    "intervalo negativo antes",
+    () => adminDb.service.create({ data: { tenantId, ...service, bufferBeforeMinutes: -5 } }),
+  ],
+  [
+    "services_valid_buffers",
+    "intervalo negativo depois",
     () => adminDb.service.create({ data: { tenantId, ...service, bufferAfterMinutes: -5 } }),
   ],
   [
     "services_valid_buffers",
-    "intervalo de mais de um dia",
+    "intervalo de mais de um dia antes",
     () => adminDb.service.create({ data: { tenantId, ...service, bufferBeforeMinutes: 1441 } }),
+  ],
+  [
+    "services_valid_buffers",
+    "intervalo de mais de um dia depois",
+    () => adminDb.service.create({ data: { tenantId, ...service, bufferAfterMinutes: 1441 } }),
   ],
   [
     "services_valid_advance",

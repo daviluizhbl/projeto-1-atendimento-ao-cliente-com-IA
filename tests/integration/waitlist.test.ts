@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ServiceUnavailableError } from "@/server/modules/catalog/service-offer";
+import { processEvent } from "@/server/modules/outbox/process-event";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { SlotUnavailableError } from "@/server/modules/scheduling/errors";
 import { createTimeBlock, deleteTimeBlock } from "@/server/modules/scheduling/time-blocks";
@@ -26,7 +27,8 @@ import {
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { untilBlocking, untilQueuedFor } from "../support/locks";
-import { processEvents } from "../support/outbox";
+import { handlers } from "@/worker/handlers";
+import { processEvents, recordingProvider } from "../support/outbox";
 import {
   allowed,
   at,
@@ -402,6 +404,30 @@ describe("responder à oferta", () => {
     await expect(leave(tenantId, entryId)).rejects.toThrow(WaitlistEntryClosedError);
   });
 
+  it.each<[string, (offer: { id: string; tenantId: string; expiresAt: Date }) => unknown]>([
+    ["já foi respondida", ({ tenantId, id }) => accept(tenantId, id)],
+    [
+      "venceu",
+      ({ id }) => adminDb.waitlistOffer.update({ where: { id }, data: { expiresAt: NOW } }),
+    ],
+    [
+      "é de um negócio suspenso",
+      ({ tenantId: id }) => adminDb.tenant.update({ where: { id }, data: { status: "suspended" } }),
+    ],
+  ])("o aviso que ficou para trás não sai se a oferta %s", async (_, change) => {
+    const { tenantId, offer } = await createOffer();
+    await change(offer);
+    const event = await adminDb.outboxEvent.update({
+      where: { tenantId_dedupeKey: { tenantId, dedupeKey: `waitlist.offered:${offer.id}` } },
+      data: { status: "pending", attempts: 0, availableAt: NOW },
+    });
+    const { sent, resolveProvider } = recordingProvider();
+    await processEvent(event, { handlers, resolveProvider, clock: () => NOW });
+    expect(sent).toEqual([]);
+    const { status } = await adminDb.outboxEvent.findUniqueOrThrow({ where: { id: event.id } });
+    expect(status).toBe("done");
+  });
+
   it("aceita mesmo que a duração do serviço tenha mudado depois da oferta", async () => {
     const { business, tenantId, entryId, offer } = await createOffer();
     await adminDb.service.update({
@@ -457,6 +483,27 @@ describe("responder à oferta", () => {
     expect(refused).toHaveLength(2);
     for (const { reason } of refused) expect(reason).toBeInstanceOf(OfferClosedError);
     expect(await storedAppointments(tenantId)).toHaveLength(1);
+  });
+
+  it("aceitar e recusar ao mesmo tempo: vale a primeira resposta", async () => {
+    const { tenantId, entryId, offer } = await createOffer();
+    const answers: Promise<unknown>[] = [];
+    await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM waitlist_entries WHERE id = ${entryId}::uuid FOR UPDATE`;
+      for (const answer of [accept, decline]) {
+        const answering = answer(tenantId, offer.id);
+        answering.catch(() => undefined);
+        answers.push(answering);
+        await untilBlocking(tx, answers.length);
+      }
+    });
+    const [accepted, declined] = answers;
+    await expect(declined).rejects.toThrow(OfferClosedError);
+    expect(await accepted).toMatchObject({ startsAt: offer.startsAt });
+    expect(await entryOf(entryId)).toMatchObject({
+      status: "booked",
+      offers: [{ status: "accepted" }],
+    });
   });
 
   it("aceitar enquanto o worker distribui ofertas na mesma agenda não trava nenhum dos dois", async () => {

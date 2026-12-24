@@ -281,6 +281,24 @@ describe("fila", () => {
     expect(await adminDb.outboxEvent.count({ where: { tenantId, attempts: { not: 1 } } })).toBe(0);
   });
 
+  it("o que falhou sai da fila e é tentado de novo", async () => {
+    const tenantId = await createDueReminders(1);
+    const { sent, resolveProvider } = recordingProvider();
+    const send = vi.fn(resolveProvider().send).mockRejectedValueOnce(new Error("fora do ar"));
+    runWorker({ resolveProvider: () => ({ ...resolveProvider(), send }) });
+
+    const failed = { tenantId, status: "pending" as const, attempts: 1 };
+    await vi.waitFor(
+      async () => expect(await adminDb.outboxEvent.count({ where: failed })).toBe(1),
+      TIMEOUT,
+    );
+    // A segunda tentativa só viria dez segundos depois.
+    await adminDb.outboxEvent.updateMany({ where: failed, data: { availableAt: new Date() } });
+    await waitUntilDone(tenantId);
+    expect(sent).toHaveLength(1);
+    expect(await remindersOf(tenantId)).toEqual([{ status: "sent", _count: 1 }]);
+  });
+
   it("zerar o Redis no meio não perde evento", async () => {
     const count = 60;
     const tenantId = await createDueReminders(count);
