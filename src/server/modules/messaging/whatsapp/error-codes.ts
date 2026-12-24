@@ -4,8 +4,11 @@ import type { DeliveryProblem } from "../provider";
 // Só estão aqui os códigos em que insistir não adianta. O resto, inclusive o que a Meta criar
 // depois, é tratado como passageiro: limite de envio, instabilidade ou problema na conta.
 
-/** Não há WhatsApp neste número, ou ele é o do próprio negócio. */
-const UNREACHABLE = new Set([131021, 131026]);
+const UNREACHABLE = new Set([
+  130403, // o negócio bloqueou esta pessoa no WhatsApp
+  131021, // o número é o do próprio negócio
+  131026, // não há WhatsApp neste número
+]);
 
 const REFUSED = new Set([
   100, // parâmetro inválido

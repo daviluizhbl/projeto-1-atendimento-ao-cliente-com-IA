@@ -112,6 +112,7 @@ const failureOf = (attempt: Promise<unknown>) =>
 
 it.each([
   [400, 131026, "unreachable"],
+  [403, 130403, "unreachable"],
   [400, 132001, "refused"],
   [400, 131047, "refused"],
   [429, 130429, "temporary"],
