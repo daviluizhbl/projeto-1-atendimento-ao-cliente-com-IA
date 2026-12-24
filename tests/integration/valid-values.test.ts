@@ -99,9 +99,14 @@ const refusals: [rule: string, situation: string, write: () => Promise<unknown>]
     () => adminDb.service.create({ data: { tenantId, ...service, priceCents: -1 } }),
   ],
   [
-    "services_buffers_not_negative",
+    "services_valid_buffers",
     "intervalo negativo",
     () => adminDb.service.create({ data: { tenantId, ...service, bufferAfterMinutes: -5 } }),
+  ],
+  [
+    "services_valid_buffers",
+    "intervalo de mais de um dia",
+    () => adminDb.service.create({ data: { tenantId, ...service, bufferBeforeMinutes: 1441 } }),
   ],
   [
     "services_valid_advance",
@@ -171,6 +176,24 @@ const refusals: [rule: string, situation: string, write: () => Promise<unknown>]
     () =>
       adminDb.phoneVerification.create({
         data: { tenantId, phone: "11900000000", codeHash: "x", expiresAt: startsAt },
+      }),
+  ],
+  [
+    "phone_verifications_session_after_code",
+    "sessão aberta sem acertar o código",
+    () =>
+      adminDb.phoneVerification.updateMany({
+        where: { tenantId },
+        data: { sessionTokenHash: "x", sessionExpiresAt: startsAt },
+      }),
+  ],
+  [
+    "phone_verifications_session_after_code",
+    "sessão que nunca vence",
+    () =>
+      adminDb.phoneVerification.updateMany({
+        where: { tenantId },
+        data: { consumedAt: startsAt, sessionTokenHash: "x" },
       }),
   ],
   [

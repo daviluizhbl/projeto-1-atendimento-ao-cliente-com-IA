@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { withTenant } from "@/server/platform/db";
-import { expectDatabaseError, PG, postgresCode } from "../support/database-errors";
+import { postgresErrorCode } from "@/server/platform/db/errors";
+import { expectDatabaseError, PG } from "../support/database-errors";
 import {
   addMinutes,
   adminDb,
@@ -46,7 +47,7 @@ describe("anti-conflito da agenda", () => {
       const results = await bookAtOnce(10, addMinutes(THREE_PM, round * 60));
       const losers = results.filter((result) => result.status === "rejected");
       expect(losers).toHaveLength(9);
-      for (const { reason } of losers) refusals.add(postgresCode(reason));
+      for (const { reason } of losers) refusals.add(postgresErrorCode(reason));
     }
     expect(refusals).toEqual(new Set([PG.exclusionViolation]));
     expect(await countAppointments()).toBe(rounds);

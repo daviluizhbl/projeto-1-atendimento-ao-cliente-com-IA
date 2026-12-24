@@ -51,6 +51,7 @@ describe("convenções do schema", () => {
       ORDER BY 1`);
     expect(others).toEqual([
       "memberships system_access {agendaia_system}",
+      "outbox_events system_access {agendaia_system}",
       "sessions system_access {agendaia_system}",
       "tenants system_access {agendaia_system}",
       "users own_team {agendaia_tenant}",
