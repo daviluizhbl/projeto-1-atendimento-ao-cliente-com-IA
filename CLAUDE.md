@@ -32,7 +32,7 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 | `npm run test:unit` / `npm run test:integration` | Um grupo só |
 | `npm run test:e2e` | Playwright contra o build de produção |
 | `npm run db:migrate` | Aplica migrations pendentes |
-| `npm run db:migrate:new -- --name <nome>` | Cria uma migration a partir do `schema.prisma`, sem aplicar |
+| `npm run db:migrate:new -- <nome>` | Cria uma migration a partir do `schema.prisma`, sem aplicar |
 | `npm run db:seed` | Recria o negócio de exemplo |
 
 ## Onde cada coisa mora

@@ -21,19 +21,59 @@ const book = (options: Partial<Parameters<typeof appointmentData>[1]> = {}) =>
     db.appointment.create({ data: appointmentData(business, { startsAt: THREE_PM, ...options }) }),
   );
 
+/** Abre todas as transações antes, para que a única disputa seja a da inserção. */
+function bookAtOnce(count: number, startsAt: Date) {
+  let ready = 0;
+  let start = () => {};
+  const everyoneReady = new Promise<void>((resolve) => (start = resolve));
+  const attempt = () =>
+    withTenant(business.tenantId, async (db) => {
+      if (++ready === count) start();
+      await everyoneReady;
+      return db.appointment.create({ data: appointmentData(business, { startsAt }) });
+    });
+  return Promise.allSettled(Array.from({ length: count }, attempt));
+}
+
 const countAppointments = () =>
   adminDb.appointment.count({ where: { tenantId: business.tenantId } });
 
 describe("anti-conflito da agenda", () => {
   it("dez pedidos simultâneos para o mesmo horário: exatamente um vence", async () => {
-    const results = await Promise.allSettled(Array.from({ length: 10 }, () => book()));
+    const rounds = 10;
+    const refusals = new Set<string | undefined>();
+    for (let round = 0; round < rounds; round++) {
+      const results = await bookAtOnce(10, addMinutes(THREE_PM, round * 60));
+      const losers = results.filter((result) => result.status === "rejected");
+      expect(losers).toHaveLength(9);
+      for (const { reason } of losers) refusals.add(postgresCode(reason));
+    }
+    expect(refusals).toEqual(new Set([PG.exclusionViolation]));
+    expect(await countAppointments()).toBe(rounds);
+  });
 
-    const losers = results.filter((result) => result.status === "rejected");
-    expect(losers).toHaveLength(9);
-    expect(new Set(losers.map(({ reason }) => postgresCode(reason)))).toEqual(
-      new Set([PG.exclusionViolation]),
-    );
-    expect(await countAppointments()).toBe(1);
+  it("grava uma por vez na mesma agenda, sem prender a dos outros", async () => {
+    // Sem esta fila, duas inserções simultâneas podem esperar uma pela outra: o Postgres
+    // desfaz uma por deadlock (40P01), depois de um segundo, em vez de acusar o conflito.
+    const colleague = await adminDb.professional.create({
+      data: { tenantId: business.tenantId, name: "Colega" },
+    });
+    const finished: string[] = [];
+    let sameAgenda: Promise<unknown> | undefined;
+
+    await withTenant(business.tenantId, async (db) => {
+      await db.appointment.create({ data: appointmentData(business, { startsAt: THREE_PM }) });
+      // Daqui em diante, tudo acontece com a transação de fora ainda aberta.
+      sameAgenda = book({ startsAt: addMinutes(THREE_PM, 60) }).then(() =>
+        finished.push("mesma agenda"),
+      );
+      for (let turn = 0; turn < 5; turn++) {
+        await book({ professionalId: colleague.id, startsAt: addMinutes(THREE_PM, turn * 60) });
+      }
+      finished.push("agenda do colega");
+    });
+    await sameAgenda;
+    expect(finished).toEqual(["agenda do colega", "mesma agenda"]);
   });
 
   it.each([

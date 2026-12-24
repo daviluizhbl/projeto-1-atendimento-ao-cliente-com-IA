@@ -88,6 +88,45 @@ describe("withTenant", () => {
     );
   });
 
+  it("não registra nem troca número de WhatsApp, só liga e desliga o seu", async () => {
+    const data = { tenantId: mine.tenantId, provider: "fake", externalId: "de-outro" } as const;
+    await expectDatabaseError(
+      withTenant(mine.tenantId, (db) => db.messagingChannel.create({ data })),
+      PG.permissionDenied,
+    );
+    await expectDatabaseError(
+      asMe("UPDATE messaging_channels SET external_id = 'de-outro'"),
+      PG.permissionDenied,
+    );
+    expect(await asMe("UPDATE messaging_channels SET active = false")).toBe(1);
+  });
+
+  it("muda o papel de alguém da equipe, mas não cria vínculo nem o passa a outra pessoa", async () => {
+    const { membership, user } = await createMember(mine.tenantId, { role: "staff" });
+    const { user: outsider } = await createMember(other.tenantId);
+    await expectDatabaseError(
+      withTenant(mine.tenantId, (db) =>
+        db.membership.create({
+          data: { tenantId: mine.tenantId, userId: outsider.id, role: "owner" },
+        }),
+      ),
+      PG.permissionDenied,
+    );
+    await expectDatabaseError(
+      asMe("UPDATE memberships SET user_id = $1::uuid WHERE id = $2::uuid", user.id, membership.id),
+      PG.permissionDenied,
+    );
+    const promoted = await withTenant(mine.tenantId, (db) =>
+      db.membership.update({ where: { id: membership.id }, data: { role: "admin" } }),
+    );
+    expect(promoted.role).toBe("admin");
+  });
+
+  it("apaga a saída de uma execução da IA no prazo, sem reescrever o resto do registro", async () => {
+    expect(await asMe("UPDATE ai_runs SET output = NULL")).toBe(1);
+    await expectDatabaseError(asMe("UPDATE ai_runs SET model = 'x'"), PG.permissionDenied);
+  });
+
   it("não consegue se tirar da suspensão", async () => {
     await expectDatabaseError(
       withTenant(mine.tenantId, (db) =>
@@ -164,8 +203,9 @@ describe("acesso fora do combinado", () => {
     );
   });
 
-  it("withSystem não alcança dado de cliente", async () => {
-    for (const table of ["customers", "appointments", "messages", "audit_logs"]) {
+  it.each(tenantTables.filter((table) => !["memberships", "sessions"].includes(table)))(
+    "withSystem não alcança %s",
+    async (table) => {
       await expectDatabaseError(
         // SystemDb já esconde estes modelos; aqui interessa o que o banco responde.
         withSystem((db) =>
@@ -173,6 +213,6 @@ describe("acesso fora do combinado", () => {
         ),
         PG.permissionDenied,
       );
-    }
-  });
+    },
+  );
 });

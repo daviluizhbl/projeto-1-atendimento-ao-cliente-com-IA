@@ -22,7 +22,7 @@
     "test:e2e": "playwright test",
     "db:setup": "npm run db:migrate && npm run db:seed",
     "db:migrate": "prisma migrate deploy && tsx scripts/ensure-app-role.ts",
-    "db:migrate:new": "prisma migrate dev --create-only",
+    "db:migrate:new": "tsx scripts/new-migration.ts",
     "db:seed": "tsx prisma/seed.ts",
     "db:generate": "prisma generate",
     "postinstall": "prisma generate"

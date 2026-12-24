@@ -31,6 +31,61 @@ describe("convenções do schema", () => {
     expect(withoutPolicy).toEqual(["sessions"]);
   });
 
+  it("só tenants e users existem fora de um negócio", async () => {
+    const shared = await names(adminDb.$queryRaw`
+      SELECT relname::text AS name FROM pg_class c
+      WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_attribute a
+          WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
+      ORDER BY 1`);
+    expect(shared).toEqual(["_prisma_migrations", "tenants", "users"]);
+  });
+
+  it("nenhuma política além das conhecidas abre uma tabela", async () => {
+    // Políticas se somam: uma segunda, mais frouxa, anularia tenant_isolation.
+    const others = await names(adminDb.$queryRaw`
+      SELECT tablename || ' ' || policyname || ' ' || roles::text AS name FROM pg_policies
+      WHERE schemaname = 'public'
+        AND NOT (policyname = 'tenant_isolation' AND roles = '{agendaia_tenant}')
+      ORDER BY 1`);
+    expect(others).toEqual([
+      "memberships system_access {agendaia_system}",
+      "sessions system_access {agendaia_system}",
+      "tenants system_access {agendaia_system}",
+      "users own_team {agendaia_tenant}",
+      "users system_access {agendaia_system}",
+    ]);
+  });
+
+  it("nenhuma view lê as tabelas com os privilégios do dono", async () => {
+    // O dono ignora o RLS. View comum pode abrir mão disso; materializada, não.
+    const views = await names(adminDb.$queryRaw`
+      SELECT relname::text AS name FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace AND relkind IN ('v', 'm')
+        AND (relkind = 'm' OR NOT coalesce(
+          reloptions && ARRAY['security_invoker=true', 'security_invoker=on'], false))`);
+    expect(views).toEqual([]);
+  });
+
+  it("só as funções conhecidas rodam com os privilégios do dono", async () => {
+    const functions = await names(adminDb.$queryRaw`
+      SELECT oid::regprocedure::text AS name FROM pg_proc
+      WHERE prosecdef AND pronamespace IN ('public'::regnamespace, 'app'::regnamespace)
+      ORDER BY 1`);
+    expect(functions).toEqual(["app.end_member_sessions()", "app.end_user_sessions()"]);
+  });
+
+  it("os papéis do app só leem e gravam linhas", async () => {
+    // TRUNCATE, por exemplo, apaga a tabela inteira sem passar pelo RLS.
+    const excessive = await names(adminDb.$queryRaw`
+      SELECT c.relname || ' ' || a.privilege_type || ' ' || a.grantee::regrole AS name
+      FROM pg_class c, aclexplode(c.relacl) a
+      WHERE c.relnamespace = 'public'::regnamespace AND a.grantee <> c.relowner
+        AND a.privilege_type NOT IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')`);
+    expect(excessive).toEqual([]);
+  });
+
   it("toda chave estrangeira entre tabelas de negócio inclui tenant_id", async () => {
     const loose = await names(adminDb.$queryRaw`
       SELECT fk.conname::text AS name

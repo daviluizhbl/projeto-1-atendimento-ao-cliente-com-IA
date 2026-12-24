@@ -299,7 +299,7 @@ model Session {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
 
-  // Remover o vínculo derruba as sessões dele.
+  // Remover ou desativar o vínculo encerra as sessões dele (o segundo caso, por trigger).
   membership Membership @relation(fields: [tenantId, userId], references: [tenantId, userId], onDelete: Cascade)
 
   @@index([tenantId, userId])
@@ -308,16 +308,19 @@ model Session {
 
 // ────────────────────────────── Cliente final ──────────────────────────────
 
-/// Cliente do negócio. Dado pessoal: nome e telefone vivem só aqui.
+/// Cliente do negócio. Tem ao menos um entre nome, telefone e ID do WhatsApp, até ser
+/// anonimizado, quando perde os três (CHECK).
 model Customer {
-  id           String    @id @default(uuid(7)) @db.Uuid
-  tenantId     String    @map("tenant_id") @db.Uuid
-  name         String?
-  /// E.164 com "+". Só é nulo depois de anonimizado (CHECK).
-  phone        String?
-  anonymizedAt DateTime? @map("anonymized_at") @db.Timestamptz(3)
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id             String    @id @default(uuid(7)) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  name           String?
+  /// E.164 com "+".
+  phone          String?
+  /// BSUID da Meta: é o que chega quando a pessoa usa nome de usuário em vez de telefone.
+  whatsappUserId String?   @map("whatsapp_user_id")
+  anonymizedAt   DateTime? @map("anonymized_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant          Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   appointments    Appointment[]
@@ -326,6 +329,7 @@ model Customer {
 
   @@unique([tenantId, id])
   @@unique([tenantId, phone])
+  @@unique([tenantId, whatsappUserId])
   @@map("customers")
 }
 
@@ -564,6 +568,7 @@ enum MessagingProviderKind {
 }
 
 /// Número de WhatsApp do negócio. O token de acesso fica em variável de ambiente, não aqui.
+/// Só a plataforma cadastra: o negócio que registrasse o número de outro leria as conversas dele.
 model MessagingChannel {
   id           String                @id @default(uuid(7)) @db.Uuid
   tenantId     String                @map("tenant_id") @db.Uuid
@@ -670,7 +675,8 @@ model Message {
   authorType     ActorType        @map("author_type")
   /// Quem da equipe escreveu ou aprovou o envio.
   authorId       String?          @map("author_id") @db.Uuid
-  body           String
+  /// Nulo depois do prazo de retenção: o texto some, a linha fica.
+  body           String?
   /// ID da mensagem no provedor. Único: é o que descarta webhook repetido.
   externalId     String?          @map("external_id")
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -712,7 +718,8 @@ model AiRun {
   outputTokens        Int?        @map("output_tokens")
   /// Milionésimos de dólar, para somar sem ponto flutuante.
   estimatedCostMicros Int?        @map("estimated_cost_micros")
-  /// Saída já validada pelo schema. Nulo quando houve erro.
+  /// Saída já validada pelo schema. Pode citar o nome do cliente, então some junto com o
+  /// texto da mensagem. Nulo também quando houve erro.
   output              Json?
   errorCode           String?     @map("error_code")
   createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -769,6 +776,8 @@ model OutboxEvent {
   dedupeKey   String       @map("dedupe_key")
   status      OutboxStatus @default(pending)
   attempts    Int          @default(0) @db.SmallInt
+  /// A partir de quando pode ser pego. Quem pega marca `processing` e empurra este prazo:
+  /// se morrer no meio, o evento volta a ficar disponível sozinho.
   availableAt DateTime     @default(now()) @map("available_at") @db.Timestamptz(3)
   lastError   String?      @map("last_error")
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
