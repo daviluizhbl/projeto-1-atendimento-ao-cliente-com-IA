@@ -66,8 +66,4 @@
   [type="password"] {
     font-family: system-ui, sans-serif;
   }
-
-  ::selection {
-    @apply bg-highlight text-highlight-foreground;
-  }
 }
