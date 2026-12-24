@@ -2,9 +2,8 @@ import type { Instrumentation } from "next";
 
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  // Variável errada derruba o processo na partida, e não na primeira requisição.
-  const { getEnv } = await import("@/server/platform/config/env");
-  getEnv();
+  const { exitIfEnvIsInvalid } = await import("@/server/platform/config/env");
+  exitIfEnvIsInvalid();
 }
 
 /** Erro ao renderizar página. As rotas HTTP registram os próprios erros. */

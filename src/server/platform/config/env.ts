@@ -60,3 +60,17 @@ export function getEnv(): Env {
   cached ??= parseEnv(process.env);
   return cached;
 }
+
+/**
+ * Para a partida do processo. O Next registra o erro lançado aqui, mas continua no ar
+ * respondendo 500; encerrar deixa o problema visível para quem fez o deploy.
+ */
+export function exitIfEnvIsInvalid(): void {
+  try {
+    getEnv();
+  } catch (error) {
+    if (!(error instanceof InvalidEnvError)) throw error;
+    process.stderr.write(`${error.message}\n`);
+    process.exit(1);
+  }
+}
