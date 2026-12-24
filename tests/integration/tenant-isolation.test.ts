@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { withSystem, withTenant } from "@/server/platform/db";
 import { getPrisma } from "@/server/platform/db/client";
-import { expectDatabaseError, PG, postgresCode } from "../support/database-errors";
+import { postgresErrorCode } from "@/server/platform/db/errors";
+import { expectDatabaseError, PG } from "../support/database-errors";
 import {
   adminDb,
   appointmentData,
@@ -32,7 +33,7 @@ const asMe = (sql: string, ...values: unknown[]) =>
 
 /** Zero linhas ou "permission denied": as duas respostas protegem o outro negócio. */
 async function expectUntouched(operation: Promise<number>) {
-  const outcome = await operation.catch((error: unknown) => postgresCode(error) ?? error);
+  const outcome = await operation.catch((error: unknown) => postgresErrorCode(error) ?? error);
   expect([0, PG.permissionDenied]).toContain(outcome);
 }
 
@@ -204,7 +205,8 @@ describe("acesso fora do combinado", () => {
     );
   });
 
-  it.each(tenantTables.filter((table) => !["memberships", "sessions"].includes(table)))(
+  const REACHED_BY_SYSTEM = ["memberships", "outbox_events", "sessions"];
+  it.each(tenantTables.filter((table) => !REACHED_BY_SYSTEM.includes(table)))(
     "withSystem não alcança %s",
     async (table) => {
       await expectDatabaseError(
@@ -216,4 +218,22 @@ describe("acesso fora do combinado", () => {
       );
     },
   );
+
+  it("withSystem sabe quais eventos do outbox pegar, mas não lê o conteúdo nem os altera", async () => {
+    const events = await withSystem(
+      (db) => db.$queryRaw<{ tenantId: string }[]>`
+        SELECT id, tenant_id AS "tenantId", status, available_at FROM outbox_events`,
+    );
+    const owners = new Set(events.map(({ tenantId }) => tenantId));
+    expect(owners.has(mine.tenantId) && owners.has(other.tenantId)).toBe(true);
+
+    await expectDatabaseError(
+      withSystem((db) => db.$queryRaw`SELECT payload FROM outbox_events`),
+      PG.permissionDenied,
+    );
+    await expectDatabaseError(
+      withSystem((db) => db.$queryRaw`UPDATE outbox_events SET status = 'done'`),
+      PG.permissionDenied,
+    );
+  });
 });

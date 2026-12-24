@@ -1,4 +1,5 @@
 import type { MemberRole } from "@/generated/prisma/enums";
+import type { Actor } from "@/server/modules/audit/record-audit";
 import { ForbiddenError } from "@/server/platform/errors";
 import type { Permission } from "./permissions";
 
@@ -13,6 +14,9 @@ export interface Principal {
   user: { id: string; name: string; email: string };
   tenant: { name: string; slug: string; timezone: string };
 }
+
+/** Como a pessoa aparece na auditoria. */
+export const actorOf = ({ membershipId }: Principal): Actor => ({ type: "user", id: membershipId });
 
 export function requirePermission(principal: Principal, permission: Permission): void {
   if (!principal.permissions.has(permission)) throw new ForbiddenError();

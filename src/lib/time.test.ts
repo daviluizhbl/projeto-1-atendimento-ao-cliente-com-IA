@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { instantAt, localDate, localDayRange } from "./time";
+import {
+  addDaysToDate,
+  datesBetween,
+  daysBetween,
+  instantAt,
+  localDate,
+  localDayRange,
+  weekdayOf,
+} from "./time";
 
 const SAO_PAULO = "America/Sao_Paulo";
 const NEW_YORK = "America/New_York";
@@ -46,6 +54,30 @@ describe("localDate", () => {
   it("usa o calendário do negócio, não o do servidor", () => {
     expect(localDate(new Date("2027-01-01T01:00:00Z"), SAO_PAULO)).toBe("2026-12-31");
     expect(localDate(new Date("2027-01-01T01:00:00Z"), "UTC")).toBe("2027-01-01");
+  });
+});
+
+describe("contas de calendário", () => {
+  it("atravessam mês, ano e ano bissexto", () => {
+    expect(addDaysToDate("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDaysToDate("2028-02-28", 1)).toBe("2028-02-29");
+    expect(addDaysToDate("2027-03-01", -1)).toBe("2027-02-28");
+    expect(daysBetween("2026-12-24", "2027-01-24")).toBe(31);
+  });
+
+  it("o dia da semana é o do calendário, em qualquer fuso", () => {
+    expect(weekdayOf("2026-12-24")).toBe(4);
+    expect(weekdayOf("2026-12-27")).toBe(0);
+  });
+
+  it("listam as datas de uma ponta à outra", () => {
+    expect(datesBetween("2026-12-30", "2027-01-01")).toEqual([
+      "2026-12-30",
+      "2026-12-31",
+      "2027-01-01",
+    ]);
+    expect(datesBetween("2026-12-24", "2026-12-24")).toEqual(["2026-12-24"]);
+    expect(datesBetween("2026-12-24", "2026-12-23")).toEqual([]);
   });
 });
 

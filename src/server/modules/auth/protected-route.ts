@@ -1,31 +1,43 @@
-import type { z } from "zod";
 import { UnauthenticatedError } from "@/server/platform/errors";
-import { readBody, route, type RouteHandler, type RouteInput } from "@/server/platform/http/route";
+import { countUse } from "@/server/platform/http/rate-limit";
+import {
+  guardedRoute,
+  type RouteHandler,
+  type RouteInput,
+  type RouteSchemas,
+} from "@/server/platform/http/route";
 import type { Permission } from "./permissions";
 import { requirePermission, type Principal } from "./principal";
 import { readSessionToken } from "./session-cookie";
 import { findPrincipal } from "./sessions";
 
-export interface ProtectedRouteInput<Body> extends RouteInput<Body> {
+/** Ninguém clica tanto: isto só segura uma tela em laço ou um script. */
+export const PANEL_LIMIT = { name: "panel", points: 600, seconds: 60 };
+
+export interface ProtectedRouteInput<Params, Query, Body> extends RouteInput<Params, Query, Body> {
   principal: Principal;
 }
 
 /**
- * Rota do painel: exige sessão, depois permissão e só então lê o corpo.
+ * Rota do painel: exige sessão, depois permissão e só então lê os dados.
  *
  * `permission` é obrigatória para que esquecê-la não compile. Nulo quer dizer que basta
  * estar logado.
  */
-export function protectedRoute<Body = undefined>(
-  options: { permission: Permission | null; body?: z.ZodType<Body> },
-  handler: (input: ProtectedRouteInput<Body>) => Promise<Response>,
+export function protectedRoute<Params = undefined, Query = undefined, Body = undefined>(
+  { permission, ...schemas }: RouteSchemas<Params, Query, Body> & { permission: Permission | null },
+  handler: (input: ProtectedRouteInput<Params, Query, Body>) => Promise<Response>,
 ): RouteHandler {
-  return route({}, async (input) => {
-    const principal = await authenticate(input.request);
-    if (options.permission) requirePermission(principal, options.permission);
-    const body = options.body ? await readBody(input.request, options.body) : (undefined as Body);
-    return handler({ ...input, body, principal });
-  });
+  return guardedRoute(
+    async ({ request }) => {
+      const principal = await authenticate(request);
+      if (permission) requirePermission(principal, permission);
+      await countUse(PANEL_LIMIT, principal.membershipId);
+      return principal;
+    },
+    schemas,
+    (input, principal) => handler({ ...input, principal }),
+  );
 }
 
 async function authenticate(request: Request): Promise<Principal> {

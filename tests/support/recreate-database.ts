@@ -9,7 +9,7 @@ import type { IsolatedEnv } from "./isolated-env";
 export async function recreateDatabase(env: IsolatedEnv): Promise<void> {
   const adminUrl = new URL(env.DATABASE_ADMIN_URL);
   const database = adminUrl.pathname.slice(1);
-  if (!/^agendaia_(test|e2e)$/.test(database)) {
+  if (!/^agendaia_(test|e2e|worker)$/.test(database)) {
     throw new Error(`Recusado: "${database}" não é um banco de teste.`);
   }
 

@@ -16,7 +16,7 @@ const rawDbClient = {
 };
 const framework = {
   group: ["next", "next/*", "react", "react-dom", "**/app/**", "**/components/**"],
-  message: "src/server não depende de Next, React nem da interface: o worker usa o mesmo código.",
+  message: "O worker usa este código: ele não depende de Next, React nem da interface.",
 };
 const server = {
   group: ["**/server/**"],
@@ -66,7 +66,7 @@ export default defineConfig([
     rules: restrictImports(prismaClient, server),
   },
   {
-    files: ["src/server/**"],
+    files: ["src/server/**", "src/worker/**"],
     rules: restrictImports(prismaClient, rawDbClient, framework),
   },
   {

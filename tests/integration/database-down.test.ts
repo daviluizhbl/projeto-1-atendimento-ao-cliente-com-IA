@@ -11,7 +11,7 @@ it("com o banco fora, /health responde 503 e o login falha sem expor detalhe", a
   expect(response.status).toBe(503);
   expect(await response.json()).toEqual({
     status: "down",
-    checks: { database: "down", redis: "ok" },
+    checks: { database: "down", redis: "ok", queue: "down" },
   });
 
   const login = await attemptLogin("ana@exemplo.test", "qualquer");

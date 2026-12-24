@@ -73,6 +73,57 @@ export async function createBrokenBusiness() {
   return { login, repair };
 }
 
+export type BookableBusiness = Awaited<ReturnType<typeof createBookableBusiness>>;
+
+/** Negócio aberto todo dia das 9h às 18h, com uma profissional e um serviço de 30 minutos. */
+export async function createBookableBusiness() {
+  const slug = `e2e-${randomUUID()}`;
+  const owner = `${slug}@agendaia.test`;
+  const [tenantId, serviceId] = await withDatabase(async (prisma) => {
+    const { id: tenantId } = await prisma.tenant.create({
+      data: { slug, name: "Estúdio Aberto", settings: { create: {} } },
+    });
+    const { id: professionalId } = await prisma.professional.create({
+      data: { tenantId, name: "Rita" },
+    });
+    const { id: serviceId } = await prisma.service.create({
+      data: { tenantId, name: "Corte", durationMinutes: 30, priceCents: 50_00 },
+    });
+    await prisma.professionalService.create({ data: { tenantId, professionalId, serviceId } });
+    const everyDay = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+      tenantId,
+      weekday,
+      startMinute: 540,
+      endMinute: 1080,
+    }));
+    await prisma.businessHour.createMany({ data: everyDay });
+    await prisma.professionalShift.createMany({
+      data: everyDay.map((day) => ({ ...day, professionalId })),
+    });
+    await createAccount(prisma, tenantId, owner, "owner");
+    return [tenantId, serviceId] as const;
+  });
+  return { slug, owner, tenantId, serviceId };
+}
+
+/** Códigos que "chegaram" a telefones novos. O de verdade só sai na mensagem, nunca na API. */
+export async function deliverCodes({ tenantId }: BookableBusiness, code: string, count: number) {
+  const codeHash = await hashPassword(code);
+  const expiresAt = new Date(Date.now() + 10 * 60_000);
+  const sent = await withDatabase((prisma) =>
+    prisma.phoneVerification.createManyAndReturn({
+      data: Array.from({ length: count }, (_, index) => ({
+        tenantId,
+        phone: `+55119${String(80_000_000 + index)}`,
+        codeHash,
+        expiresAt,
+      })),
+      select: { id: true },
+    }),
+  );
+  return sent.map(({ id }) => id);
+}
+
 async function createAccount(
   prisma: PrismaClient,
   tenantId: string,

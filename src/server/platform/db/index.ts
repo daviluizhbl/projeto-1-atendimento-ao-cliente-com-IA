@@ -1,11 +1,18 @@
 import { Prisma } from "@/generated/prisma/client";
+import { OverloadedError } from "../errors";
 import { getPrisma } from "./client";
 
 /** Tudo o que pertence a um negócio. Sessão fica de fora: só o login mexe nela. */
 export type TenantDb = Omit<Prisma.TransactionClient, "session">;
 
-/** O que se pode consultar antes de saber qual é o negócio. */
-export type SystemDb = Pick<Prisma.TransactionClient, "tenant" | "user" | "membership" | "session">;
+/**
+ * O que se pode consultar antes de saber qual é o negócio. O SQL é para a varredura do outbox,
+ * e nem com ele se vai além do que o papel agendaia_system pode ler.
+ */
+export type SystemDb = Pick<
+  Prisma.TransactionClient,
+  "tenant" | "user" | "membership" | "session" | "$queryRaw"
+>;
 
 /**
  * Executa `work` em uma transação que só enxerga e só grava dados de `tenantId`.
@@ -21,7 +28,7 @@ export function withTenant<T>(tenantId: string, work: (db: TenantDb) => Promise<
   });
 }
 
-/** Para login e validação de sessão, quando o negócio ainda não é conhecido. */
+/** Para o que vem antes de conhecer o negócio: sessão, link público e varredura do outbox. */
 export function withSystem<T>(work: (db: SystemDb) => Promise<T>): Promise<T> {
   return transaction(async (tx) => {
     await tx.$queryRaw`SELECT set_config('role', 'agendaia_system', true)`;
@@ -34,9 +41,14 @@ async function transaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>
     return await getPrisma().$transaction(work);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientValidationError) hideArguments(error);
+    if (isTransactionTimeout(error)) throw new OverloadedError({ cause: error });
     throw error;
   }
 }
+
+/** Esperou demais por uma conexão livre, ou passou do tempo máximo de uma transação. */
+const isTransactionTimeout = (error: unknown): boolean =>
+  error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2028";
 
 /**
  * A mensagem deste erro repete os argumentos da consulta, com nome e telefone de cliente.

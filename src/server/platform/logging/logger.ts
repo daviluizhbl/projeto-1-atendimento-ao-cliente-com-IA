@@ -19,6 +19,11 @@ const SENSITIVE_KEYS = [
   "email",
   "phone",
   "name",
+  "customerPhone",
+  "customerName",
+  "whatsappUserId",
+  "reason",
+  "label",
   "body",
   "draft_reply",
 ];

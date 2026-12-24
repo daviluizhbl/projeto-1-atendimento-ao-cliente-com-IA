@@ -1,6 +1,6 @@
 # Modelo de dados
 
-Fonte: [`prisma/schema.prisma`](../prisma/schema.prisma). O que o Prisma não expressa (constraint anti-conflito, CHECKs, índices parciais, gatilhos, papéis e RLS) está em SQL nas migrations `integrity_and_tenant_isolation` e `phase_1_hardening`.
+Fonte: [`prisma/schema.prisma`](../prisma/schema.prisma). O que o Prisma não expressa (constraint anti-conflito, CHECKs, índices parciais, gatilhos, papéis e RLS) está em SQL nas migrations `integrity_and_tenant_isolation`, `phase_1_hardening` e `phase_2_scheduling`.
 
 ## Convenções
 
@@ -62,11 +62,11 @@ erDiagram
 | Tabela | Guarda |
 | --- | --- |
 | `customers` | Nome, telefone e ID do WhatsApp do cliente final. Basta ter um dos três; telefone e ID não se repetem dentro do negócio |
-| `phone_verifications` | Hash do código enviado na página pública |
+| `phone_verifications` | Hash do código enviado na página pública e, depois do acerto, o da visita que ele abriu |
 | `appointments` | O agendamento, com preço congelado e a faixa ocupada com buffers |
 | `audit_logs` | Quem fez o quê, com antes e depois. Só inserção |
 | `reminder_rules`, `reminders` | Regras do negócio e lembretes gerados por agendamento |
-| `waitlist_entries`, `waitlist_offers` | Quem espera e o que foi oferecido |
+| `waitlist_entries`, `waitlist_offers` | Quem espera; o que foi oferecido, se o aviso saiu e como terminou |
 
 ### A constraint que impede conflito
 
@@ -82,11 +82,12 @@ ALTER TABLE appointments
 
 - **Quem garante é o banco**, não uma consulta "está livre?" antes de gravar. Entre duas transações simultâneas, a segunda espera a primeira e recebe o erro `23P01`.
 - **Uma escrita por vez em cada agenda.** Antes de gravar, o gatilho `appointments_lock_agenda` chama `app.lock_agenda(professional_id)`, uma trava que dura até o fim da transação e não atinge os outros profissionais. Sem ela, duas inserções simultâneas podem esperar uma pela outra, e o Postgres desfaz uma por deadlock (`40P01`) em vez de acusar o conflito.
+- **Quem lê a agenda para decidir trava antes de ler.** Agendar, bloquear, trocar turno e distribuir ofertas chamam `app.lock_agendas`, que recebe vários profissionais e os trava sempre na mesma ordem. Cancelar não disputa horário e não precisa da trava.
 - **Faixa semiaberta `[)`**: quem termina às 15:00 não conflita com quem começa às 15:00.
 - **Inclui os buffers.** Com 10 min depois de um e 5 min antes do outro, o intervalo mínimo entre os dois é 15 min.
 - **`cancelled`, `no_show` e `rescheduled` liberam o horário.** `completed` continua ocupando: o tempo foi usado de fato.
 
-O que a constraint não cobre fica com o backend, na mesma transação (Fase 2): horário de funcionamento, turnos, pausas, bloqueios, antecedência e se o profissional executa o serviço. Quem criar um bloqueio chama `app.lock_agenda` antes, para não disputar com um agendamento.
+O que a constraint não cobre fica com o backend, na mesma transação: horário de funcionamento, turnos, pausas, bloqueios, antecedência e se o profissional executa o serviço. O passo a passo está em [Como um horário é marcado](ARCHITECTURE.md#como-um-horário-é-marcado).
 
 ### Situações do agendamento
 
@@ -129,8 +130,8 @@ erDiagram
 
 | Tabela | Garante |
 | --- | --- |
-| `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura |
-| `idempotency_keys` | Clique duplo ou retry devolve a primeira resposta em vez de repetir a ação |
+| `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento o marca como `processing` e empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura. Termina em `done` ou, depois da última tentativa, em `dead` |
+| `idempotency_keys` | Clique duplo ou retry devolve o que a primeira vez criou, em vez de repetir a ação. Guarda o hash do pedido e o ID criado, por 24 horas |
 | `messages.external_id` único | Webhook repetido é descartado |
 | `reminders` único por agendamento e antecedência | O mesmo lembrete não é criado duas vezes |
 | Uma conversa aberta por cliente e canal | Mensagens simultâneas não abrem duas conversas |
@@ -160,7 +161,7 @@ Privilégios de `agendaia_tenant` que fogem do "ler, inserir, alterar e apagar o
 | `audit_logs` | Ler e inserir | Auditoria não se reescreve |
 | `professionals`, `services`, `customers`, `appointments`, `waitlist_*`, `reminders`, `outbox_events` | Sem apagar | Desativa, cancela ou anonimiza |
 
-`agendaia_system` lê `tenants`, `users` e `memberships`, e controla `sessions`. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
+`agendaia_system` lê `tenants`, `users` e `memberships`, e controla `sessions`. De `outbox_events` lê só `id`, `tenant_id`, `status` e `available_at`, o bastante para a varredura saber qual evento pegar. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
 
 Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a política e concede os privilégios. Um teste percorre o catálogo do Postgres e falha se alguma ficar de fora, ou se surgir outra política, view, função com os privilégios do dono ou privilégio que contorne o isolamento.
 
@@ -172,10 +173,11 @@ Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a
 | `messages.body` | Conversa | O texto vira nulo após `message_retention_days` (padrão: 180); a linha fica |
 | `ai_runs.output` | Interpretação e rascunho da IA, que podem citar o cliente | Vira nula junto com o texto da mensagem |
 | `conversations.state` | O que o cliente já informou na conversa | Volta a vazio quando expira ou a conversa fecha |
-| `idempotency_keys.response` | Resposta devolvida, que pode ter dados do agendamento | Linha apagada após expirar |
 | `phone_verifications` | Telefone | Linha apagada após expirar |
+| `idempotency_keys.request_hash` e `scope` | Hash de um pedido que levava nome e telefone; no link, também o do telefone | Linha apagada após expirar |
+| `time_blocks.reason`, `professional_breaks.label` | Texto livre da equipe, que pode citar alguém | Some com o bloqueio ou a pausa. Não vai para a auditoria |
 | `users` | Nome e e-mail da equipe | Desativação |
 
-`audit_logs` e `outbox_events` guardam só IDs e campos de agenda; em `outbox_events.last_error` vai o código do erro, não a mensagem. As rotinas de retenção, exportação e exclusão são da Fase 5; o modelo já as comporta.
+`audit_logs` e `outbox_events` guardam só IDs e campos de agenda; em `outbox_events.last_error` vai o código do erro, não a mensagem. No Redis, os contadores de limite guardam o IP e o hash do telefone ou do e-mail, por até uma hora; a fila guarda só IDs. As rotinas de retenção, exportação e exclusão são da Fase 5; o modelo já as comporta.
 
 Encerrar a conta de um negócio é um único `DELETE` em `tenants`, que apaga em cascata tudo o que é dele. Só o dono do banco consegue executá-lo. Os logins da equipe (`users`) ficam, porque a pessoa pode atuar em outro negócio; a Fase 5 limpa quem sobrou sem vínculo.

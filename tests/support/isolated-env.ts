@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 const TARGETS = {
   integration: { database: "agendaia_test", redisIndex: 1, APP_URL: "http://localhost:3000" },
   e2e: { database: "agendaia_e2e", redisIndex: 2, APP_URL: "http://localhost:3100" },
+  // À parte: o worker varre o banco inteiro e pegaria os eventos dos outros testes.
+  worker: { database: "agendaia_worker", redisIndex: 3, APP_URL: "http://localhost:3000" },
 };
 
 export type IsolatedEnv = ReturnType<typeof isolatedEnv>;

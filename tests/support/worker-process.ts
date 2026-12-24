@@ -1,0 +1,47 @@
+/**
+ * Um worker de verdade em processo próprio, para que o teste possa matá-lo no meio. O provedor
+ * anota cada entrega em um arquivo, que sobrevive à morte do processo.
+ */
+import { appendFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { handlers } from "@/worker/handlers";
+import { startWorker } from "@/worker/start-worker";
+
+const { WORKER_NOTES = "", WORKER_HANGS_AT, WORKER_SEND_MS = "0" } = process.env;
+
+const note = (line: object) => appendFileSync(WORKER_NOTES, `${JSON.stringify(line)}\n`);
+
+/** Avisa e para aqui para sempre: é neste ponto que o teste mata o processo. */
+async function hangAt(point: string): Promise<void> {
+  if (WORKER_HANGS_AT !== point) return;
+  note({ hangingAt: point });
+  await new Promise(() => {});
+}
+
+const release = handlers["agenda.released"].finish;
+
+startWorker({
+  sweepMs: 50,
+  lockMs: 1_000,
+  leaseMs: 2_000,
+  resolveProvider: () => ({
+    name: "fake",
+    async send({ idempotencyKey }) {
+      await hangAt("antes de enviar");
+      await sleep(Number(WORKER_SEND_MS));
+      note({ delivered: idempotencyKey });
+      await hangAt("depois de enviar");
+      return { externalId: idempotencyKey };
+    },
+  }),
+  handlers: {
+    ...handlers,
+    "agenda.released": {
+      async finish(db, event, sent) {
+        await release?.(db, event, sent);
+        await hangAt("antes do commit");
+      },
+    },
+  },
+});
+note({ ready: true });

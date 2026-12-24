@@ -13,6 +13,11 @@ export class AppError extends Error {
   ) {
     super(publicMessage, options);
   }
+
+  /** O que a resposta leva além do código e da mensagem. Também vai para a tela. */
+  get details(): object {
+    return {};
+  }
 }
 
 export type FieldErrors = Record<string, string[] | undefined>;
@@ -20,6 +25,17 @@ export type FieldErrors = Record<string, string[] | undefined>;
 export class ValidationError extends AppError {
   constructor(readonly fields: FieldErrors) {
     super("validation_failed", 422, "Confira os campos destacados.");
+  }
+
+  override get details() {
+    return { fields: this.fields };
+  }
+}
+
+/** Serve também para o que é de outro negócio ou de outro cliente: dizer que existe já vaza. */
+export class NotFoundError extends AppError {
+  constructor(publicMessage = "Não encontramos o que você procura.") {
+    super("not_found", 404, publicMessage);
   }
 }
 
@@ -50,6 +66,12 @@ export class ForbiddenError extends AppError {
 export class ForeignOriginError extends AppError {
   constructor() {
     super("foreign_origin", 403, "Requisição recusada: ela veio de outro site.");
+  }
+}
+
+export class OverloadedError extends AppError {
+  constructor(options?: ErrorOptions) {
+    super("overloaded", 503, "Muitos pedidos ao mesmo tempo. Tente de novo em instantes.", options);
   }
 }
 

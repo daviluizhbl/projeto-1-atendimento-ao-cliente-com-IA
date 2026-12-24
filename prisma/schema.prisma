@@ -333,16 +333,20 @@ model Customer {
   @@map("customers")
 }
 
-/// Código de confirmação de telefone da página pública.
+/// Código de confirmação de telefone da página pública e, depois do acerto, a sessão curta
+/// que ele abre: é ela que diz de quem é o telefone nas requisições seguintes.
 model PhoneVerification {
-  id         String    @id @default(uuid(7)) @db.Uuid
-  tenantId   String    @map("tenant_id") @db.Uuid
-  phone      String
-  codeHash   String    @map("code_hash")
-  attempts   Int       @default(0) @db.SmallInt
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
-  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  id               String    @id @default(uuid(7)) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  phone            String
+  codeHash         String    @map("code_hash")
+  attempts         Int       @default(0) @db.SmallInt
+  expiresAt        DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt       DateTime? @map("consumed_at") @db.Timestamptz(3)
+  /// SHA-256 do token do cookie, como em sessions.
+  sessionTokenHash String?   @unique @map("session_token_hash")
+  sessionExpiresAt DateTime? @map("session_expires_at") @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 
@@ -532,6 +536,8 @@ enum WaitlistOfferStatus {
   accepted
   declined
   expired
+  /// Aceita tarde demais: outra pessoa já tinha marcado.
+  lost
 
   @@map("waitlist_offer_status")
 }
@@ -546,6 +552,8 @@ model WaitlistOffer {
   endsAt         DateTime            @map("ends_at") @db.Timestamptz(3)
   status         WaitlistOfferStatus @default(pending)
   expiresAt      DateTime            @map("expires_at") @db.Timestamptz(3)
+  /// Quando o aviso saiu. Nulo: a pessoa não chegou a saber.
+  notifiedAt     DateTime?           @map("notified_at") @db.Timestamptz(3)
   createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -767,21 +775,23 @@ enum OutboxStatus {
 
 /// Intenção de fazer algo fora do banco, gravada na mesma transação da mudança.
 model OutboxEvent {
-  id          String       @id @default(uuid(7)) @db.Uuid
-  tenantId    String       @map("tenant_id") @db.Uuid
-  type        String
+  id            String       @id @default(uuid(7)) @db.Uuid
+  tenantId      String       @map("tenant_id") @db.Uuid
+  type          String
   /// Só IDs: quem processa busca os dados atuais.
-  payload     Json
+  payload       Json
   /// Impede que a mesma intenção seja registrada duas vezes.
-  dedupeKey   String       @map("dedupe_key")
-  status      OutboxStatus @default(pending)
-  attempts    Int          @default(0) @db.SmallInt
+  dedupeKey     String       @map("dedupe_key")
+  status        OutboxStatus @default(pending)
+  attempts      Int          @default(0) @db.SmallInt
   /// A partir de quando pode ser pego. Quem pega marca `processing` e empurra este prazo:
   /// se morrer no meio, o evento volta a ficar disponível sozinho.
-  availableAt DateTime     @default(now()) @map("available_at") @db.Timestamptz(3)
-  lastError   String?      @map("last_error")
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  processedAt DateTime?    @map("processed_at") @db.Timestamptz(3)
+  availableAt   DateTime     @default(now()) @map("available_at") @db.Timestamptz(3)
+  lastError     String?      @map("last_error")
+  /// Da requisição que originou o evento: liga o log do worker ao dela.
+  correlationId String?      @map("correlation_id")
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  processedAt   DateTime?    @map("processed_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

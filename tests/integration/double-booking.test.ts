@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { withTenant } from "@/server/platform/db";
-import { expectDatabaseError, PG, postgresCode } from "../support/database-errors";
+import { postgresErrorCode } from "@/server/platform/db/errors";
+import { expectDatabaseError, PG } from "../support/database-errors";
 import {
   addMinutes,
   adminDb,
@@ -8,6 +10,7 @@ import {
   createBusiness,
   type BusinessFixture,
 } from "../support/fixtures";
+import { untilBlocking } from "../support/locks";
 
 const THREE_PM = new Date("2027-03-01T18:00:00Z");
 
@@ -46,7 +49,7 @@ describe("anti-conflito da agenda", () => {
       const results = await bookAtOnce(10, addMinutes(THREE_PM, round * 60));
       const losers = results.filter((result) => result.status === "rejected");
       expect(losers).toHaveLength(9);
-      for (const { reason } of losers) refusals.add(postgresCode(reason));
+      for (const { reason } of losers) refusals.add(postgresErrorCode(reason));
     }
     expect(refusals).toEqual(new Set([PG.exclusionViolation]));
     expect(await countAppointments()).toBe(rounds);
@@ -74,6 +77,22 @@ describe("anti-conflito da agenda", () => {
     });
     await sameAgenda;
     expect(finished).toEqual(["agenda do colega", "mesma agenda"]);
+  });
+
+  it("trava várias agendas sempre na mesma ordem, seja qual for a do pedido", async () => {
+    const [first, last] = [randomUUID(), randomUUID()].sort();
+    let other: Promise<unknown> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT app.lock_agenda(${first}::uuid)`;
+      other = withTenant(
+        business.tenantId,
+        (db) => db.$executeRaw`SELECT app.lock_agendas(ARRAY[${last}, ${first}]::uuid[])`,
+      );
+      await untilBlocking(tx);
+      // Se quem espera já tivesse a segunda, aqui haveria um impasse.
+      await tx.$executeRaw`SELECT app.lock_agenda(${last}::uuid)`;
+    });
+    await other;
   });
 
   it.each([

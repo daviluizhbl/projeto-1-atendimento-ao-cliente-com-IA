@@ -27,6 +27,7 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 | `docker compose up -d --wait` | Sobe Postgres e Redis |
 | `npm run db:setup` | Aplica migrations, prepara o usuário do app e roda o seed |
 | `npm run dev` | App em http://localhost:3000 |
+| `npm run worker` | Processo que envia lembretes e cuida da lista de espera |
 | `npm run check` | Lint, formatação, tipos, sincronia do schema e testes: rode antes de todo commit |
 | `npm test` | Testes unitários e de integração |
 | `npm run test:unit` / `npm run test:integration` | Um grupo só |
@@ -42,8 +43,9 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 - `src/lib/`: funções puras usadas dos dois lados (tempo, formatação).
 - `src/server/platform/`: infraestrutura transversal (banco, HTTP, log, Redis, ambiente, erros).
 - `src/server/modules/<domínio>/`: regra de negócio. Não importa Next nem React, porque o worker também usa.
+- `src/worker/`: o outro processo. Só liga os eventos do outbox a quem os trata.
 - `prisma/`: schema, migrations e seed.
-- `tests/`: integração com Postgres e Redis reais. Teste unitário fica ao lado do arquivo testado.
+- `tests/`: integração com Postgres e Redis reais; `tests/worker/` tem banco próprio, porque a varredura pega eventos de todos os negócios. Teste unitário fica ao lado do arquivo testado.
 - `e2e/`: Playwright.
 
 O ESLint cobra essas fronteiras.
@@ -65,6 +67,14 @@ O ESLint cobra essas fronteiras.
 - **Tabela nova com dados de negócio** precisa de: `tenant_id`, `@@unique([tenantId, id])` se alguém for referenciá-la, FKs compostas com `tenant_id` e, na migration, `SELECT app.protect_tenant_table('<tabela>', '<privilégios>')`. `tests/integration/schema-guards.test.ts` falha se faltar.
 - **Regra de valor nova (CHECK)** precisa de um caso em `tests/integration/valid-values.test.ts`, que também falha se faltar.
 
+## Agenda e envios
+
+- **Quem lê a agenda para decidir chama `lockAgendas` antes de ler,** na mesma transação. Ler primeiro e travar depois decide com dado velho.
+- **Ordem das travas, sempre a mesma:** chave de idempotência, agendas, linhas (agendamento, cliente, espera). Fora dela, duas transações podem travar uma à outra.
+- **Mudança que libera horário chama `publishRelease`** na mesma transação, ou a lista de espera não fica sabendo.
+- **Todo envio nasce no outbox.** A mensagem é montada na hora de enviar, com os dados daquele momento. A exceção é o código por telefone, que não pode ficar gravado.
+- **Rota que cria exige `Idempotency-Key`** (`requestKey`) e grava por `runOnce`, na transação da mudança.
+
 ## Testes
 
 - Regra de banco se prova no Postgres real, não em mock.
@@ -75,6 +85,7 @@ O ESLint cobra essas fronteiras.
 ## Armadilhas conhecidas
 
 - **Fuso na conexão.** O adapter `pg` do Prisma troca o offset por `+00:00` sem converter. Se a sessão do banco não estiver em UTC, todo horário é gravado errado sem erro nenhum. `platform/db/connection.ts` força UTC: não remova.
+- **Índice parcial com enum.** O Prisma manda o valor como parâmetro (`CAST($1 AS "outbox_status")`), o Postgres não consegue ligá-lo ao `WHERE` do índice e lê a tabela inteira. Nesses casos, escreva a consulta em SQL com o valor literal, como em `outbox/due-events.ts`.
 - **Aviso `client.query() ... already executing`.** Vem do próprio Prisma ao carregar relações dentro de uma transação. É inofensivo com o `pg` 8, que está fixado.
 - **Prisma fixo na versão 7.** Não rode `npx prisma@latest`: o 8 é outro produto, com outra API (ver DECISIONS).
 - **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build, e ler o relógio logo depois do cookie grava erro no log: antes, `await io()` (de `next/cache`), como em `painel/current-principal.ts`.
