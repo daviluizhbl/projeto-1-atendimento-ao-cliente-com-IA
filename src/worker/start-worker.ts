@@ -1,0 +1,101 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { isNotConnectionError, Queue, Worker } from "bullmq";
+import { findDueEvents, type EventRef } from "@/server/modules/outbox/due-events";
+import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
+import { getEnv } from "@/server/platform/config/env";
+import { getLogger } from "@/server/platform/logging/logger";
+import { createConsumerRedis, createRedis } from "@/server/platform/redis";
+import { handlers } from "./handlers";
+
+const QUEUE = "outbox";
+/** Uma consulta barata por um índice só do que falta: um segundo a mais ninguém percebe. */
+const SWEEP_MS = 1_000;
+const BATCH = 100;
+const CONCURRENCY = 5;
+/** Sem notícia de quem pegou um job por este tempo, o BullMQ o devolve à fila. */
+const LOCK_MS = 30_000;
+
+export interface WorkerOptions extends Partial<Processing> {
+  sweepMs?: number;
+  lockMs?: number;
+}
+
+export interface RunningWorker {
+  /** Para de pegar trabalho novo e espera terminar o que já começou. */
+  stop(): Promise<void>;
+}
+
+/**
+ * Leva os eventos do outbox até quem os processa.
+ *
+ * O Postgres é a única fonte da verdade. A fila só distribui o trabalho entre os workers:
+ * perdê-la inteira não perde evento, porque a varredura seguinte a preenche de novo.
+ */
+export function startWorker(options: WorkerOptions = {}): RunningWorker {
+  const { sweepMs = SWEEP_MS, lockMs = LOCK_MS, ...overrides } = options;
+  const processing: Processing = { handlers, ...overrides };
+  const { REDIS_URL } = getEnv();
+  const producer = createRedis(REDIS_URL);
+  const consumer = createConsumerRedis(REDIS_URL);
+
+  const queue = new Queue<EventRef>(QUEUE, { connection: producer });
+  const worker = new Worker<EventRef>(QUEUE, ({ data }) => processEvent(data, processing), {
+    connection: consumer,
+    concurrency: CONCURRENCY,
+    lockDuration: lockMs,
+    stalledInterval: lockMs,
+    // Quem conta as tentativas é o outbox. Aqui, desistir de um job só atrasaria o evento.
+    maxStalledCount: Number.MAX_SAFE_INTEGER,
+  });
+  // Sem ouvinte de "error", uma queda do Redis encerraria o processo. Dela a própria conexão
+  // já dá notícia.
+  const warn = (error: Error) => {
+    if (isNotConnectionError(error)) getLogger().warn({ err: error }, "falha na fila");
+  };
+  queue.on("error", warn);
+  worker.on("error", warn);
+  worker.on("failed", (job, error) =>
+    getLogger().error({ eventId: job?.id, err: error }, "não foi possível processar o evento"),
+  );
+
+  const stopping = new AbortController();
+  const sweeping = sweep(queue, sweepMs, stopping.signal);
+  return {
+    async stop() {
+      stopping.abort();
+      // Sem o Redis, o BullMQ só fecharia quando ele voltasse. O que ficar no meio é retomado
+      // quando o prazo do evento vencer.
+      await worker.close(consumer.status !== "ready");
+      // Desconectar também liberta uma varredura que esteja esperando o Redis voltar.
+      producer.disconnect();
+      consumer.disconnect();
+      await sweeping;
+    },
+  };
+}
+
+async function sweep(queue: Queue<EventRef>, everyMs: number, signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    try {
+      await enqueueDueEvents(queue);
+    } catch (error) {
+      // Banco ou Redis fora: os eventos continuam no outbox, e a próxima volta tenta de novo.
+      if (!signal.aborted) getLogger().error({ err: error }, "varredura do outbox falhou");
+    }
+    await sleep(everyMs, undefined, { signal }).catch(() => undefined);
+  }
+}
+
+async function enqueueDueEvents(queue: Queue<EventRef>): Promise<void> {
+  const due = await findDueEvents(BATCH);
+  if (due.length === 0) return;
+  await queue.addBulk(
+    due.map((event) => ({
+      name: "event",
+      data: event,
+      // O ID do evento é o do job: enquanto ele estiver na fila, as próximas varreduras não o
+      // repetem. Ao terminar ele precisa sair dela, ou uma nova tentativa seria ignorada.
+      opts: { jobId: event.id, removeOnComplete: true, removeOnFail: true },
+    })),
+  );
+}

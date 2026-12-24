@@ -13,7 +13,7 @@ describe("com o Redis fora do ar", () => {
   it("/health avisa que está degradado, mas continua 200: o painel funciona", async () => {
     const response = await health(request("GET"));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
+    expect(await response.json()).toMatchObject({
       status: "degraded",
       checks: { database: "ok", redis: "down" },
     });

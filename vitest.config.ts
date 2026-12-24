@@ -17,6 +17,18 @@ export default defineConfig({
           testTimeout: 15_000,
         },
       },
+      {
+        extends: true,
+        test: {
+          name: "worker",
+          include: ["tests/worker/**/*.test.ts"],
+          globalSetup: "tests/support/global-setup.ts",
+          env: isolatedEnv("worker"),
+          // Cada teste sobe e derruba workers, que disputam o mesmo banco e a mesma fila.
+          fileParallelism: false,
+          testTimeout: 40_000,
+        },
+      },
     ],
   },
 });
