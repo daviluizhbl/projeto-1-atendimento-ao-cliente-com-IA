@@ -59,9 +59,7 @@ export async function sendMessage(
   resolveProvider: ProviderFor = providerFor,
 ): Promise<void> {
   const signal = AbortSignal.timeout(SEND_LIMIT_MS);
-  const { externalId } = await resolveProvider(kind).send({ to, idempotencyKey, content }, signal);
-  getLogger().info(
-    { provider: kind, kind: content.kind, idempotencyKey, externalId },
-    "mensagem enviada",
-  );
+  await resolveProvider(kind).send({ to, idempotencyKey, content }, signal);
+  // Sem o ID que o provedor devolveu: o da Meta traz o telefone do cliente, codificado.
+  getLogger().info({ provider: kind, kind: content.kind, idempotencyKey }, "mensagem enviada");
 }

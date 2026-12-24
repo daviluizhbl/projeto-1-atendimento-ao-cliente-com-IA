@@ -220,18 +220,19 @@ describe("acesso fora do combinado", () => {
   );
 
   it("withSystem sabe quais eventos do outbox pegar, mas não lê o conteúdo nem os altera", async () => {
-    const events = await withSystem((db) =>
-      db.outboxEvent.findMany({ select: { id: true, tenantId: true, status: true } }),
+    const events = await withSystem(
+      (db) => db.$queryRaw<{ tenantId: string }[]>`
+        SELECT id, tenant_id AS "tenantId", status, available_at FROM outbox_events`,
     );
     const owners = new Set(events.map(({ tenantId }) => tenantId));
     expect(owners.has(mine.tenantId) && owners.has(other.tenantId)).toBe(true);
 
     await expectDatabaseError(
-      withSystem((db) => db.outboxEvent.findMany({ select: { payload: true } })),
+      withSystem((db) => db.$queryRaw`SELECT payload FROM outbox_events`),
       PG.permissionDenied,
     );
     await expectDatabaseError(
-      withSystem((db) => db.outboxEvent.updateMany({ data: { status: "done" } })),
+      withSystem((db) => db.$queryRaw`UPDATE outbox_events SET status = 'done'`),
       PG.permissionDenied,
     );
   });

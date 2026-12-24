@@ -5,10 +5,13 @@ import { getPrisma } from "./client";
 /** Tudo o que pertence a um negócio. Sessão fica de fora: só o login mexe nela. */
 export type TenantDb = Omit<Prisma.TransactionClient, "session">;
 
-/** O que se pode consultar antes de saber qual é o negócio. Do outbox, só qual evento pegar. */
+/**
+ * O que se pode consultar antes de saber qual é o negócio. O SQL é para a varredura do outbox,
+ * e nem com ele se vai além do que o papel agendaia_system pode ler.
+ */
 export type SystemDb = Pick<
   Prisma.TransactionClient,
-  "tenant" | "user" | "membership" | "session" | "outboxEvent"
+  "tenant" | "user" | "membership" | "session" | "$queryRaw"
 >;
 
 /**
