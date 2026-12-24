@@ -613,8 +613,13 @@ describe("limite de requisições do link", () => {
         ip: from,
         ...(method === "POST" && { body: { code: "recusado" } }),
       });
-    const answers = await Promise.all(Array.from({ length: points }, () => attempt(ip)));
-    expect(new Set(answers.map(({ status }) => status))).toEqual(new Set([usual]));
+    // Em levas: todas de uma vez disputariam as conexões com o banco, e o assunto aqui é outro.
+    const statuses = new Set<number>();
+    for (let sent = 0; sent < points; sent += 10) {
+      const wave = Array.from({ length: Math.min(10, points - sent) }, () => attempt(ip));
+      for (const { status } of await Promise.all(wave)) statuses.add(status);
+    }
+    expect(statuses).toEqual(new Set([usual]));
 
     const refused = await attempt(ip);
     expect(refused).toMatchObject({ status: 429, body: { error: { code: "rate_limited" } } });

@@ -230,14 +230,17 @@ describe("worker morto no meio", () => {
   it("várias vezes seguidas, em pontos quaisquer: tudo sai, e nada sai em dobro", async () => {
     const count = 80;
     const tenantId = await createDueReminders(count);
+    const interrupted = () =>
+      adminDb.outboxEvent.count({ where: { tenantId, status: "processing" } });
     for (const survivesMs of [60, 130, 210, 340]) {
       const victim = await spawnWorker({ sendMs: 40 });
       await sleep(survivesMs);
+      // Em uma máquina ocupada, o tempo acima pode não dar nem para ele começar.
+      await vi.waitFor(async () => expect(await interrupted()).toBeGreaterThan(0), TIMEOUT);
       await kill(victim);
     }
     // Só vale se alguém morreu mesmo com trabalho na mão e ainda havia o que fazer.
-    const interrupted = { tenantId, status: "processing" as const };
-    expect(await adminDb.outboxEvent.count({ where: interrupted })).toBeGreaterThan(0);
+    expect(await interrupted()).toBeGreaterThan(0);
 
     await spawnWorker();
     await waitUntilDone(tenantId);

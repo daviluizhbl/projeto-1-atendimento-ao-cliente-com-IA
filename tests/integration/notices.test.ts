@@ -290,7 +290,7 @@ describe("oferta da lista de espera", () => {
 
     const failed = { id: "wamid.1", status: "failed", key: message?.idempotencyKey, code: 131026 };
     await deliver(statusWebhook(channel.externalId, failed));
-    await processEvents(tenantId, new Date(Math.max(Date.now(), NOW.getTime()) + 1000));
+    await processEvents(tenantId, addMinutes(NOW, 1));
     expect(await offer()).toMatchObject({ notifiedAt: null });
     expect(await entry()).toMatchObject({ status: "cancelled" });
     expect(await historyOf(tenantId)).toMatchObject([
@@ -331,7 +331,7 @@ describe("aviso de entrega", () => {
     const { tenantId, report, messageNow } = await createSent();
     await report({ status: "failed", code: 131047 });
     await report({ status: "failed", code: 131047 });
-    await processEvents(tenantId, new Date(Math.max(Date.now(), NOW.getTime()) + 1000));
+    await processEvents(tenantId, addMinutes(NOW, 1));
     expect(await messageNow()).toMatchObject({ status: "failed", errorCode: "meta_131047" });
     expect(
       await adminDb.outboxEvent.findMany({ where: { tenantId, type: "delivery.failed" } }),

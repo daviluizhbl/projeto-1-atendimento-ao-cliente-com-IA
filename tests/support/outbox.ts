@@ -22,6 +22,11 @@ export function recordingProvider() {
 
 /** O mesmo critério de `findDueEvents`, mas para um negócio só. */
 async function dueEvents(tenantId: string, now: Date) {
+  // "Assim que puder" é gravado com o relógio de verdade, que um dia passa o destes testes.
+  await adminDb.$executeRaw`
+    UPDATE outbox_events SET available_at = ${now}::timestamptz
+    WHERE tenant_id = ${tenantId}::uuid AND available_at = created_at
+      AND available_at > ${now}::timestamptz`;
   const unfinished = await adminDb.outboxEvent.findMany({
     where: { tenantId, status: { in: ["pending", "processing"] } },
     orderBy: { sequence: "asc" },

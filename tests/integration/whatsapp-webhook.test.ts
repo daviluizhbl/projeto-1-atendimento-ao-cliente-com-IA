@@ -17,8 +17,12 @@ import { inboundWebhook } from "../support/whatsapp";
 /** Do jeito que a Meta manda: só números. */
 const digits = (phone: string): string => phone.slice(1);
 
+/** A Meta só informa os segundos: no mesmo segundo, vale a ordem de chegada. */
 const storedMessages = (tenantId: string) =>
-  adminDb.message.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });
+  adminDb.message.findMany({
+    where: { tenantId },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
 
 const storedConversations = (tenantId: string) =>
   adminDb.conversation.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } });
