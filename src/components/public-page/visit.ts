@@ -4,11 +4,10 @@ import { useRouter } from "next/navigation";
 import type { Failure } from "@/components/api/call-api";
 import { useRequest } from "@/components/api/use-request";
 
-/** "Não é você?": encerra a visita, e quem pegar o aparelho depois começa do zero. */
-export function useLeave(slug: string, onDone?: () => void) {
+/** "Não é você?": encerra a visita. `onDone` tira da tela o que era de quem estava antes. */
+export function useLeave(slug: string, onDone: () => void) {
   const { send, problem } = useRequest();
-  const leave = () =>
-    send({ method: "DELETE", url: `/api/public/${slug}/visit`, onDone: () => onDone?.() });
+  const leave = () => send({ method: "DELETE", url: `/api/public/${slug}/visit`, onDone });
   return { leave, problem };
 }
 

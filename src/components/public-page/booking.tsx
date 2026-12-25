@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import * as z from "zod/mini";
 import type { Failure } from "@/components/api/call-api";
@@ -17,7 +16,7 @@ import { changeRules } from "./change-rules";
 import { CallInstead, PhoneCheck } from "./phone-check";
 import type { PublicService, PublicSetup } from "./setup";
 import { Slip, type SlipLine } from "./slip";
-import { useLeave } from "./visit";
+import { useLeave, useVisitCheck } from "./visit";
 
 const booked = z.object({
   appointment: z.object({
@@ -353,18 +352,16 @@ function ConfirmForm({
 }: ConfirmFormProps) {
   const { slug, business } = setup;
   const { service, professionalId, startsAt } = wish;
-  const router = useRouter();
+  const isVisitOver = useVisitCheck();
   const request = useRequest();
   /** Verdadeiro se a pessoa volta a outra pergunta: aí o recado aparece lá. */
-  const handle = ({ code, message }: Failure): boolean => {
-    if (code === "slot_unavailable") {
-      onTaken(`${message} Escolha outro.`);
+  const handle = (failure: Failure): boolean => {
+    if (isVisitOver(failure)) {
+      onVisitOver();
       return true;
     }
-    // O preço novo aparece na ficha, e o celular volta a ser pedido.
-    if (code === "price_changed" || code === "phone_verification_required") router.refresh();
-    if (code !== "phone_verification_required") return false;
-    onVisitOver();
+    if (failure.code !== "slot_unavailable") return false;
+    onTaken(`${failure.message} Escolha outro.`);
     return true;
   };
   return (

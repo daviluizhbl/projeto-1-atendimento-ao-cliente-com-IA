@@ -14,6 +14,8 @@ export interface Failure {
   fields: Partial<Record<string, string>>;
   /** O erro inteiro, para quem precisa de mais, como os horários alternativos. */
   details: unknown;
+  /** Algo mudou desde que a página foi aberta: o que está na tela já não vale. */
+  isConflict: boolean;
 }
 
 export type Answer<Data> = { data: Data; failure?: never } | { data?: never; failure: Failure };
@@ -95,6 +97,7 @@ function describeFailure(response: Response, content: unknown): Failure {
       Object.entries(fields).flatMap(([name, [problem]]) => (problem ? [[name, problem]] : [])),
     ),
     details,
+    isConflict: response.status === 409,
   };
 }
 
@@ -111,4 +114,5 @@ const local = (code: string, message: string): Failure => ({
   message,
   fields: {},
   details: null,
+  isConflict: false,
 });

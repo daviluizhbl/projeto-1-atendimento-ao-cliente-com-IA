@@ -47,14 +47,14 @@ function Dialog({ title, onClose, children, className }: DialogProps) {
         className,
       )}
     >
-      <header className="sticky top-0 z-10 flex items-center gap-3 border-b bg-background py-2 pr-2 pl-5">
+      <div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-background py-2 pr-2 pl-5">
         <h2 id={titleId} className="min-w-0 flex-1 text-lg font-bold text-balance">
           {title}
         </h2>
         <Button variant="ghost" size="icon" aria-label="Fechar" onClick={onClose}>
           <X size={20} />
         </Button>
-      </header>
+      </div>
       <div className="px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">{children}</div>
     </dialog>
   );

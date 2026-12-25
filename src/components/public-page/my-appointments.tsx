@@ -37,7 +37,8 @@ export function MyAppointments({
   ...setup
 }: PublicSetup & { appointments: MyAppointment[] }) {
   const { slug, business, visitorPhone } = setup;
-  const { leave, problem } = useLeave(slug);
+  // Recarrega: a página de marcar, que a aba guarda, pode ter o nome e as escolhas da pessoa.
+  const { leave, problem } = useLeave(slug, () => window.location.reload());
   const [open, setOpen] = useState<{ id: string; action: Action } | null>(null);
   const chosen = appointments.find(({ id }) => id === open?.id);
   const close = () => setOpen(null);

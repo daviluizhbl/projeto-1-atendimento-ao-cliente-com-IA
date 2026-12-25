@@ -15,7 +15,7 @@ export interface Problem {
 
 interface Change<Data> extends ApiRequest {
   schema?: z.ZodMiniType<Data>;
-  /** Roda junto com a página já atualizada. */
+  /** Roda junto com a página, que se atualiza. */
   onDone?: (data: Data) => void;
   /** Para o que a tela sabe resolver melhor que uma mensagem. Verdadeiro: não mostra erro. */
   onFailure?: (failure: Failure) => boolean;
@@ -49,6 +49,8 @@ export function useRequest({ refreshes = true }: { refreshes?: boolean } = {}) {
         startTransition(() => {
           if (answer.failure) {
             const { failure } = answer;
+            // O estado de agora chega junto com o recado.
+            if (refreshes && failure.isConflict) router.refresh();
             const isHandled = onFailure?.(failure) ?? false;
             setProblem((last) =>
               isHandled ? null : { failure, attempt: (last?.attempt ?? 0) + 1 },
@@ -68,7 +70,13 @@ export function useRequest({ refreshes = true }: { refreshes?: boolean } = {}) {
 
   /** O que a tela percebe sem perguntar ao servidor, no mesmo lugar dos erros dele. */
   const refuse = useCallback((fields: Failure["fields"]) => {
-    const failure = { code: "incomplete", message: INCOMPLETE, fields, details: null };
+    const failure = {
+      code: "incomplete",
+      message: INCOMPLETE,
+      fields,
+      details: null,
+      isConflict: false,
+    };
     setProblem((last) => ({ failure, attempt: (last?.attempt ?? 0) + 1 }));
   }, []);
   const forget = useCallback(() => setProblem(null), []);

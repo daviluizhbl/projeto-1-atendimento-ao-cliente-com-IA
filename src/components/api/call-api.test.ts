@@ -41,6 +41,7 @@ describe("callApi", () => {
       code: "x",
       message: "Não deu.",
       fields: { name: "Informe." },
+      isConflict: false,
     });
   });
 
@@ -51,6 +52,7 @@ describe("callApi", () => {
     expect(alternativesIn(failure?.details)).toEqual([
       { startsAt: new Date("2027-03-01T12:00:00Z"), professionalIds: ["p"] },
     ]);
+    expect(failure?.isConflict).toBe(true);
     expect(alternativesIn(null)).toEqual([]);
   });
 
