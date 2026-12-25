@@ -20,15 +20,13 @@ import {
   ConversationStatus,
 } from "@/generated/prisma/enums";
 import { localDate } from "@/lib/time";
-import { requirePermission, type Principal } from "@/server/modules/auth/principal";
+import type { Principal } from "@/server/modules/auth/principal";
 import { listConversations, readConversation } from "@/server/modules/conversations/inbox";
-import { NotFoundError } from "@/server/platform/errors";
 import { loadAgendaSetup } from "../agenda-setup";
-import { currentPrincipal } from "../current-principal";
+import { principalWith } from "../current-principal";
+import { orNotFound, type SearchParams } from "../page-params";
 
 export const metadata: Metadata = { title: "Atendimentos" };
-
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 const MAX_PAGES = 20;
 
@@ -50,8 +48,7 @@ export default function InboxPage({ searchParams }: { searchParams: SearchParams
 
 /** Lista e conversa lado a lado; no celular, uma de cada vez. */
 async function Inbox({ searchParams }: { searchParams: SearchParams }) {
-  const principal = await currentPrincipal();
-  requirePermission(principal, "inbox.manage");
+  const principal = await principalWith("inbox.manage");
   const place = readPlace(await searchParams);
   const { conversationId } = place;
   const now = new Date();
@@ -193,10 +190,7 @@ async function OpenConversation({
   now,
 }: InboxProps & { conversationId: string }) {
   const { tenantId, membershipId, tenant } = principal;
-  const conversation = await readConversation(tenantId, conversationId).catch((error: unknown) => {
-    if (error instanceof NotFoundError) notFound();
-    throw error;
-  });
+  const conversation = await orNotFound(readConversation(tenantId, conversationId));
   const { setup } = await loadAgendaSetup(principal, localDate(now, tenant.timezone));
   return (
     <AgendaActions setup={setup}>

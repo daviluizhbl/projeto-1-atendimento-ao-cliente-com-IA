@@ -15,10 +15,9 @@ import { loadBoard } from "@/server/modules/scheduling/board";
 import { date, id } from "@/server/platform/http/fields";
 import { loadAgendaSetup } from "../agenda-setup";
 import { currentPrincipal } from "../current-principal";
+import type { SearchParams } from "../page-params";
 
 export const metadata: Metadata = { title: "Agenda" };
-
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default function AgendaPage({ searchParams }: { searchParams: SearchParams }) {
   return (

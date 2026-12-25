@@ -1,8 +1,9 @@
 import "server-only";
 import { io } from "next/cache";
 import { cookies } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
+import type { Permission } from "@/server/modules/auth/permissions";
 import type { Principal } from "@/server/modules/auth/principal";
 import { sessionCookieName } from "@/server/modules/auth/session-cookie";
 import { findPrincipal } from "@/server/modules/auth/sessions";
@@ -19,3 +20,9 @@ export const currentPrincipal = cache(async (): Promise<Principal> => {
   const principal = token ? await findPrincipal(token) : null;
   return principal ?? redirect("/login");
 });
+
+/** Quem está logado, se a página for para ele. Para os outros, ela não existe. */
+export async function principalWith(permission: Permission): Promise<Principal> {
+  const principal = await currentPrincipal();
+  return principal.permissions.has(permission) ? principal : notFound();
+}

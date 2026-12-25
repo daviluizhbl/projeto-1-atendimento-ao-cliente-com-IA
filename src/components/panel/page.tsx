@@ -2,6 +2,7 @@ import { cn } from "cn";
 import { ChevronLeft } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
+import { useId } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 
 /** A mesma largura na barra do topo, no menu e no conteúdo. */
@@ -79,6 +80,33 @@ export function PanelPageSkeleton({ rows = 6 }: { rows?: number }) {
           </div>
         ))}
       </div>
+    </section>
+  );
+}
+
+interface SectionProps {
+  title: string;
+  detail?: React.ReactNode;
+  /** O que se faz com o que está na seção: fica ao lado do título. */
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+/** Um assunto dentro da página. */
+export function Section({ title, detail, actions, children }: SectionProps) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="mt-10 first:mt-0">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0">
+          <h2 id={id} className="text-lg font-bold text-balance">
+            {title}
+          </h2>
+          {detail && <p className="max-w-prose text-pretty text-muted-foreground">{detail}</p>}
+        </div>
+        {actions}
+      </div>
+      <div className="mt-4">{children}</div>
     </section>
   );
 }

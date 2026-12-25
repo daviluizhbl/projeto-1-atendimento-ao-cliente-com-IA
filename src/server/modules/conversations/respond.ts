@@ -17,6 +17,7 @@ import {
   type Offered,
   type Tell,
 } from "./answers";
+import { defaultMessages } from "./default-messages";
 import { findFacts, readFacts, tell, type Fact } from "./facts";
 import { advance, isRefusal, menu, type Desk, type Reply } from "./flow";
 import type { Handoff } from "./handoff";
@@ -80,7 +81,9 @@ export async function respond(
     const confirmation = preference && (await setPreference(db, turn, preference));
     const parts = [
       !isOver && !isOverLimit(turn) && confirmation,
-      outcome.text !== null && (outcome.greets || isFirstContact) && greetingOf(turn),
+      outcome.text !== null &&
+        (outcome.greets || isFirstContact) &&
+        messageOf(turn, "greetingMessage"),
       outcome.text,
     ].filter(Boolean);
     await conclude(db, { ...outcome, text: parts.length > 0 ? parts.join("\n\n") : null });
@@ -93,9 +96,11 @@ export async function respond(
   };
 }
 
-const greetingOf = ({ settings, catalog }: Turn): string =>
-  settings.greetingMessage ??
-  `Olá! Aqui é o atendimento automático de ${catalog.business.name}. Meu nome é ${settings.assistantName}.`;
+type Message = keyof ReturnType<typeof defaultMessages>;
+
+/** O texto que o negócio escreveu ou, na falta dele, o do sistema. */
+const messageOf = ({ settings, catalog }: Turn, message: Message): string =>
+  settings[message] ?? defaultMessages(catalog.business.name, settings.assistantName)[message];
 
 async function setPreference(
   db: TenantDb,
@@ -293,16 +298,15 @@ const resume = async (turn: Turn, intro: string): Promise<Reply> =>
   introduce(intro, (await reopen(turn)) ?? menu(HOW));
 
 async function miss(turn: Turn, intro?: string, insight?: Partial<Handoff>): Promise<Outcome> {
-  const { conversation, settings } = turn;
-  if (conversation.consecutiveMisses + 1 >= MAX_MISSES) {
+  if (turn.conversation.consecutiveMisses + 1 >= MAX_MISSES) {
     return handOff(turn, { ...insight, reason: "not_understood" });
   }
-  const sorry = intro ?? settings.fallbackMessage ?? "Desculpe, não entendi.";
+  const sorry = intro ?? messageOf(turn, "fallbackMessage");
   return { ...(await resume(turn, sorry)), missed: true };
 }
 
-const handOff = ({ settings }: Turn, handoff: Handoff): Outcome => ({
-  text: `${settings.handoffMessage ?? "Vou chamar alguém da equipe para continuar por aqui."}\n\nPara voltar ao atendimento automático, responda MENU.`,
+const handOff = (turn: Turn, handoff: Handoff): Outcome => ({
+  text: `${messageOf(turn, "handoffMessage")}\n\nPara voltar ao atendimento automático, responda MENU.`,
   next: {},
   handoff,
 });

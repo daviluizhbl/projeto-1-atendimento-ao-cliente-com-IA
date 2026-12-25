@@ -17,6 +17,17 @@ export function useFieldProblem(name: string | undefined) {
   };
 }
 
+/** O erro de uma lista inteira, que não é de um campo só. */
+export function FieldProblem({ name }: { name: string }) {
+  const { error, attempt } = useFieldProblem(name);
+  if (!error) return null;
+  return (
+    <p key={attempt} role="alert" className="text-destructive">
+      {error}
+    </p>
+  );
+}
+
 interface FormProps extends Omit<React.ComponentProps<"form">, "onSubmit"> {
   request: Pick<Request, "problem">;
   onSubmit: (form: FormData) => void;

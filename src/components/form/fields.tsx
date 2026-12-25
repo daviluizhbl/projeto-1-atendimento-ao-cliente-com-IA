@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useFieldProblem } from "./form";
 
-interface FieldFrame {
+export interface FieldFrame {
   label: string;
   name?: string;
   /** Uma linha, para o que o nome do campo não explica. */
