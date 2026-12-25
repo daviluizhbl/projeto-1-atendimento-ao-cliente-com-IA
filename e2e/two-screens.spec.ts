@@ -63,7 +63,7 @@ test("regras e silêncio são de telas diferentes, e uma não desfaz a outra", a
   await other.goto("/painel/configuracoes/regras");
   await other.getByLabel("Para cancelar sozinho, avisar com", { exact: true }).fill("5");
   await other
-    .getByLabel("Unidade de para cancelar sozinho, avisar com")
+    .getByLabel("Para cancelar sozinho, avisar com, unidade")
     .selectOption({ label: "horas" });
   await save(other, "Salvar regras", "Regras salvas.");
 
@@ -75,7 +75,7 @@ test("regras e silêncio são de telas diferentes, e uma não desfaz a outra", a
   await expect(other.getByLabel("Para cancelar sozinho, avisar com", { exact: true })).toHaveValue(
     "5",
   );
-  await expect(other.getByLabel("Unidade de para cancelar sozinho, avisar com")).toHaveValue("60");
+  await expect(other.getByLabel("Para cancelar sozinho, avisar com, unidade")).toHaveValue("60");
 });
 
 test("voltar a um cadastro mostra como ele está, sem o que mudou por fora nem o que não se salvou", async ({

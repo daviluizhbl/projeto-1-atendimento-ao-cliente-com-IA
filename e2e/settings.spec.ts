@@ -200,7 +200,7 @@ test("regras, lembretes e robô continuam como foram salvos", async ({ page }) =
   await page.getByLabel("Os horários começam a cada").selectOption("30 min");
   await page.getByLabel("Para cancelar sozinho, avisar com", { exact: true }).fill("3");
   await page
-    .getByLabel("Unidade de para cancelar sozinho, avisar com")
+    .getByLabel("Para cancelar sozinho, avisar com, unidade")
     .selectOption({ label: "horas" });
   await button(page, "Salvar regras").click();
   await expect(notice(page, "Regras salvas.")).toBeVisible();
@@ -209,17 +209,17 @@ test("regras, lembretes e robô continuam como foram salvos", async ({ page }) =
   await expect(page.getByLabel("Para cancelar sozinho, avisar com", { exact: true })).toHaveValue(
     "3",
   );
-  await expect(page.getByLabel("Unidade de para cancelar sozinho, avisar com")).toHaveValue(HOURS);
+  await expect(page.getByLabel("Para cancelar sozinho, avisar com, unidade")).toHaveValue(HOURS);
 
   await page.goto("/painel/configuracoes/mensagens");
   await button(page, "Outro lembrete").click();
   await page.getByLabel("Quanto antes", { exact: true }).last().fill("2");
-  await page.getByLabel("Unidade de quanto antes").last().selectOption({ label: "horas" });
+  await page.getByLabel("Quanto antes, unidade").last().selectOption({ label: "horas" });
   await button(page, "Salvar lembretes").click();
   await expect(notice(page, "Lembretes salvos.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Quanto antes", { exact: true })).toHaveValue("2");
-  await expect(page.getByLabel("Unidade de quanto antes")).toHaveValue(HOURS);
+  await expect(page.getByLabel("Quanto antes, unidade")).toHaveValue(HOURS);
 
   await page.goto("/painel/configuracoes/robo");
   await page.getByLabel("Nome do assistente").fill("Nina");

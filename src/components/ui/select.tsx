@@ -4,10 +4,10 @@ import { ChevronDown } from "lucide-react";
 /** O do próprio navegador: no celular ele abre a roda de escolha que a pessoa já conhece. */
 function Select({ className, children, ...props }: React.ComponentProps<"select">) {
   return (
-    <span className={cn("relative block", className)}>
+    <span className={cn("relative block h-12", className)}>
       <select
         data-slot="select"
-        className="h-12 w-full min-w-0 cursor-pointer appearance-none truncate rounded-md border border-input bg-background pr-10 pl-3 text-base transition-colors hover:border-foreground focus-visible:-outline-offset-1 aria-invalid:border-destructive aria-invalid:outline-destructive"
+        className="size-full min-w-0 cursor-pointer appearance-none truncate rounded-md border border-input bg-background pr-10 pl-3 text-base transition-colors hover:border-foreground focus-visible:-outline-offset-1 aria-invalid:border-destructive aria-invalid:outline-destructive"
         {...props}
       >
         {children}

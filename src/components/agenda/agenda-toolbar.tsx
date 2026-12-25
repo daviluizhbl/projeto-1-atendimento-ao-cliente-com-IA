@@ -108,7 +108,7 @@ export function AgendaToolbar({ place, today, professionals }: AgendaToolbarProp
       {professionals.length > 1 && (
         <Select
           aria-label="Profissional"
-          className="min-w-44 max-sm:flex-1"
+          className="h-11 min-w-44 max-sm:flex-1"
           value={professionalId ?? ""}
           onChange={({ target }) => go({ professionalId: target.value || undefined })}
         >

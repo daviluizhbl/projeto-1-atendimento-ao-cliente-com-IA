@@ -40,7 +40,7 @@ export function DurationField({ label, name, defaultValue, ...frame }: DurationF
           />
           <Select
             name={name + UNIT_SUFFIX}
-            aria-label={`Unidade de ${label.toLowerCase()}`}
+            aria-label={`${label}, unidade`}
             defaultValue={unit}
             {...savedText({ defaultValue: unit })}
             className="w-36"
