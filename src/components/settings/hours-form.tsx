@@ -12,7 +12,7 @@ import {
   withoutLabel,
   type WeekInterval,
 } from "@/components/form/week-editor";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 
 const saved = z.object({ affected });
 

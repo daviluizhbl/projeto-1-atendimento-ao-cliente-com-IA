@@ -35,6 +35,9 @@ export const affected = z.array(agendaItem);
 export const opening = z.object({ startsAt: instant, professionalIds: z.array(z.string()) });
 export type Opening = z.infer<typeof opening>;
 
+/** A resposta de quem procura horários livres. */
+export const openingsAnswer = z.object({ openings: z.array(opening) });
+
 const alternatives = z.object({ alternatives: z.array(opening) });
 
 /** Os horários que o erro "já ocupado" sugere no lugar. */

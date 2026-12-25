@@ -3,7 +3,7 @@
 import { cn } from "cn";
 import { useRequest } from "@/components/api/use-request";
 import { FailureNotice } from "@/components/form/form";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { PendingButton } from "@/components/pending-button";
 import type { MessagingProviderKind } from "@/generated/prisma/enums";
 import { formatPhone } from "@/lib/format";

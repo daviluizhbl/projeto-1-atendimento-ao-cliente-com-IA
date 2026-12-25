@@ -68,7 +68,8 @@ describe("com o Redis fora do ar", () => {
       body: { code },
     });
     const visit = confirmed.headers.get("set-cookie")?.split(";")[0];
-    const booking = { params, cookie: visit, body: wish("11:00") };
+    const body = { ...wish("11:00"), expectedPriceCents: service.priceCents };
+    const booking = { params, cookie: visit, body };
     expect((await call(publicBook, "POST", booking)).status).toBe(201);
     expect(performance.now() - startedAt).toBeLessThan(5_000);
     expect(await adminDb.appointment.count({ where: { tenantId } })).toBe(2);

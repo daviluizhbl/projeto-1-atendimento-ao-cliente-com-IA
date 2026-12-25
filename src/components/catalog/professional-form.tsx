@@ -9,7 +9,7 @@ import { useRequest } from "@/components/api/use-request";
 import { CheckField, FieldGroup, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 
 interface ProfessionalFormProps {
   /** Nulo: um profissional novo. */

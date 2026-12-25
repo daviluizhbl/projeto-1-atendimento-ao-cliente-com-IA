@@ -8,7 +8,7 @@ import { useRequest } from "@/components/api/use-request";
 import { SelectField, TextAreaField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { formatPhone } from "@/lib/format";
 
 interface ProfileFormProps {

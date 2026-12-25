@@ -1,17 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import * as z from "zod/mini";
 import type { Failure } from "@/components/api/call-api";
-import { alternativesIn, opening, type Opening } from "@/components/api/schemas";
+import { alternativesIn, openingsAnswer, type Opening } from "@/components/api/schemas";
 import { useApiData } from "@/components/api/use-api-data";
 import { TextField } from "@/components/form/fields";
 import { formatMinute } from "@/lib/format";
 import { parseMinute } from "@/lib/parse";
 import { instantAt, localDate, minuteOfDay } from "@/lib/time";
 import { TimeChoice } from "./time-choice";
-
-const openingsSchema = z.object({ openings: z.array(opening) });
 
 /** O dia e a hora como estão nos campos. */
 export interface SlotDraft {
@@ -64,7 +61,7 @@ export function SlotFields({
 }: SlotFieldsProps) {
   const { date, time } = value;
   const url = date === "" ? null : openingsUrl({ from: date, to: date });
-  const { data, failure, isLoading, retry } = useApiData(url, openingsSchema);
+  const { data, failure, isLoading, retry } = useApiData(url, openingsAnswer);
   const chosen = instantOf(value, timezone)?.toISOString() ?? null;
   const pick = (startsAt: Date) => onChange(draftOf(startsAt, timezone));
 

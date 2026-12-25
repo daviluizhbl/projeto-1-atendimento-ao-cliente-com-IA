@@ -82,6 +82,7 @@ export type BookableBusiness = Awaited<ReturnType<typeof createBookableBusiness>
 export async function createBookableBusiness() {
   const slug = `e2e-${randomUUID()}`;
   const owner = `${slug}@agendaia.test`;
+  const priceCents = 50_00;
   const [tenantId, serviceId] = await withDatabase(async (prisma) => {
     const { id: tenantId } = await prisma.tenant.create({
       data: {
@@ -96,7 +97,7 @@ export async function createBookableBusiness() {
       data: { tenantId, name: "Rita" },
     });
     const { id: serviceId } = await prisma.service.create({
-      data: { tenantId, name: "Corte", durationMinutes: 30, priceCents: 50_00 },
+      data: { tenantId, name: "Corte", durationMinutes: 30, priceCents },
     });
     await prisma.professionalService.create({ data: { tenantId, professionalId, serviceId } });
     const everyDay = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
@@ -112,7 +113,7 @@ export async function createBookableBusiness() {
     await createAccount(prisma, tenantId, owner, "owner");
     return [tenantId, serviceId] as const;
   });
-  return { slug, owner, tenantId, serviceId };
+  return { slug, owner, tenantId, serviceId, priceCents };
 }
 
 /** Códigos que "chegaram" a telefones novos. O de verdade só sai na mensagem, nunca na API. */

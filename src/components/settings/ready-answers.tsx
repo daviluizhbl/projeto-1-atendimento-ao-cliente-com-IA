@@ -6,7 +6,7 @@ import { useRequest } from "@/components/api/use-request";
 import { TextAreaField, TextField } from "@/components/form/fields";
 import { FailureNotice, Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { EmptyState } from "@/components/panel/page";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";

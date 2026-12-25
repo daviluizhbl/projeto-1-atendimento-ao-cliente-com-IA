@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useRequest } from "@/components/api/use-request";
 import { SelectField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { Dialog } from "@/components/ui/dialog";
 import { formatDayAndTime, formatDuration, formatPrice } from "@/lib/format";
 import { CustomerField, customerFieldsOf, NO_CUSTOMER, type CustomerDraft } from "./customer-field";

@@ -5,7 +5,7 @@ import { CheckField, FieldGroup, TextAreaField, TextField } from "@/components/f
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf, wholeOf } from "@/components/form/read";
 import { CATEGORY_LABELS } from "@/components/inbox/labels";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { ConversationCategory } from "@/generated/prisma/enums";
 
 interface AiSettings {

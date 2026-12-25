@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRequest } from "@/components/api/use-request";
 import { FailureNotice } from "@/components/form/form";
 import { inboxLink } from "@/components/inbox/inbox-place";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { PendingButton } from "@/components/pending-button";
 import { formatDayAndTime } from "@/lib/format";
 

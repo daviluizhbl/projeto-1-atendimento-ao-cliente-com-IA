@@ -25,7 +25,7 @@ export interface BookingRules {
   now: Date;
 }
 
-/** Um horário livre e quem pode atender nele. */
+/** Um horário livre e quem pode atender nele. O primeiro é quem `chooseHost` escolheria. */
 export interface Opening {
   startsAt: Date;
   professionalIds: string[];
@@ -37,15 +37,23 @@ export function listOpenings(
   rules: BookingRules,
   span: DateSpan,
 ): Opening[] {
-  const hostsByStart = new Map<number, string[]>();
+  const hostsByStart = new Map<number, Set<string>>();
   for (const agenda of agendas) {
     for (const start of startsIn(agenda, rules, span)) {
-      hostsByStart.set(start, [...(hostsByStart.get(start) ?? []), agenda.professionalId]);
+      const hosts = hostsByStart.get(start) ?? new Set();
+      hostsByStart.set(start, hosts.add(agenda.professionalId));
     }
   }
+  const orderOn = new Map<string, string[]>();
   return [...hostsByStart]
     .sort(([a], [b]) => a - b)
-    .map(([start, professionalIds]) => ({ startsAt: new Date(start), professionalIds }));
+    .map(([start, hosts]) => {
+      const startsAt = new Date(start);
+      const date = localDate(startsAt, rules.business.timezone);
+      const order = orderOn.get(date) ?? emptiestFirst(agendas, date);
+      orderOn.set(date, order);
+      return { startsAt, professionalIds: order.filter((id) => hosts.has(id)) };
+    });
 }
 
 /** Período em que o atendimento inteiro precisa caber. */
@@ -71,21 +79,22 @@ export function openingsWithin(
   );
 }
 
-/**
- * Quem atende neste horário, ou nulo se ninguém pode. Entre vários, o que tem o dia mais
- * vazio, para a agenda da equipe encher por igual.
- */
+/** Começa por quem tem o dia mais vazio, para a agenda da equipe encher por igual. */
+const emptiestFirst = (agendas: readonly Agenda[], date: string): string[] =>
+  agendas
+    .map((agenda) => ({ id: agenda.professionalId, busy: busyTimeOn(agenda, date) }))
+    .sort((a, b) => a.busy - b.busy || (a.id < b.id ? -1 : 1))
+    .map(({ id }) => id);
+
+/** Quem atende neste horário, ou nulo se ninguém pode. Entre vários, o de dia mais vazio. */
 export function chooseHost(
   agendas: readonly Agenda[],
   rules: BookingRules,
   startsAt: Date,
 ): string | null {
   const date = localDate(startsAt, rules.business.timezone);
-  const [chosen] = agendas
-    .filter((agenda) => accepts(agenda, rules, startsAt, date))
-    .map((agenda) => ({ id: agenda.professionalId, busy: busyTimeOn(agenda, date) }))
-    .sort((a, b) => a.busy - b.busy || (a.id < b.id ? -1 : 1));
-  return chosen?.id ?? null;
+  const able = agendas.filter((agenda) => accepts(agenda, rules, startsAt, date));
+  return emptiestFirst(able, date).at(0) ?? null;
 }
 
 /** Os mais próximos do horário desejado, devolvidos em ordem de relógio. */

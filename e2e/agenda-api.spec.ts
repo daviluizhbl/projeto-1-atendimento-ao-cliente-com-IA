@@ -60,7 +60,12 @@ test("pelo link: confirma o telefone, marca, remarca e cancela", async ({
 
   const request = {
     headers: once(),
-    data: { serviceId: business.serviceId, startsAt: slot(10), customerName: "Bia" },
+    data: {
+      serviceId: business.serviceId,
+      startsAt: slot(10),
+      customerName: "Bia",
+      expectedPriceCents: business.priceCents,
+    },
   };
   expect((await customer.post(`${link}/appointments`, request)).status()).toBe(401);
 
@@ -119,7 +124,12 @@ test("vinte pedidos ao mesmo tempo para o mesmo horário: um marca, dezenove rec
     devices.map(async (device) => {
       const response = await device.post(`${link}/appointments`, {
         headers: once(),
-        data: { serviceId: business.serviceId, startsAt: slot(10), customerName: "Alguém" },
+        data: {
+          serviceId: business.serviceId,
+          startsAt: slot(10),
+          customerName: "Alguém",
+          expectedPriceCents: business.priceCents,
+        },
       });
       return { status: response.status(), body: await response.json() };
     }),

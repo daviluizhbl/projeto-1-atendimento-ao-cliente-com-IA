@@ -6,7 +6,7 @@ import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { CheckField, SelectField, TextField } from "@/components/form/fields";
 import { FailureNotice, Form, SubmitRow } from "@/components/form/form";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";

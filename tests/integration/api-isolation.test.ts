@@ -509,7 +509,7 @@ describe("quem confirmou o telefone em um negócio, com os IDs de outro", () => 
       "marcar um serviço de lá",
       () =>
         asVisitor(bookByVisitor, "POST", undefined, {
-          body: { ...hour, ...named, serviceId: theirs.service.id },
+          body: { ...hour, ...named, serviceId: theirs.service.id, expectedPriceCents: 0 },
         }),
     ],
     [

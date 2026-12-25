@@ -106,6 +106,26 @@ describe("horários livres para o cliente", () => {
       professionalIds: [business.professional.id],
     });
   });
+
+  it("de cada horário, diz primeiro quem tem o dia mais vazio", async () => {
+    const business = await createOpenBusiness({ professionals: 3 });
+    const [busiest, busy, idle] = business.team.map(({ id }) => id);
+    const morning = [busiest, busiest, busy].map((professionalId, index) =>
+      appointmentData(business, {
+        startsAt: addMinutes(at("09:00", DAY), index * 30),
+        professionalId,
+      }),
+    );
+    await adminDb.appointment.createMany({ data: morning });
+
+    const query = { from: DAY, to: DAY, serviceId: business.service.id };
+    const { openings } = (await call(availability, "GET", { params: slugOf(business), query }))
+      .body;
+    expect(openings).toContainEqual({
+      startsAt: slot("15:00"),
+      professionalIds: [idle, busy, busiest],
+    });
+  });
 });
 
 describe("código por telefone", () => {
@@ -319,6 +339,7 @@ describe("cliente marcando pelo link", () => {
         serviceId: business.service.id,
         startsAt: slot(clock),
         customerName: "Bia",
+        expectedPriceCents: business.service.priceCents,
         ...extra,
       },
     });
@@ -368,7 +389,12 @@ describe("cliente marcando pelo link", () => {
       const { status, body } = await call(book, "POST", {
         ...visitor,
         key,
-        body: { serviceId: roomy.service.id, startsAt: slot("10:00"), customerName: "Bia" },
+        body: {
+          serviceId: roomy.service.id,
+          startsAt: slot("10:00"),
+          customerName: "Bia",
+          expectedPriceCents: roomy.service.priceCents,
+        },
       });
       expect(status).toBe(201);
       ids.push(body.appointment.id);
@@ -384,6 +410,7 @@ describe("cliente marcando pelo link", () => {
       serviceId: business.service.id,
       startsAt: slot("12:00"),
       customerName: "Bia",
+      expectedPriceCents: business.service.priceCents,
     };
     const before = await adminDb.appointment.count({ where: { tenantId: business.tenantId } });
     for (const cookie of [undefined, `agendaia_customer_${business.tenant.slug}=inventado`]) {
@@ -409,6 +436,29 @@ describe("cliente marcando pelo link", () => {
     ]) {
       expect((await bookAs(visitor, "12:00", extra)).status).toBe(422);
     }
+  });
+
+  it("o sim vale pelo preço que a pessoa viu: se mudou, não marca", async () => {
+    const priced = await createOpenBusiness();
+    const visitor = await visit(priced);
+    const { id, priceCents: seen } = priced.service;
+    const ask = (expectedPriceCents?: number) =>
+      call(book, "POST", {
+        ...visitor,
+        body: { serviceId: id, startsAt: slot("10:00"), customerName: "Bia", expectedPriceCents },
+      });
+    const silent = await ask();
+    expect(silent.status).toBe(422);
+    expect(Object.keys(silent.body.error.fields)).toEqual(["expectedPriceCents"]);
+
+    await adminDb.service.update({ where: { id }, data: { priceCents: seen + 500 } });
+    expect(await ask(seen)).toMatchObject({
+      status: 409,
+      body: { error: { code: "price_changed" } },
+    });
+    const booked = await ask(seen + 500);
+    expect(booked.status).toBe(201);
+    expect(booked.body.appointment.priceCents).toBe(seen + 500);
   });
 
   it("a página não revela nem troca o nome que já está no cadastro", async () => {
@@ -488,7 +538,12 @@ describe("cliente marcando pelo link", () => {
     const attempt = () =>
       call(book, "POST", {
         ...visitor,
-        body: { serviceId: roomy.service.id, startsAt: slot("16:00"), customerName: "Bia" },
+        body: {
+          serviceId: roomy.service.id,
+          startsAt: slot("16:00"),
+          customerName: "Bia",
+          expectedPriceCents: roomy.service.priceCents,
+        },
       });
     expect(await attempt()).toMatchObject({
       status: 409,

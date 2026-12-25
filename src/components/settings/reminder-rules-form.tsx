@@ -7,7 +7,7 @@ import { DurationField } from "@/components/form/duration-field";
 import { CheckField } from "@/components/form/fields";
 import { FieldProblem, Form, SubmitRow } from "@/components/form/form";
 import { durationOf } from "@/components/form/read";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { Button } from "@/components/ui/button";
 
 interface ReminderRule {

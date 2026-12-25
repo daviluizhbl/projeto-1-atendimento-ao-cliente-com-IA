@@ -8,7 +8,7 @@ import { useApiData } from "@/components/api/use-api-data";
 import { useRequest } from "@/components/api/use-request";
 import { SelectField, TextField } from "@/components/form/fields";
 import { FailureNotice, Form, SubmitRow } from "@/components/form/form";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";

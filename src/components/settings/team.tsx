@@ -8,7 +8,7 @@ import { useRequest } from "@/components/api/use-request";
 import { CheckField, FieldGroup, SelectField, TextField } from "@/components/form/fields";
 import { FailureNotice, Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { Section } from "@/components/panel/page";
 import { ROLE_LABELS } from "@/components/panel/signed-in-as";
 import { PendingButton } from "@/components/pending-button";

@@ -5,7 +5,7 @@ import { DurationField } from "@/components/form/duration-field";
 import { CheckField, FieldGroup, SelectField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { durationOf, textOf } from "@/components/form/read";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { formatDuration, formatMinute } from "@/lib/format";
 import { parseMinute } from "@/lib/parse";
 

@@ -10,7 +10,7 @@ import { DurationField } from "@/components/form/duration-field";
 import { CheckField, FieldGroup, TextAreaField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { durationOf, textOf, wholeOf } from "@/components/form/read";
-import { useAnnounce } from "@/components/panel/notices";
+import { useAnnounce } from "@/components/notices";
 import { editablePrice, parsePrice } from "@/lib/parse";
 
 interface ServiceDetails {

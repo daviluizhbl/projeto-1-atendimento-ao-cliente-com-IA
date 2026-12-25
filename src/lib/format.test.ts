@@ -3,11 +3,13 @@ import {
   formatDate,
   formatDay,
   formatDayAndTime,
+  formatDayMonth,
   formatDuration,
   formatMinute,
   formatPhone,
   formatPrice,
   formatTime,
+  formatWeekday,
 } from "./format";
 
 // 24/12 às 00:30 em São Paulo; em Manaus, uma hora a menos, ainda é dia 23.
@@ -65,5 +67,7 @@ describe("medidas e telefones", () => {
   it("um dia do calendário não muda com o fuso de quem olha", () => {
     expect(formatDate("2026-12-24")).toBe("Quinta-feira, 24 de dezembro");
     expect(formatDate("2026-12-24", "short")).toBe("quinta-feira, 24/12");
+    expect(formatDayMonth("2027-01-07")).toBe("7 de janeiro");
+    expect(["2026-12-24", "2026-12-26"].map(formatWeekday)).toEqual(["qui", "sáb"]);
   });
 });

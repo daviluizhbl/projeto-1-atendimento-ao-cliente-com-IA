@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { BusinessSwitcher } from "@/components/panel/business-switcher";
-import { NoticeProvider } from "@/components/panel/notices";
+import { NoticeProvider } from "@/components/notices";
 import { PanelMenu, PanelMenuSkeleton, type PanelArea } from "@/components/panel/panel-menu";
 import { SignedInAs, SignedInAsSkeleton } from "@/components/panel/signed-in-as";
 import { TopBar } from "@/components/top-bar";

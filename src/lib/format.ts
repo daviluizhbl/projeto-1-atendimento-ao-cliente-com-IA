@@ -66,3 +66,16 @@ export const formatDate = (date: string, style: "long" | "short" = "long"): stri
   style === "long"
     ? formatDay(new Date(`${date}T12:00:00Z`), "UTC")
     : formatShortDay(new Date(`${date}T12:00:00Z`), "UTC");
+
+const formatCalendarDate = (date: string, options: Intl.DateTimeFormatOptions): string =>
+  new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC", ...options }).format(
+    new Date(`${date}T12:00:00Z`),
+  );
+
+/** Data AAAA-MM-DD sem o dia da semana: "24 de dezembro". */
+export const formatDayMonth = (date: string): string =>
+  formatCalendarDate(date, { day: "numeric", month: "long" });
+
+/** O dia da semana em três letras: "qui". */
+export const formatWeekday = (date: string): string =>
+  formatCalendarDate(date, { weekday: "short" }).replace(".", "");
