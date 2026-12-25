@@ -355,3 +355,78 @@ Encerrar ou devolver ao robô exige ter visto a última mensagem do cliente.
 
 **Por quê:** cadastrar número é ação da plataforma (decisão 27), e ela ainda não tem painel. O comando serve a quem instala e não abre caminho nenhum no app.
 **Um número ativo por negócio:** lembrete e aviso precisam saber por onde sair.
+
+## Painel e página pública
+
+### 53. Convite e senha nova vão por um link de uso único
+
+Completa a decisão 26. O link do convite vale 7 dias; o de senha, uma hora. Pedir outro mata o anterior. Quem ainda não tem conta escolhe nome e senha ali; quem já tem só ganha o vínculo e entra com a senha de sempre.
+
+**O segredo vai depois do `#`,** trecho que o navegador não manda ao servidor: não cai no log de ninguém. O banco guarda só o SHA-256 dele.
+**O banco também cobra:** o papel do app só cria conta e vínculo com um convite em aberto para aquele e-mail e aquele papel, e só troca uma senha com um pedido em aberto da própria pessoa.
+**Nada revela quem tem conta:** pedir senha nova responde igual, e no mesmo tempo, para qualquer e-mail.
+
+### 54. Link antigo fica reservado para sempre
+
+Todo endereço que o negócio já usou fica em `tenant_slugs` e leva ao de hoje. São no máximo cinco, contando o atual.
+
+**Por quê:** o cartão impresso e o QR code continuam por aí. Se outro negócio pegasse o endereço, levaria os clientes junto.
+**Por que o teto:** sem ele, um negócio reservaria todos os nomes bons.
+
+### 55. E-mail atrás de interface própria, ainda sem provedor
+
+`EMAIL_PROVIDER` aceita `off` e `fake`, e nenhum dos dois envia de verdade.
+
+**Por quê:** escolher o provedor traz conta, domínio verificado e custo, e cabe a quem é dono do projeto. Escolhido, falta escrever um adapter em `modules/email/`.
+**Fora do outbox,** como o código por telefone (decisão 39): o link vale como senha e não pode ficar gravado. Se o envio falha, a tela da equipe diz que o e-mail não saiu e deixa reenviar.
+**Custo aceito:** até lá, em produção ninguém é convidado nem recupera a senha sozinho. As telas dizem isso, em vez de fingir que enviaram.
+
+### 56. O que o negócio conta ao robô sai com o texto da equipe
+
+Endereço, formas de pagamento e até 50 respostas prontas, cada uma com as palavras que a chamam. Quem liga a pergunta à resposta é código, antes da IA.
+
+**Por quê:** é a decisão 41 de novo: sai na hora, sem custo e sempre igual, até com a IA fora do ar. E o robô nunca inventa um endereço.
+**O prompt não mudou:** a IA não conhece essas respostas. Ensiná-las a ela pede a avaliação da Fase 5.
+**Custo aceito:** a resposta só sai se o cliente usar uma das palavras cadastradas.
+
+### 57. A equipe corrige como um atendimento terminou
+
+Concluído vira falta, e falta vira concluído. Se a falta tinha liberado o horário e outra pessoa já o ocupou, o sistema recusa. O concluído também pode terminar mais cedo: o que sobra volta para a agenda, como a decisão 8 previa.
+
+**Por quê:** marcar falta para quem só se atrasou é um toque errado de balcão, e o registro precisa contar o que aconteceu.
+**Só depois de começar:** antes da hora marcada não há o que concluir.
+
+### 58. As telas perguntam de tempos em tempos se algo mudou
+
+O aviso de que o robô chamou a equipe, a cada 15 segundos, inclusive com a aba escondida. A conversa aberta, a cada 5; a lista de conversas, a cada 10; o dia e a agenda, a cada 30.
+
+**Por quê:** não exige nada novo no servidor, aguenta internet ruim e continua igual sem Redis e sem worker.
+**Descartado:** WebSocket e SSE. Uma conexão presa por aba pede infraestrutura própria para ganhar poucos segundos.
+**Quando o servidor recusa porque algo mudou (409),** a tela se atualiza junto com o recado.
+**Custo aceito:** o aviso pode atrasar 15 segundos, ou mais se o navegador puser a aba escondida para dormir. Não há som nem notificação do aparelho.
+
+### 59. Quem espera pela equipe aparece por prioridade
+
+Primeiro as de prioridade alta e, entre iguais, quem espera há mais tempo. As outras listas vão da mais recente à mais antiga.
+
+**Por quê:** com a mais recente no topo, a reclamação de ontem ficaria no fim da fila.
+
+### 60. O pedido da página pública leva o preço que a pessoa viu
+
+Completa a decisão 40. Se o preço mudou, nada é marcado, e o resumo volta com o novo. Quem escolhe "tanto faz" também vê no resumo o nome de quem vai atender, e é com essa pessoa que marca.
+
+**Por quê:** o "sim" vale para o que estava na tela, como na conversa (decisão 42).
+**"Não é você?"** encerra a visita no servidor e tira da aba o que a pessoa escolheu e digitou. O navegador guarda escondidas as últimas páginas, e o próximo a usar o aparelho as veria.
+
+### 61. Diálogo e lista de escolha são os do navegador
+
+`<dialog>` e `<select>` nativos, e os ícones do `lucide-react` (licença ISC), única dependência nova da fase.
+
+**Por quê:** os nativos já resolvem foco, teclado e leitor de tela, e no celular abrem o seletor que a pessoa conhece.
+
+### 62. O que a fila abandonou se resolve no painel
+
+Substitui essa parte da decisão 52. Em Configurações, Situação, dono e administração veem o que não saiu e para quem era, e tentam de novo ou deixam para lá. O comando continua, para quem cuida da instalação.
+
+**Por quê:** quem sente falta do lembrete é o negócio, não quem instalou o sistema.
+**Tentar de novo não manda coisa velha:** quem processa decide com os dados daquele momento.

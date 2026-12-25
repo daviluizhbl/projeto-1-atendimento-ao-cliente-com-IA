@@ -79,6 +79,14 @@ O ESLint cobra essas fronteiras.
 - **Da conversa, só `carryOut` muda a agenda,** com os dados da pergunta que recebeu o "sim", e grava a resposta na mesma transação.
 - **Rota que cria exige `Idempotency-Key`** (`requestKey`) e grava por `runOnce`, na transação da mudança.
 
+## Telas
+
+- **Página lê os módulos no servidor; componente grava pela API,** com `useRequest` (`components/api/`), nunca com `fetch` solto: é ele que cuida do clique duplo, da `Idempotency-Key`, do erro ao lado do campo e da atualização da página.
+- **Toda página tem os quatro estados:** esqueleto com "Carregando", erro que diz como sair dele, vazio que diz o que fazer, e a que não é do papel da pessoa responde 404 (`principalWith`). `e2e/every-page.spec.ts` acha a página nova sozinho e cobra isso dela.
+- **A hora é a do negócio.** O fuso chega por prop; o do aparelho não serve.
+- **Amarelo só para o que espera a equipe** (decisão 32), e nunca na página pública.
+- **Mudança que devolve `affected`** mostra os atingidos (`agenda/affected-list.tsx`).
+
 ## Testes
 
 - Regra de banco se prova no Postgres real, não em mock.
@@ -97,6 +105,7 @@ O ESLint cobra essas fronteiras.
 - **Texto de modelo da Meta** (`messaging/wording.ts`) muda junto com `docs/WHATSAPP.md` e exige nova aprovação em cada conta.
 - **Prisma fixo na versão 7.** Não rode `npx prisma@latest`: o 8 é outro produto, com outra API (ver DECISIONS).
 - **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build, e ler o relógio logo depois do cookie grava erro no log: antes, `await io()` (de `next/cache`), como em `painel/current-principal.ts`.
+- **O Next guarda até três páginas anteriores montadas e escondidas** (`<Activity>`), com o que foi digitado nelas. Quem sai, troca de negócio ou deixa de ser quem era precisa recarregar a aba. E, no Playwright, `getByLabel` e `getByText` acham também as escondidas: prefira `getByRole`, e espere o endereço mudar antes de preencher.
 - **Playwright fixo em 1.63.0**, a versão que casa com o Chromium pré-instalado no ambiente de nuvem.
 
 ## Subagentes
