@@ -394,6 +394,7 @@ function ConfirmForm({
           schema: answered,
           onDone: ({ appointment }) => onDone(appointment),
           onFailure: handle,
+          failureNotice: "Não deu para confirmar seu horário.",
         })
       }
     >

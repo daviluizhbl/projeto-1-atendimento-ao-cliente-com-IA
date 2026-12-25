@@ -1,6 +1,6 @@
 import type { Route } from "next";
 import Link from "next/link";
-import { NoticeProvider } from "@/components/notices";
+import { DropNoticeOnLeave } from "@/components/notices";
 import { TopBar } from "@/components/top-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PhoneLink } from "./phone-link";
@@ -35,7 +35,8 @@ export function PublicFrame<Href extends string>({
   ].filter(({ value }) => value);
 
   return (
-    <NoticeProvider>
+    <>
+      <DropNoticeOnLeave />
       <RefreshWhenOld key={freshForMs} {...{ slug, freshForMs }} />
       <div className="flex min-h-dvh flex-col">
         <TopBar className={WIDTH}>
@@ -63,7 +64,7 @@ export function PublicFrame<Href extends string>({
           </footer>
         )}
       </div>
-    </NoticeProvider>
+    </>
   );
 }
 

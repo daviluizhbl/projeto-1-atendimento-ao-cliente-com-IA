@@ -287,6 +287,42 @@ test("quem fecha o diálogo sem esperar a resposta fica sabendo que o horário n
   ).toBeVisible();
 });
 
+test("quem vai ver seus horários sem esperar a resposta fica sabendo como terminou", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await openPage(page, business);
+  await reachSummary(page, "10:00");
+  await page.getByLabel("Seu nome").fill("Gil");
+  const bookAndLeave = async () => {
+    const release = await hold(page, "**/appointments");
+    await confirm(page).click();
+    await page.getByRole("link", { name: "Seus horários" }).click();
+    await expect(page.getByText("Nenhum horário marcado daqui para a frente.")).toBeVisible();
+    return release;
+  };
+
+  const refuse = await bookAndLeave();
+  await bookFor(business, { startsAt: at(10), customer: "Quem chegou antes" });
+  refuse();
+  const warning = page.getByText(
+    "Não deu para confirmar seu horário. Este horário não está disponível.",
+  );
+  await expect(warning).toBeVisible();
+
+  // De volta, o recado está junto da pergunta, e o aviso já não vale.
+  await page.getByRole("link", { name: "Marcar horário" }).first().click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "Este horário não está disponível. Escolha outro.",
+  );
+  await expect(warning).toHaveCount(0);
+
+  await time(page, "15:00").click();
+  const accept = await bookAndLeave();
+  accept();
+  await expect(page.getByRole("listitem").filter({ hasText: "às 15:00" })).toBeVisible();
+});
+
 test.describe("a resposta do pedido se perdeu no caminho", () => {
   /** Marca às 14h, e a internet cai antes de a página saber que deu certo. */
   async function bookBlindly(page: Page) {

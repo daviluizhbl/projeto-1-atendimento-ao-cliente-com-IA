@@ -283,14 +283,14 @@ stateDiagram-v2
 | `/login`, `/esqueci-a-senha`, `/redefinir-senha`, `/convite` | Acesso | qualquer pessoa |
 
 - **Lê no servidor, grava pela API.** A página chama os módulos direto, dentro de `<Suspense>`, e o navegador recebe primeiro o esqueleto. Tudo o que grava passa por `useRequest` (`components/api/`), que segura o clique duplo, repete a mesma `Idempotency-Key` enquanto o pedido é o mesmo, põe cada erro ao lado do campo e, no fim, atualiza a página.
-- **Internet lenta não prende ninguém.** A espera pela resposta fica fora das transições do React: dentro de uma, nenhum link da tela abriria até ela chegar. Se algo não foi salvo e a pessoa já está em outra tela do painel, um aviso diz o quê e fica até alguém fechar.
+- **Internet lenta não prende ninguém.** A espera pela resposta fica fora das transições do React: dentro de uma, nenhum link da tela abriria até ela chegar. Se algo não foi salvo e a pessoa já está em outra tela, um aviso diz o quê e fica até alguém fechar. Na página pública, só até ela mudar de página: o aparelho pode passar a outra pessoa.
 - **Formulário manda só o que a pessoa mudou** (`components/form/edits.ts`). Uma tela aberta há tempo não desfaz o que outra gravou, e o campo em que ninguém mexeu acompanha o servidor.
 - **Cada pedido do painel diz de quem é a tela,** em `x-member-id`. Se em outra aba a pessoa trocou de negócio ou de conta, o servidor responde 412 `session_changed`, nada é gravado e a tela pede para recarregar.
 - **A tela não decide.** O que cada papel vê, se um horário serve e o que ainda dá para mudar vêm do servidor. Página de quem não tem permissão aparece como se não existisse. O código HTTP é 200, e não 404: o esqueleto já saiu quando o servidor descobre quem pediu.
 - **A hora é a do negócio,** não a do aparelho. O fuso vai do servidor para cada tela que mostra ou pede uma hora.
 - **O Next guarda escondidas as últimas páginas,** com o que foi digitado nelas. Por isso sair, trocar de negócio e "Não é você?" recarregam ou limpam a aba, e o que não foi salvo em um formulário some quando se sai da página. Só a resposta a um cliente fica guardada na aba, até sair ou ser enviada.
 - **Atualiza sozinha.** De quanto em quanto tempo está na [decisão 58](DECISIONS.md#58-as-telas-perguntam-de-tempos-em-tempos-se-algo-mudou).
-- **Versão nova no ar recarrega a página aberta,** mas espera quem está com um cadastro pela metade, um diálogo aberto ou um pedido a caminho (`api/version.ts`). A resposta pela metade e o que se escolheu na página pública voltam depois dela. A versão nasce no build, e a API a repete em `x-app-version`. Quem fizer mais de um build da mesma versão define `APP_VERSION` igual em todos.
+- **Versão nova no ar recarrega a página aberta,** mas espera quem está com um cadastro pela metade, um diálogo aberto, um pedido a caminho ou um aviso do que não foi salvo (`api/version.ts`). A resposta pela metade e o que se escolheu na página pública voltam depois dela. A versão nasce no build, e a API a repete em `x-app-version`. Quem fizer mais de um build da mesma versão define `APP_VERSION` igual em todos.
 
 ## API
 

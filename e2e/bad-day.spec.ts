@@ -183,7 +183,12 @@ test.describe("a internet está lenta, e a pessoa não espera a resposta", () =>
     const unsaved = page.getByText(/^A última mudança não foi salva\. Não conseguimos conectar\./);
     await expect(unsaved).toBeVisible();
     await context.setOffline(false);
+    // Nem uma versão nova no ar leva o aviso embora.
+    await deploy(page);
+    const asked = page.waitForResponse("**/api/auth/me");
     await page.clock.fastForward(60_000);
+    await asked;
+    await page.clock.runFor(2_000);
     await expect(unsaved).toBeVisible();
     await page.getByRole("button", { name: "Fechar aviso" }).click();
     await expect(unsaved).toHaveCount(0);
