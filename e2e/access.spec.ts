@@ -1,4 +1,5 @@
 import { expect, test as base, type Page } from "@playwright/test";
+import { expectNoBarriers } from "./barriers";
 import { createBookableBusiness, linkFromEmail } from "./fixtures";
 import { loseAnswer, newAddress } from "./network";
 import { signIn } from "./sign-in";
@@ -26,6 +27,7 @@ test("convite: a pessoa escolhe a própria senha e entra só no que é dela", as
   await dialog.getByRole("button", { name: "Enviar convite" }).click();
   await expect(page.getByText("Convite enviado.")).toBeVisible();
   await expect(page.getByRole("list", { name: "Convites em aberto" })).toContainText(email);
+  await expectNoBarriers(page, "Equipe, com convite em aberto");
 
   // Reenviar quando o e-mail está fora do ar: o recado não pode dizer que saiu.
   await page.route("**/api/team/invites/*/resend", (route) =>
@@ -44,6 +46,7 @@ test("convite: a pessoa escolhe a própria senha e entra só no que é dela", as
   await guest.getByLabel("Senha", { exact: true }).fill("curta");
   await guest.getByRole("button", { name: "Aceitar convite" }).click();
   await expect(guest.getByLabel("Senha", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await expectNoBarriers(guest, "Convite, com a senha recusada");
   await guest.getByLabel("Senha", { exact: true }).fill(PASSWORD);
   await guest.getByRole("button", { name: "Aceitar convite" }).click();
 
@@ -137,6 +140,8 @@ test("senha esquecida: o link do e-mail troca, e a antiga deixa de valer", async
 
   const link = await linkFromEmail("redefinir-senha", owner);
   await page.goto(link);
+  await expect(page.getByLabel("Senha nova")).toBeVisible();
+  await expectNoBarriers(page, "Senha nova");
   await page.getByLabel("Senha nova").fill(PASSWORD);
   await page.getByRole("button", { name: "Trocar senha" }).click();
   await expect(page.getByText(/^Senha trocada\./)).toBeVisible();

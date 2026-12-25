@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { expectNoBarriers } from "./barriers";
 import { bookFor, createBookableBusiness, withDatabase } from "./fixtures";
 import { loseAnswer } from "./network";
 import {
@@ -27,12 +28,18 @@ test("do link à confirmação: escolhe, vê o resumo, marca, muda e cancela", a
   await expect(page).toHaveTitle("Marcar horário: Estúdio Aberto");
   await page.getByRole("button", { name: /^Corte/ }).click();
   await expect(question(page, "Com quem?")).toBeFocused();
+  await expectNoBarriers(page, "Com quem");
   await page.getByRole("button", { name: "Tanto faz" }).click();
   await dayButton(page).click();
   await expect(page.getByRole("group", { name: "Manhã" })).toContainText(/^Manhã09:00.*11:45$/);
   await expect(page.getByRole("group", { name: "Tarde" })).toContainText(/^Tarde12:00.*17:30$/);
+  await expectNoBarriers(page, "Dia e hora");
   await time(page, "10:00").click();
-  const phone = await confirmPhone(page);
+  await expect(question(page, "Confirme seu celular")).toBeVisible();
+  await expectNoBarriers(page, "Celular");
+  const phone = await askCode(page);
+  await expectNoBarriers(page, "Código");
+  await page.getByRole("button", { name: "Confirmar" }).click();
 
   // Tudo o que a pessoa precisa saber antes do "sim", inclusive quem atende.
   await expect(question(page, "Tudo certo?")).toBeVisible();
@@ -45,10 +52,12 @@ test("do link à confirmação: escolhe, vê o resumo, marca, muda e cancela", a
 
   await confirm(page).click();
   await expect(page.getByLabel("Seu nome")).toHaveAccessibleDescription("Informe seu nome.");
+  await expectNoBarriers(page, "Resumo, com o nome em falta");
   await page.getByLabel("Seu nome").fill("Bia Prado");
   await confirm(page).click();
   await expect(done(page)).toBeFocused();
   await expect(line(page, "Com quem")).toHaveText(host ?? "");
+  await expectNoBarriers(page, "Horário marcado");
 
   await page.getByRole("link", { name: "Ver seus horários" }).click();
   await expect(page.getByRole("heading", { name: "Seus horários" })).toBeVisible();
@@ -56,8 +65,10 @@ test("do link à confirmação: escolhe, vê o resumo, marca, muda e cancela", a
   await page.getByRole("dialog").getByRole("button", { name: "15:15", exact: true }).click();
   const moving = page.getByRole("dialog", { name: "Mudar para este horário?" });
   await expect(moving).toContainText(/às 10:00.*às 15:15/);
+  await expectNoBarriers(page, "Mudar horário");
   await moving.getByRole("button", { name: "Mudar horário" }).click();
   await expect(page.getByText(/^Horário mudado para .*, às 15:15\.$/)).toBeVisible();
+  await expectNoBarriers(page, "Seus horários");
 
   await page.getByRole("button", { name: /^Cancelar: .*, às 15:15$/ }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Cancelar horário" }).click();

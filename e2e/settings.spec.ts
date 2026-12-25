@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { instantAt } from "@/lib/time";
+import { expectNoBarriers } from "./barriers";
 import { bookFor, callTeam, createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures";
 import { signIn } from "./sign-in";
 
@@ -165,6 +166,7 @@ test("toda mudança que deixa alguém de fora diz quem ficou, na própria tela",
     await button(page, save).click();
     await expect(page.getByText(reason)).toBeVisible();
     await expect(affected).toContainText("Duda");
+    await expectNoBarriers(page, `${path}, com alguém de fora`);
   }
 });
 

@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { instantAt, localDate } from "@/lib/time";
 import { DEMO_LOGINS } from "../prisma/seed";
+import { expectNoBarriers } from "./barriers";
 import {
   bookFor,
   callTeam,
@@ -13,7 +14,8 @@ import {
 } from "./fixtures";
 import { signIn } from "./sign-in";
 
-// O que vale para toda tela: diz que está carregando, abre, cabe no aparelho e não dá erro.
+// O que vale para toda tela: diz que está carregando, abre, cabe no aparelho, não dá erro e passa
+// na auditoria automática de acessibilidade.
 
 const SLUG = "barbearia-do-largo";
 const NOT_FOUND = "Não encontramos o que você procura";
@@ -53,23 +55,13 @@ function watchErrors(page: Page): () => string[] {
   return () => errors.splice(0);
 }
 
-async function expectToFit(page: Page, path: string): Promise<void> {
+async function expectToOpen(page: Page, path: string): Promise<void> {
   await page.goto(path);
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toBeVisible();
   await expect(page.getByText(/^Carregando/)).toHaveCount(0);
   await expect.soft(title, path).not.toHaveText(/^Não (encontramos|foi possível)/);
-  await expectNoSideScroll(page, path);
-}
-
-/** Nem a página nem o diálogo aberto sobre ela rolam de lado. */
-async function expectNoSideScroll(page: Page, what: string): Promise<void> {
-  const overflow = await page.evaluate(() =>
-    [document.documentElement, ...document.querySelectorAll("dialog[open]")].map(
-      ({ scrollWidth, clientWidth }) => scrollWidth - clientWidth,
-    ),
-  );
-  expect.soft(Math.max(...overflow), `${what} rola de lado`).toBeLessThanOrEqual(0);
+  await expectNoBarriers(page, path);
 }
 
 test("todas as páginas do painel abrem, cabem na tela e avisam que estão carregando", async ({
@@ -81,7 +73,7 @@ test("todas as páginas do painel abrem, cabem na tela e avisam que estão carre
   await expect(page).toHaveURL("/painel");
   const others = ["/painel/agenda?visao=semana", "/painel/atendimentos?situacao=encerradas"];
   for (const path of [...(await fillIn(PANEL)), ...others]) {
-    await expectToFit(page, path);
+    await expectToOpen(page, path);
     expect.soft(takeErrors(), `${path} deu erro no navegador`).toEqual([]);
     // O servidor manda o esqueleto antes dos dados: quem tem internet lenta não vê tela branca.
     const html = await (await page.request.get(path)).text();
@@ -92,7 +84,7 @@ test("todas as páginas do painel abrem, cabem na tela e avisam que estão carre
 test("as páginas de fora do painel também", async ({ page }) => {
   const takeErrors = watchErrors(page);
   for (const path of await fillIn(OUTSIDE)) {
-    await expectToFit(page, path);
+    await expectToOpen(page, path);
     expect.soft(takeErrors(), `${path} deu erro no navegador`).toEqual([]);
   }
 });
@@ -112,7 +104,7 @@ test("nomes compridos, até sem espaço para quebrar, também cabem", async ({ p
     )),
   ];
   for (const path of [...(await fillIn(PANEL, slug)), ...others]) {
-    await expectToFit(page, path);
+    await expectToOpen(page, path);
     expect.soft(takeErrors(), `${path} deu erro no navegador`).toEqual([]);
   }
 
@@ -121,17 +113,18 @@ test("nomes compridos, até sem espaço para quebrar, também cabem", async ({ p
   await page.goto("/painel");
   await page.getByRole("button", { name: LONG_WORD }).click();
   await expect(dialog.getByRole("button", { name: "Remarcar" })).toBeVisible();
-  await expectNoSideScroll(page, "Agendamento aberto");
+  await expectNoBarriers(page, "Agendamento aberto");
   await dialog.getByRole("button", { name: "Fechar" }).click();
   await page.getByRole("button", { name: "Marcar horário" }).click();
   await expect(dialog.getByLabel("Serviço")).toBeVisible();
-  await expectNoSideScroll(page, "Marcar horário");
+  await expectNoBarriers(page, "Marcar horário");
 
   await page.goto(`/agendar/${slug}`);
   await page.getByRole("button", { name: /^Barba/ }).click();
   await page.getByRole("button", { name: /^Nina/ }).click();
   await expect(page.getByRole("heading", { name: "Que dia e que hora?" })).toBeVisible();
-  await expectNoSideScroll(page, "Ficha preenchida");
+  await expect(page.getByText("Procurando horários…")).toHaveCount(0);
+  await expectNoBarriers(page, "Ficha preenchida");
 });
 
 test("para quem só atende, página de administração não existe", async ({ page }) => {
@@ -188,6 +181,12 @@ async function createWordyBusiness() {
     draft: link,
   });
   await withDatabase(async (prisma) => {
+    await prisma.message.create({
+      data: {
+        ...{ tenantId, conversationId, body: link, errorCode: "meta_131026" },
+        ...{ direction: "outbound", status: "failed", authorType: "ai" },
+      },
+    });
     await prisma.tenant.update({
       where: { id: tenantId },
       data: { address: LONG_WORD.repeat(3), paymentMethods: LONG_WORD.repeat(3) },

@@ -41,6 +41,7 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 | Testes unitários e de integração, com Postgres e Redis reais | 1.600 passam, em 77 arquivos |
 | Testes contra o build de produção, na tela do computador e na do celular | 202 passam |
 | Toda página, achada pelo próprio teste | abre, cabe na tela até com nomes compridos, avisa que está carregando e responde 404 a quem não é do papel |
+| Auditoria automática de acessibilidade, em toda página e nas etapas principais | nenhuma barreira de contraste, nome, papel ou título |
 | Negócio que acabou de começar | cada tela vazia diz o que falta |
 | Do link ao agendamento | escolhe, confirma o celular, lê o resumo, marca, muda e cancela |
 | A resposta do "Marcar horário" se perde no caminho | tentar de novo não marca duas vezes, nem com outro nome, nem com a confirmação do celular já vencida |
@@ -60,7 +61,7 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 | Navegador de 2023, imitado | marca horário |
 | 112 regras quebradas de propósito, uma por vez, antes da revisão (fora da suíte) | todas acusadas por algum teste |
 
-**Revisão independente.** O agente `revisor-qa-seguranca`, que só lê, passou pelas telas e pelo servidor em separado e apontou 60 pontos: 3 graves, 14 médios e 43 leves. Os graves eram a internet que caía e apagava o que a pessoa digitava, a gravação no negócio errado por quem tem dois abertos e a página que não carregava horários em iPhone de 2023. Foram resolvidos 59, cada defeito com um teste que falhava antes, e um ficou por escolha: painel aberto mantém a pessoa dentro ([decisão 66](DECISIONS.md#66-painel-aberto-conta-como-uso)).
+**Revisão independente.** O agente `revisor-qa-seguranca`, que só lê, passou pelas telas e pelo servidor em separado e apontou 60 pontos: 3 graves, 14 médios e 43 leves. Os graves eram a internet que caía e apagava o que a pessoa digitava, a gravação no negócio errado por quem tem dois abertos e a página pública que não mostrava horário nenhum em navegador de 2023, como o de um iPhone parado no iOS 16. Foram resolvidos 59, cada defeito com um teste que falhava antes, e um ficou por escolha: painel aberto mantém a pessoa dentro ([decisão 66](DECISIONS.md#66-painel-aberto-conta-como-uso)).
 
 A verificação das fases anteriores está nos PRs delas.
 
@@ -70,7 +71,7 @@ A verificação das fases anteriores está nos PRs delas.
 - **WhatsApp e IA de verdade.** Continuam simulados: nenhuma mensagem chegou a um telefone, e o prompt nunca rodou em um modelo. A avaliação (`npm run eval`) é da Fase 5.
 - **Se a Meta aprova os sete modelos de mensagem** como estão.
 - **Outros navegadores e aparelhos.** Só Chromium em Linux, em tela de computador e de celular simulada. Nenhum iPhone, Safari ou Firefox.
-- **Leitor de tela de verdade.** Os nomes e papéis de cada campo, botão e diálogo são conferidos pelos testes, mas ninguém ouviu uma página inteira.
+- **Leitor de tela de verdade.** A auditoria confere nomes, papéis e contraste, mas ninguém ouviu uma página inteira.
 - **Produção.** Nada rodou em servidor com HTTPS e proxy na frente. Os limites por IP dependem de `TRUSTED_PROXY_COUNT` certo.
 - **Carga contínua.** Só picos, na Fase 3. O teste de carga é da Fase 5.
 - **Worker fora do ambiente de desenvolvimento.** Ele roda com `tsx`; empacotá-lo é da Fase 6.

@@ -426,7 +426,7 @@ Completa a decisão 40. Se o preço mudou, nada é marcado, e o resumo volta com
 
 ### 61. Diálogo e lista de escolha são os do navegador
 
-`<dialog>` e `<select>` nativos, e os ícones do `lucide-react` (licença ISC), única dependência nova da fase.
+`<dialog>` e `<select>` nativos, e os ícones do `lucide-react` (licença ISC), única dependência nova do app na fase. Nos testes, o `axe-core`, que já vinha com o ESLint, audita contraste, nomes e papéis em cada tela.
 
 **Por quê:** os nativos já resolvem foco, teclado e leitor de tela, e no celular abrem o seletor que a pessoa conhece.
 

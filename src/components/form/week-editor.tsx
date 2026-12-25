@@ -150,9 +150,9 @@ function Day({ day: { weekday, name }, lists, emptyDay }: DayProps) {
       aria-labelledby={id}
       className="grid gap-x-6 gap-y-1.5 py-3 sm:grid-cols-[8.5rem_minmax(0,1fr)]"
     >
-      <h3 id={id} className="font-semibold sm:pt-2.5">
+      <p id={id} className="font-semibold sm:pt-2.5">
         {name}
-      </h3>
+      </p>
       <div className="grid gap-2">
         {isEmpty && <p className="text-muted-foreground sm:pt-2.5">{emptyDay}</p>}
         {lists.map((list) =>

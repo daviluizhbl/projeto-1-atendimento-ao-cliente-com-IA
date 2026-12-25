@@ -85,7 +85,7 @@ O ESLint cobra essas fronteiras.
 - **Formulário de um cadastro grava com `PATCH`, só com o que mudou** (`changesIn`, em `components/form/edits.ts`). `PUT` é para o que se troca inteiro.
 - **Atualizar sem ninguém ter tocado em nada** é com `RefreshEvery` (painel) ou `RefreshWhenOld` (página pública), nunca com `router.refresh()` solto: sem rede, o navegador troca a página inteira, e o que estava digitado se perde.
 - **O que não tem volta pergunta antes,** com `ConfirmDialog`.
-- **Toda página tem os quatro estados:** esqueleto com "Carregando", erro que diz como sair dele, vazio que diz o que fazer, e a que não é do papel da pessoa responde 404 (`principalWith`). `e2e/every-page.spec.ts` acha a página nova sozinho e cobra isso dela.
+- **Toda página tem os quatro estados:** esqueleto com "Carregando", erro que diz como sair dele, vazio que diz o que fazer, e a que não é do papel da pessoa responde 404 (`principalWith`). `e2e/every-page.spec.ts` acha a página nova sozinho, cobra isso dela e passa a auditoria de acessibilidade. Diálogo ou etapa que só aparece depois de um toque chama `expectNoBarriers` (`e2e/barriers.ts`).
 - **A hora é a do negócio.** O fuso chega por prop; o do aparelho não serve.
 - **Amarelo só para o que espera a equipe** (decisão 32), e nunca na página pública.
 - **Mudança que devolve `affected`** mostra os atingidos (`agenda/affected-list.tsx`).

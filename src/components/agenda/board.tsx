@@ -354,7 +354,8 @@ function AppointmentBox({ appointment, hours }: AppointmentBoxProps) {
       <button
         type="button"
         onClick={() => open({ kind: "appointment", id })}
-        aria-label={`${formatTime(startsAt, timezone)} às ${formatTime(endsAt, timezone)}, ${name}, ${serviceName}, ${STATUS_LABELS[status]}`}
+        // Começa pelo que está escrito no bloco: é por ali que o chama quem comanda por voz.
+        aria-label={`${formatTime(startsAt, timezone)} ${name}, ${serviceName}, até ${formatTime(endsAt, timezone)}, ${STATUS_LABELS[status]}`}
         className={cn(
           "flex size-full cursor-pointer gap-x-1.5 overflow-hidden rounded-md border px-1.5 text-left text-[0.8125rem] leading-4 -outline-offset-2 transition-colors",
           isShort ? "items-center" : "flex-col py-0.5",
@@ -363,11 +364,11 @@ function AppointmentBox({ appointment, hours }: AppointmentBoxProps) {
       >
         <span className="flex max-w-full min-w-0 items-center gap-1">
           {Mark && <Mark size={14} className="shrink-0" />}
-          <span className="tabular-nums">{formatTime(startsAt, timezone)}</span>
+          <span className="tabular-nums">{formatTime(startsAt, timezone)}</span>{" "}
           <span className={cn("truncate font-semibold", status === "no_show" && "line-through")}>
             {name}
           </span>
-        </span>
+        </span>{" "}
         <span className="max-w-full min-w-0 truncate">{serviceName}</span>
       </button>
     </li>

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { addDaysToDate, instantAt, localDate } from "@/lib/time";
+import { expectNoBarriers } from "./barriers";
 import { bookFor, createBookableBusiness, DAY, hire, TIMEZONE, withDatabase } from "./fixtures";
 import { signIn } from "./sign-in";
 
@@ -36,14 +37,14 @@ test("marca, remarca e cancela, e a agenda acompanha sem recarregar", async ({ p
   await expect(booking).toBeHidden();
 
   const nina = board(page).getByRole("list", { name: "Nina" });
-  await nina.getByRole("button", { name: "10:00 às 10:30, Bia Prado, Corte, Confirmado" }).click();
+  await nina.getByRole("button", { name: "10:00 Bia Prado, Corte, até 10:30, Confirmado" }).click();
   await dialog(page, "Agendamento").getByRole("button", { name: "Remarcar" }).click();
   const moving = dialog(page, "Remarcar");
   await moving.getByText("15:30", { exact: true }).click();
   await moving.getByRole("button", { name: "Remarcar" }).click();
   await expect(page.getByText(/^Horário remarcado para .*, às 15:30\.$/)).toBeVisible();
 
-  const moved = nina.getByRole("button", { name: /^15:30 às 16:00, Bia Prado/ });
+  const moved = nina.getByRole("button", { name: /^15:30 Bia Prado, .*, até 16:00/ });
   await expect(nina.getByRole("button")).toHaveCount(1);
   await moved.click();
   await dialog(page, "Agendamento").getByRole("button", { name: "Cancelar horário" }).click();
@@ -293,6 +294,7 @@ test("bloquear com gente marcada mostra quem ficou dentro, e dá para voltar atr
   const reached = inside.getByRole("list", { name: "Horários atingidos" });
   await expect(reached).toContainText("Duda");
   await expect(reached).toContainText("Eva");
+  await expectNoBarriers(page, "Quem ficou dentro do bloqueio");
 
   // Dali mesmo se resolve um por um: ao terminar, a lista continua na tela.
   const duda = reached.getByRole("button", { name: /^Duda/ });
@@ -318,8 +320,12 @@ test("bloquear com gente marcada mostra quem ficou dentro, e dá para voltar atr
   await expect(page.getByText("Bloqueio removido.")).toBeVisible();
   await expect(board(page).getByRole("button", { name: /^Bloqueado/ })).toHaveCount(0);
   // Quem estava marcado continua marcado.
-  await expect(board(page).getByRole("button", { name: /^11:00 às 11:30, Eva/ })).toBeVisible();
-  await expect(board(page).getByRole("button", { name: /^15:30 às 16:00, Duda/ })).toBeVisible();
+  await expect(
+    board(page).getByRole("button", { name: /^11:00 Eva, .*, até 11:30/ }),
+  ).toBeVisible();
+  await expect(
+    board(page).getByRole("button", { name: /^15:30 Duda, .*, até 16:00/ }),
+  ).toBeVisible();
 });
 
 test("depois do horário, a equipe registra a falta e pode corrigir para concluído", async ({
@@ -367,7 +373,7 @@ test("depois do horário, a equipe registra a falta e pode corrigir para conclu�
   await dialog(page, "Agendamento").getByRole("button", { name: "Mudar a hora do fim" }).click();
   await dialog(page, "Quando terminou?").getByLabel("Terminou às").fill("10:10");
   await dialog(page, "Quando terminou?").getByRole("button", { name: "Salvar" }).click();
-  await expect(eva).toHaveAccessibleName(/^10:00 às 10:10, Eva/);
+  await expect(eva).toHaveAccessibleName(/^10:00 Eva, .*, até 10:10/);
 });
 
 test("o que o cliente marca pelo link aparece na agenda aberta, sem recarregar", async ({
@@ -392,7 +398,9 @@ test.describe("com o aparelho em outro fuso", () => {
     const business = await createBookableBusiness();
     await bookFor(business, { startsAt: at(10), customer: "Gil" });
     await openAgenda(page, business.owner);
-    await expect(board(page).getByRole("button", { name: /^10:00 às 10:30, Gil/ })).toBeVisible();
+    await expect(
+      board(page).getByRole("button", { name: /^10:00 Gil, .*, até 10:30/ }),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Marcar horário" }).click();
     const booking = dialog(page, "Marcar horário");

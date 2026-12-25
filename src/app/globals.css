@@ -22,12 +22,13 @@
   --primary: oklch(0.25 0.035 262);
   --primary-foreground: oklch(1 0 0);
   --muted: oklch(0.95 0.007 262);
-  --muted-foreground: oklch(0.48 0.025 262);
+  /* Este e o vermelho se leem em todos os fundos daqui: 4,5 para 1 ou mais. */
+  --muted-foreground: oklch(0.47 0.025 262);
   --highlight: oklch(0.9 0.17 98);
   --highlight-foreground: oklch(0.25 0.035 262);
-  --destructive: oklch(0.52 0.19 27);
+  --destructive: oklch(0.5 0.19 27);
   /* Tinta diluída: um horário marcado, no quadro da agenda. */
-  --booked: oklch(0.87 0.04 262);
+  --booked: oklch(0.88 0.04 262);
   --border: oklch(0.9 0.01 262);
   --input: oklch(0.62 0.025 262);
   --ring: oklch(0.25 0.035 262);
