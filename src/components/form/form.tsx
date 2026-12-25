@@ -114,7 +114,7 @@ export function SubmitRow({
     <div className="grid gap-4">
       <FailureNotice problem={problem} />
       <div className="flex flex-wrap items-center gap-3">
-        <PendingButton pending={isPending} pendingLabel={pendingLabel}>
+        <PendingButton type="submit" pending={isPending} pendingLabel={pendingLabel}>
           {label}
         </PendingButton>
         {children}

@@ -54,7 +54,7 @@ async function Customers({ searchParams }: { searchParams: SearchParams }) {
             enterKeyHint="search"
           />
         </div>
-        <Button>Procurar</Button>
+        <Button type="submit">Procurar</Button>
       </Form>
       <div className="mt-5">
         {customers.length > 0 ? (

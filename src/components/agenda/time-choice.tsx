@@ -45,7 +45,7 @@ export function TimeChoice({
         <div role="alert" className="flex flex-wrap items-center gap-x-3 text-destructive">
           <span className="text-pretty">{failure.message}</span>
           {retry && (
-            <Button size="sm" variant="outline" type="button" onClick={retry}>
+            <Button size="sm" variant="outline" onClick={retry}>
               Tentar de novo
             </Button>
           )}

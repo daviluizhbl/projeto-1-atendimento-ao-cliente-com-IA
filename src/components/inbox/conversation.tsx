@@ -433,7 +433,7 @@ function Reply({ conversation, memberId }: Pick<ConversationProps, "conversation
           className="max-h-[30dvh] min-h-26"
         />
         <div className="flex gap-2 sm:grid">
-          <PendingButton pending={isPending} pendingLabel="Enviando…">
+          <PendingButton type="submit" pending={isPending} pendingLabel="Enviando…">
             Enviar
           </PendingButton>
           {isDraft && (

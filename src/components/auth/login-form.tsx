@@ -105,7 +105,7 @@ export function LoginForm() {
           {failure.form}
         </p>
       )}
-      <PendingButton pending={isPending} pendingLabel="Entrando…">
+      <PendingButton type="submit" pending={isPending} pendingLabel="Entrando…">
         Entrar
       </PendingButton>
     </form>

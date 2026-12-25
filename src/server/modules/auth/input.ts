@@ -37,7 +37,7 @@ export const inviteTokenBody = z.strictObject({ token });
 export const acceptInviteBody = z.strictObject({
   token,
   /** Só de quem ainda não tem conta. */
-  name: text(80).optional(),
+  name: text(80, "Informe seu nome.").optional(),
   password: newPassword.optional(),
 });
 

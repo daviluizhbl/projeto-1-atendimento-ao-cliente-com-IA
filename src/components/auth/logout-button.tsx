@@ -30,6 +30,7 @@ export function LogoutButton() {
     <>
       <form action={submit}>
         <PendingButton
+          type="submit"
           pending={isPending}
           pendingLabel="Saindo…"
           variant="outline"
