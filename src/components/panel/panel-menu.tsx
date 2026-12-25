@@ -18,6 +18,7 @@ import { useEffect, useState } from "react";
 import * as z from "zod/mini";
 import { callApi } from "@/components/api/call-api";
 import { usePoll } from "@/components/api/use-poll";
+import { NewTabLogin } from "@/components/form/form";
 import { PANEL_WIDTH } from "./page";
 
 const ALERT_SECONDS = 15;
@@ -66,6 +67,7 @@ const ITEMS: Item[] = [
 /** O que espera por alguém da equipe. Nulo: não é assunto de quem está vendo. */
 export interface PanelAlerts {
   waitingConversations: number | null;
+  unansweredConversations: number | null;
   stuckEvents: number | null;
 }
 
@@ -76,9 +78,11 @@ interface PanelMenuProps {
 
 /** Menu do painel e, logo abaixo, o aviso do que espera pela equipe, em qualquer página. */
 export function PanelMenu({ areas, alerts: initial }: PanelMenuProps) {
-  const { waitingConversations, stuckEvents } = useAlerts(initial);
-  const waiting = waitingConversations ?? 0;
-  useTitleCount(waiting);
+  const { alerts, trouble } = useAlerts(initial);
+  const waiting = alerts.waitingConversations ?? 0;
+  const unanswered = alerts.unansweredConversations ?? 0;
+  const inInbox = waiting + unanswered;
+  useTitleCount(inInbox);
 
   return (
     <>
@@ -88,11 +92,11 @@ export function PanelMenu({ areas, alerts: initial }: PanelMenuProps) {
       >
         <ul role="list" className="mx-auto flex max-w-6xl max-lg:justify-around lg:gap-1 lg:px-3">
           {ITEMS.filter(({ area }) => !area || areas.includes(area)).map((item) => (
-            <MenuItem key={item.href} item={item} count={item.area === "inbox" ? waiting : 0} />
+            <MenuItem key={item.href} item={item} count={item.area === "inbox" ? inInbox : 0} />
           ))}
         </ul>
       </nav>
-      <AlertBanner waiting={waiting} stuck={stuckEvents ?? 0} />
+      <AlertBanner {...{ waiting, unanswered, trouble }} stuck={alerts.stuckEvents ?? 0} />
     </>
   );
 }
@@ -134,30 +138,60 @@ function MenuItem({ item, count }: { item: Item; count: number }) {
   );
 }
 
-/** Amarelo de marca-texto: é o que só anda se alguém da equipe agir. */
-function AlertBanner({ waiting, stuck }: { waiting: number; stuck: number }) {
+interface AlertBannerProps {
+  waiting: number;
+  unanswered: number;
+  stuck: number;
+  trouble: Trouble | null;
+}
+
+function AlertBanner({ waiting, unanswered, stuck, trouble }: AlertBannerProps) {
   return (
     // Sempre na página: o leitor de tela só anuncia mudança em região que já existia.
-    <div role="status" className="peer/avisos bg-highlight text-highlight-foreground">
-      {(waiting > 0 || stuck > 0) && (
-        <div className={cn(PANEL_WIDTH, "flex flex-wrap gap-x-8 py-0.5")}>
-          {waiting > 0 && (
-            <Alert href="/painel/atendimentos?situacao=esperando" action="Atender">
-              {waiting === 1
-                ? "1 conversa espera pela equipe."
-                : `${waiting} conversas esperam pela equipe.`}
-            </Alert>
-          )}
-          {stuck > 0 && (
-            <Alert href="/painel/configuracoes/situacao" action="Ver">
-              {stuck === 1 ? "1 envio não saiu." : `${stuck} envios não saíram.`}
-            </Alert>
-          )}
+    <div role="status" className="peer/avisos">
+      {trouble && <TroubleNotice trouble={trouble} />}
+      {waiting + unanswered + stuck > 0 && (
+        // Amarelo de marca-texto: é o que só anda se alguém da equipe agir.
+        <div className="bg-highlight text-highlight-foreground">
+          <div className={cn(PANEL_WIDTH, "flex flex-wrap gap-x-8 py-0.5")}>
+            {waiting > 0 && (
+              <Alert href="/painel/atendimentos?situacao=esperando" action="Atender">
+                {waiting === 1
+                  ? "1 conversa espera pela equipe."
+                  : `${waiting} conversas esperam pela equipe.`}
+              </Alert>
+            )}
+            {unanswered > 0 && (
+              <Alert href="/painel/atendimentos?situacao=equipe" action="Responder">
+                {unanswered === 1
+                  ? "1 cliente espera resposta."
+                  : `${unanswered} clientes esperam resposta.`}
+              </Alert>
+            )}
+            {stuck > 0 && (
+              <Alert href="/painel/configuracoes/situacao" action="Ver">
+                {stuck === 1 ? "1 envio não saiu." : `${stuck} envios não saíram.`}
+              </Alert>
+            )}
+          </div>
         </div>
       )}
     </div>
   );
 }
+
+/** Um número parado parece um número certo: a tela diz que deixou de saber. */
+const TroubleNotice = ({ trouble }: { trouble: Trouble }) => (
+  <p className="bg-destructive/8 py-2 text-destructive">
+    <span className={cn(PANEL_WIDTH, "block text-pretty")}>
+      <strong>
+        {trouble === "signed_out" ? "Sua sessão terminou." : "Sem resposta do servidor."}
+      </strong>{" "}
+      O que está na tela pode estar desatualizado.
+      {trouble === "signed_out" && <NewTabLogin />}
+    </span>
+  </p>
+);
 
 function Alert({
   href,
@@ -183,23 +217,36 @@ function Alert({
 
 const alertsSchema = z.object({
   waitingConversations: z.nullable(z.number()),
+  unansweredConversations: z.nullable(z.number()),
   stuckEvents: z.nullable(z.number()),
 });
 
+/** Por que o painel deixou de saber o que acontece. */
+type Trouble = "signed_out" | "offline";
+
+/** Uma falha só não diz nada: ao acordar, o celular leva uns segundos para achar a rede. */
+const MISSES_TO_TELL = 2;
+
 /** Consulta de tempos em tempos, também com a aba no fundo. */
-function useAlerts(initial: PanelAlerts): PanelAlerts {
-  const [polled, setPolled] = useState({ since: initial, alerts: initial });
+function useAlerts(initial: PanelAlerts): { alerts: PanelAlerts; trouble: Trouble | null } {
+  const fresh = { since: initial, alerts: initial, misses: 0, isSignedOut: false };
+  const [polled, setPolled] = useState(fresh);
   usePoll(
-    () => {
-      if (initial.waitingConversations === null && initial.stuckEvents === null) return;
-      void callApi({ url: "/api/alerts", schema: alertsSchema }).then(({ data }) => {
-        if (data) setPolled({ since: initial, alerts: data });
+    async () => {
+      const { data, failure } = await callApi({ url: "/api/alerts", schema: alertsSchema });
+      setPolled((last) => {
+        if (data) return { ...fresh, alerts: data };
+        const { alerts, misses } = last.since === initial ? last : fresh;
+        const isSignedOut = failure.code === "unauthenticated";
+        return { since: initial, alerts, misses: misses + 1, isSignedOut };
       });
     },
     { everyMs: ALERT_SECONDS * 1000, inBackground: true },
   );
   // A página acabou de se atualizar: o que ela trouxe é mais novo que a última consulta.
-  return polled.since === initial ? polled.alerts : initial;
+  const { alerts, misses, isSignedOut } = polled.since === initial ? polled : fresh;
+  if (isSignedOut) return { alerts, trouble: "signed_out" };
+  return { alerts, trouble: misses >= MISSES_TO_TELL ? "offline" : null };
 }
 
 const COUNT = /^\(\d+\) /;

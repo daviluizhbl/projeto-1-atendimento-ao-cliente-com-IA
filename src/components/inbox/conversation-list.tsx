@@ -108,6 +108,11 @@ function ConversationRow({ conversation, place, timezone, now }: ConversationRow
                 : SITUATION_LABELS[status]}
             </span>
           )}
+          {status === "human" && lastMessage?.direction === "inbound" && (
+            <span className="rounded-sm bg-highlight px-1.5 font-semibold text-highlight-foreground">
+              Sem resposta
+            </span>
+          )}
           {category && <span>{CATEGORY_LABELS[category]}</span>}
           <PriorityLabel priority={priority} />
         </span>

@@ -7,7 +7,7 @@ import { cn } from "cn";
 import { AgendaActions } from "@/components/agenda/agenda-actions";
 import { RefreshEvery } from "@/components/api/refresh-every";
 import { Conversation } from "@/components/inbox/conversation";
-import { ConversationList } from "@/components/inbox/conversation-list";
+import { ConversationList, type ConversationItem } from "@/components/inbox/conversation-list";
 import { InboxFilters } from "@/components/inbox/inbox-filters";
 import { inboxLink, type InboxPlace } from "@/components/inbox/inbox-place";
 import { SITUATION_LABELS, SITUATION_SLUGS } from "@/components/inbox/labels";
@@ -97,15 +97,13 @@ interface InboxProps {
 async function Conversations({ principal, place, now }: InboxProps) {
   const { tenantId, tenant } = principal;
   const { status, pages = 1 } = place;
-  const { conversations, hasMore } = await listPages(tenantId, place);
+  const listed = await listPages(tenantId, place);
   // Sem filtro de situação, quem espera pela equipe vem antes, na ordem em que convém atender.
-  const waiting =
-    status && status !== "waiting_human"
-      ? []
-      : status
-        ? conversations
-        : await listConversations(tenantId, { ...filtersOf(place), status: "waiting_human" });
-  const others = conversations.filter((each) => each.status !== "waiting_human");
+  const urgent = status ? null : await listPages(tenantId, { ...place, status: "waiting_human" });
+  const isWaiting = (each: ConversationItem) => each.status === "waiting_human";
+  const waiting = urgent?.conversations ?? listed.conversations.filter(isWaiting);
+  const others = listed.conversations.filter((each) => !isWaiting(each));
+  const hasMore = listed.hasMore || urgent?.hasMore;
   const shared = { place, timezone: tenant.timezone, now };
 
   return (
@@ -139,16 +137,14 @@ async function Conversations({ principal, place, now }: InboxProps) {
   );
 }
 
-const filtersOf = ({ category, priority }: InboxPlace) => ({ category, priority });
-
 const PAGE = 50;
 
 /** As páginas abertas, desde a primeira: a lista muda enquanto se olha para ela. */
-async function listPages(tenantId: string, place: InboxPlace) {
-  const filters = { ...filtersOf(place), status: place.status };
+async function listPages(tenantId: string, { status, category, priority, pages = 1 }: InboxPlace) {
+  const filters = { status, category, priority };
   const conversations = await listConversations(tenantId, filters);
   let hasMore = conversations.length === PAGE;
-  for (let page = 1; page < (place.pages ?? 1) && hasMore; page += 1) {
+  for (let page = 1; page < pages && hasMore; page += 1) {
     const after = conversations.at(-1)?.id;
     const next = await listConversations(tenantId, { ...filters, after });
     conversations.push(...next);

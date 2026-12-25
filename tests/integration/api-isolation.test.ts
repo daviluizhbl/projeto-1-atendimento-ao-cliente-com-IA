@@ -306,7 +306,10 @@ describe("o dono de um negócio com os IDs de outro", () => {
     [
       "responder a um cliente de lá",
       () =>
-        asOwner(reply, "POST", { params: { id: theirs.conversation.id }, body: { text: "Oi" } }),
+        asOwner(reply, "POST", {
+          params: { id: theirs.conversation.id },
+          body: { text: "Oi", lastReceivedId: null },
+        }),
     ],
     ...(
       [

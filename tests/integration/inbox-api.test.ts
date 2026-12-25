@@ -62,8 +62,11 @@ async function waiting(): Promise<{ chat: Chat; id: string }> {
   return { chat, id: (await chat.stored()).id };
 }
 
-const send = (id: string, text: string, key?: string) =>
-  asStaff(reply, "POST", { params: { id }, body: { text }, key });
+/** Quem responde tem na tela a última mensagem do cliente. */
+const send = async (id: string, text: string, key?: string) => {
+  const { lastReceivedId } = await open(id);
+  return asStaff(reply, "POST", { params: { id }, body: { text, lastReceivedId }, key });
+};
 
 const messageOf = ({ messages }: { messages: { id: string }[] }, id: string) =>
   messages.find((message) => message.id === id);
@@ -292,6 +295,43 @@ describe("assumir e responder", () => {
     expect(await chat.receive()).toEqual(["um", "dois", "três"]);
   });
 
+  it("quem não viu a última mensagem não responde sem querer a ela", async () => {
+    const { chat, id } = await waiting();
+    const { lastReceivedId } = await open(id);
+    await chat.say("melhor: pode cancelar tudo?");
+    const answer = { text: "Pode sim!", lastReceivedId };
+    const refused = await asStaff(reply, "POST", { params: { id }, body: answer });
+    expect([refused.status, refused.body.error.code]).toEqual([409, "unseen_message"]);
+    // Nem assumiu.
+    expect(await open(id)).toMatchObject({ status: "waiting_human", assignedTo: null });
+    expect(await chat.receive()).toEqual([]);
+  });
+
+  it("tentar de novo o que já saiu não manda outra, nem se o cliente escreveu no meio", async () => {
+    const { chat, id } = await waiting();
+    const first = await send(id, "Já vou ver!", "resposta-perdida");
+    await chat.say("obrigada");
+    const again = await send(id, "Já vou ver!", "resposta-perdida");
+    expect([again.status, again.body]).toEqual([201, first.body]);
+    expect(
+      await adminDb.message.count({ where: { conversationId: id, body: "Já vou ver!" } }),
+    ).toBe(1);
+  });
+
+  it("o rascunho some quando o cliente escreve de novo: ele não contava com isso", async () => {
+    const { chat, id } = await waiting();
+    expect((await open(id)).draft).toBe(DRAFT);
+    // Antes mesmo de o worker ver a mensagem.
+    await chat.write("deixa, já achei");
+    expect((await open(id)).draft).toBeNull();
+    await chat.receive();
+    expect((await open(id)).draft).toBeNull();
+
+    // Quem escreve a mesma coisa por conta própria não está aprovando nada.
+    const { body } = await send(id, DRAFT);
+    expect(messageOf(await open(id), body.id)).toMatchObject({ author: { type: "user" } });
+  });
+
   it("passadas 24 horas da última mensagem do cliente, explica por que não manda", async () => {
     const { id } = await waiting();
     await adminDb.message.updateMany({
@@ -429,7 +469,7 @@ it("quem só atende não abre a caixa de entrada", async () => {
     await call(take, "POST", { cookie: session, params }),
     await call(release, "POST", { cookie: session, params, body: seen }),
     await call(close, "POST", { cookie: session, params, body: seen }),
-    await call(reply, "POST", { cookie: session, params, body: { text: "Oi" } }),
+    await call(reply, "POST", { cookie: session, params, body: { ...seen, text: "Oi" } }),
   ];
   expect(attempts.map(({ status }) => status)).toEqual(attempts.map(() => 403));
 });

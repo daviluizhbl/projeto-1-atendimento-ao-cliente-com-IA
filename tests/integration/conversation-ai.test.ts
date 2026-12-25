@@ -434,9 +434,10 @@ describe("alguém mexe na conversa enquanto a IA pensa", () => {
       const { id: conversationId, messages } = await chat.stored();
       const target = { tenantId, conversationId, actor: staffActor(membership.id) };
       const lastReceivedId = messages.at(-1)?.id ?? null;
+      const seen = { ...target, lastReceivedId };
       await takeConversation(target);
-      await replyToCustomer({ ...target, text: "Já marquei aqui!" }, newRequest(), chat.now());
-      await releaseConversation({ ...target, lastReceivedId }, chat.now());
+      await replyToCustomer({ ...seen, text: "Já marquei aqui!" }, newRequest(), chat.now());
+      await releaseConversation(seen, chat.now());
     });
     const chat = startChat(business, { interpret });
     expect(await chat.say("queria ver um horário aí")).toBe("Já marquei aqui!");

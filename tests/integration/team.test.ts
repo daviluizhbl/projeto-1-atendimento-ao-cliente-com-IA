@@ -276,11 +276,11 @@ describe("equipe", () => {
     expect(body.permissions).toContain("team.manage");
   });
 
-  it("desativar encerra as sessões, e as conversas dela voltam a esperar por alguém", async () => {
+  /** Alguém que atende, com uma conversa assumida. */
+  async function attendant() {
     const { tenantId, channel, customer } = business;
     const { user, membership } = await createMember(tenantId, { role: "admin" });
-    const session = await sessionCookieFor(user.email);
-    const conversation = await adminDb.conversation.create({
+    const { id: conversationId } = await adminDb.conversation.create({
       data: {
         tenantId,
         channelId: channel.id,
@@ -289,16 +289,54 @@ describe("equipe", () => {
         assignedToId: membership.id,
       },
     });
+    const conversation = () =>
+      adminDb.conversation.findUniqueOrThrow({ where: { id: conversationId } });
+    return { user, membership, conversationId, conversation };
+  }
+
+  it("desativar encerra as sessões, e as conversas dela voltam a esperar por alguém", async () => {
+    const { user, membership, conversation } = await attendant();
+    const session = await sessionCookieFor(user.email);
     const { body } = await change(membership.id, { role: "admin", active: false });
     expect(body.member.active).toBe(false);
     expect((await call(me, "GET", { cookie: session })).status).toBe(401);
-    expect(
-      await adminDb.conversation.findUniqueOrThrow({ where: { id: conversation.id } }),
-    ).toMatchObject({ status: "waiting_human", assignedToId: null });
+    expect(await conversation()).toMatchObject({ status: "waiting_human", assignedToId: null });
 
     await change(membership.id, { role: "staff" });
     expect((await attemptLogin(user.email, PASSWORD)).status).toBe(204);
-    expect(await listTeam(tenantId)).toMatchObject([{ role: "owner" }, { role: "staff" }]);
+    expect(await listTeam(business.tenantId)).toMatchObject([{ role: "owner" }, { role: "staff" }]);
+  });
+
+  it("passar para um papel que não atende também solta as conversas; outra mudança, não", async () => {
+    const { membership, conversation } = await attendant();
+    await change(membership.id, { role: "admin", canViewAllSchedules: true });
+    expect(await conversation()).toMatchObject({
+      status: "human",
+      assignedToId: membership.id,
+    });
+    await change(membership.id, { role: "staff" });
+    expect(await conversation()).toMatchObject({ status: "waiting_human", assignedToId: null });
+  });
+
+  it("desativar alguém no instante em que ele responde: um espera o outro, e ninguém trava", async () => {
+    const { membership, conversationId, conversation } = await attendant();
+    const { tenantId } = business;
+    const { leaving } = await adminDb.$transaction(async (tx) => {
+      // A resposta já segura a conversa…
+      await tx.$executeRaw`SELECT 1 FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
+      const leaving = change(membership.id, { role: "admin", active: false });
+      await untilBlocking(tx, 1);
+      // …e só agora grava a mensagem, em nome de quem está sendo desativado.
+      await tx.message.create({
+        data: {
+          ...{ tenantId, conversationId, authorId: membership.id, body: "Oi!" },
+          ...{ direction: "outbound", status: "queued", authorType: "user" },
+        },
+      });
+      return { leaving };
+    });
+    expect((await leaving).status).toBe(200);
+    expect(await conversation()).toMatchObject({ status: "waiting_human", assignedToId: null });
   });
 
   it("ninguém muda o próprio papel nem se desativa, mas pode se ligar a um profissional", async () => {
@@ -382,6 +420,22 @@ describe("mais de um negócio", () => {
     });
     expect((await call(me, "GET", { cookie })).status).toBe(401);
     expect(await adminDb.session.count({ where: { userId: owner.user.id } })).toBe(1);
+  });
+
+  it("a aba que ficou no negócio anterior não lê nem grava neste", async () => {
+    const other = await createOpenBusiness();
+    const { membership } = await createMember(other.tenantId, { userId: owner.user.id });
+    const switched = await call(switchTo, "POST", { cookie, body: { tenantId: other.tenantId } });
+    const session = switched.headers.get("set-cookie")?.split(";")[0];
+    const from = (memberId: string) => ({ cookie: session, headers: { "x-member-id": memberId } });
+
+    const stale = from(owner.membership.id);
+    const refused = [await call(me, "GET", stale), await inviteTo(newEmail(), {}, stale)];
+    expect(refused.map(({ status, body }) => [status, body.error.code])).toEqual(
+      refused.map(() => [412, "session_changed"]),
+    );
+    expect(await listInvites(other.tenantId)).toEqual([]);
+    expect((await call(me, "GET", from(membership.id))).status).toBe(200);
   });
 
   it("só entra onde tem vínculo ativo, e a lista mostra só esses", async () => {

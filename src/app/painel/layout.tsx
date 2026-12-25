@@ -3,6 +3,7 @@ import { LogoutButton } from "@/components/auth/logout-button";
 import { BusinessSwitcher } from "@/components/panel/business-switcher";
 import { NoticeProvider } from "@/components/notices";
 import { PanelMenu, PanelMenuSkeleton, type PanelArea } from "@/components/panel/panel-menu";
+import { SessionGuard } from "@/components/panel/session-guard";
 import { SignedInAs, SignedInAsSkeleton } from "@/components/panel/signed-in-as";
 import { TopBar } from "@/components/top-bar";
 import { listBusinesses } from "@/server/modules/auth/businesses";
@@ -55,7 +56,13 @@ async function CurrentAccount() {
 
 async function CurrentMenu() {
   const principal = await currentPrincipal();
-  return <PanelMenu areas={areasOf(principal)} alerts={await readAlerts(principal)} />;
+  const { membershipId, tenant } = principal;
+  return (
+    <>
+      <SessionGuard memberId={membershipId} businessName={tenant.name} />
+      <PanelMenu areas={areasOf(principal)} alerts={await readAlerts(principal)} />
+    </>
+  );
 }
 
 function areasOf({ permissions }: Principal): PanelArea[] {

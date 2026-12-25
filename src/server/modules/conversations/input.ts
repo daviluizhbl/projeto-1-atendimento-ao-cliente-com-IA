@@ -26,4 +26,4 @@ export const historyQuery = z.strictObject({
 /** A última mensagem do cliente que a pessoa tinha na tela. */
 export const seenBody = z.strictObject({ lastReceivedId: id.nullable() });
 
-export const replyBody = z.strictObject({ text: longText(MAX_TEXT, "Escreva a mensagem.") });
+export const replyBody = seenBody.extend({ text: longText(MAX_TEXT, "Escreva a mensagem.") });

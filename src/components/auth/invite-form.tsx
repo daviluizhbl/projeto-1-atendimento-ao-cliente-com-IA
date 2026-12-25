@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import * as z from "zod/mini";
+import { tellOtherTabs } from "@/components/api/session";
 import { useRequest } from "@/components/api/use-request";
 import { TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
@@ -81,6 +82,7 @@ function Accept({ token, invite: { businessName, email, hasAccount } }: AcceptPr
       schema: accepted,
       onDone: ({ signedIn }) => {
         if (!signedIn) return setHasJoined(true);
+        tellOtherTabs();
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa: nada que a aba guardou de outra sessão é reaproveitado
         window.location.assign("/painel");
       },

@@ -81,7 +81,33 @@ export async function returnToBot(
   });
 }
 
-/** Um rascunho responde ao que o cliente disse naquele momento. Depois disso, engana. */
+/**
+ * A sugestão da IA, enquanto serve: ela responde ao que o cliente disse até ali, e depois disso
+ * engana. O turno que a grava marca com a mesma hora as mensagens que levou em conta.
+ */
+export async function findDraft(
+  db: TenantDb,
+  tenantId: string,
+  conversationId: string,
+): Promise<string | null> {
+  const mine = { tenantId, conversationId };
+  const draft = await db.message.findFirst({
+    where: { ...mine, status: "draft" },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    select: { body: true, createdAt: true },
+  });
+  if (!draft) return null;
+  const { createdAt } = draft;
+  const ignored = await db.message.count({
+    where: {
+      ...mine,
+      direction: "inbound",
+      OR: [{ handledAt: null }, { handledAt: { gt: createdAt } }],
+    },
+  });
+  return ignored === 0 ? draft.body : null;
+}
+
 export const discardDrafts = (db: TenantDb, tenantId: string, conversationId: string) =>
   db.message.updateMany({
     where: { tenantId, conversationId, status: "draft" },

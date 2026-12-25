@@ -2,7 +2,7 @@ import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { ConversationClosedError, ReplyWindowClosedError, UnseenMessageError } from "./errors";
-import { discardDrafts, returnToBot } from "./handoff";
+import { discardDrafts, findDraft, returnToBot } from "./handoff";
 import { findLastReceivedId, findReplyDeadline } from "./inbox";
 import { lockConversation, type Conversation } from "./open-conversation";
 import { queueMessage } from "./outgoing";
@@ -61,21 +61,20 @@ export const closeConversation = ({ actor, ...target }: SeenTarget): Promise<voi
 
 /** Responde ao cliente, e assume a conversa: dois respondendo confundem. Devolve o ID. */
 export function replyToCustomer(
-  { actor, text, ...target }: Target & { text: string },
+  { actor, text, ...target }: SeenTarget & { text: string },
   key: RequestKey,
   now = new Date(),
 ): Promise<string> {
   const { tenantId, conversationId } = target;
   return withTenant(tenantId, (db) =>
     runOnce(db, { tenantId, ...key, request: { conversationId, text } }, now, async () => {
-      const conversation = await lockOpen(db, target);
+      const conversation = await lockSeen(db, target);
       const deadline = await findReplyDeadline(db, tenantId, conversationId);
       if (!deadline || deadline <= now) throw new ReplyWindowClosedError();
 
       await assign(db, conversation, actor);
-      const draft = { tenantId, conversationId, status: "draft" as const, body: text };
       // O rascunho enviado sem mudar uma vírgula é da IA, com o aval de quem o mandou.
-      const isApproved = (await db.message.count({ where: draft })) > 0;
+      const isApproved = (await findDraft(db, tenantId, conversationId)) === text;
       const author = isApproved ? { ...actor, type: "ai" as const } : actor;
       await discardDrafts(db, tenantId, conversationId);
       return queueMessage(db, { tenantId, conversationId, text, author }, now);

@@ -4,12 +4,14 @@ import { POST as handle } from "@/app/api/stuck-events/route";
 import { listStuckEvents } from "@/server/modules/outbox/stuck-events";
 import { signIn } from "../support/api";
 import {
+  addMinutes,
   adminDb,
   appointmentData,
+  createMember,
   createOpenBusiness,
   type OpenBusinessFixture,
 } from "../support/fixtures";
-import { call } from "../support/http";
+import { call, sessionCookieFor } from "../support/http";
 import { processEvents } from "../support/outbox";
 import { at } from "../support/scheduling";
 
@@ -150,15 +152,56 @@ describe("avisos do painel", () => {
   const read = async (session = cookie) => (await call(alerts, "GET", { cookie: session })).body;
 
   it("conta quem espera por gente e o que a fila abandonou", async () => {
-    expect(await read()).toEqual({ waitingConversations: 0, stuckEvents: 0 });
+    const nothing = { waitingConversations: 0, unansweredConversations: 0, stuckEvents: 0 };
+    expect(await read()).toEqual(nothing);
     await openConversation("waiting_human");
     await abandonedAppointment();
-    expect(await read()).toEqual({ waitingConversations: 1, stuckEvents: 1 });
+    expect(await read()).toEqual({ ...nothing, waitingConversations: 1, stuckEvents: 1 });
+  });
+
+  it("conversa assumida e sem resposta: quem assumiu sabe na hora, os outros se demorar", async () => {
+    const { tenantId } = business;
+    const { membership, user } = await createMember(tenantId, { role: "admin" });
+    const { id } = await openConversation("waiting_human");
+    await adminDb.conversation.update({
+      where: { id },
+      data: { status: "human", assignedToId: membership.id },
+    });
+    const session = await sessionCookieFor(user.email);
+    const unanswered = async () => [
+      (await read(session)).unansweredConversations,
+      (await read()).unansweredConversations,
+    ];
+    const say = (direction: "inbound" | "outbound", minutesAgo: number) =>
+      adminDb.message.create({
+        data: {
+          ...{ tenantId, conversationId: id, direction, body: "Oi" },
+          ...(direction === "inbound"
+            ? { status: "received" as const, authorType: "customer" as const }
+            : { status: "sent" as const, authorType: "user" as const }),
+          createdAt: addMinutes(new Date(), -minutesAgo),
+        },
+      });
+    expect(await unanswered()).toEqual([0, 0]);
+    await say("inbound", 30);
+    expect(await unanswered()).toEqual([1, 1]);
+    await say("outbound", 20);
+    expect(await unanswered()).toEqual([0, 0]);
+    await say("inbound", 5);
+    expect(await unanswered()).toEqual([1, 0]);
+
+    // Encerrada, ninguém mais espera.
+    await adminDb.conversation.update({ where: { id }, data: { status: "closed" } });
+    expect(await unanswered()).toEqual([0, 0]);
   });
 
   it("quem só atende não recebe aviso do que não pode abrir", async () => {
     await openConversation("waiting_human");
     const staff = await signIn(business.tenantId, { role: "staff" });
-    expect(await read(staff)).toEqual({ waitingConversations: null, stuckEvents: null });
+    expect(await read(staff)).toEqual({
+      waitingConversations: null,
+      unansweredConversations: null,
+      stuckEvents: null,
+    });
   });
 });

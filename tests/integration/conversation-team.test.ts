@@ -468,13 +468,15 @@ describe("responder ao lembrete", () => {
     await chat.say("atendente");
     chat.wait(6);
     await processEvents(tenantId, chat.now());
-    const { id: conversationId, state } = await chat.stored();
+    const { id: conversationId, state, messages } = await chat.stored();
     expect(state).toMatchObject({ pending: { kind: "attendance" } });
 
     const { membership } = await createMember(tenantId);
-    const actor = staffActor(membership.id);
+    const lastReceivedId =
+      messages.findLast(({ direction }) => direction === "inbound")?.id ?? null;
+    const target = { tenantId, conversationId, lastReceivedId, actor: staffActor(membership.id) };
     const text = "Vai querer a hidratação também?";
-    await replyToCustomer({ tenantId, conversationId, actor, text }, newRequest(), chat.now());
+    await replyToCustomer({ ...target, text }, newRequest(), chat.now());
     expect(await chat.receive()).toEqual([text]);
     expect(await chat.say("sim")).toBe("");
     expect(await storedAppointments(tenantId)).toMatchObject([{ status: "pending_confirmation" }]);

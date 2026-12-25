@@ -1,6 +1,7 @@
 "use client";
 
 import { startTransition, useActionState, useEffect, useRef } from "react";
+import { tellOtherTabs } from "@/components/api/session";
 import { PendingButton } from "@/components/pending-button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,6 +19,7 @@ async function signIn({ attempt }: FormState, form: FormData): Promise<FormState
   const failure = await requestLogin({ email, password: String(form.get("password")) });
   if (failure) return { attempt: attempt + 1, email, failure };
 
+  tellOtherTabs();
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa: nada que a aba guardou de outra sessão é reaproveitado
   window.location.assign("/painel");
   // Nunca termina, de propósito: o botão segue em "Entrando…" até a página dar lugar ao painel.

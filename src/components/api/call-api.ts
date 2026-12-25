@@ -1,4 +1,5 @@
 import * as z from "zod/mini";
+import { reportSessionChanged, screenMember, SESSION_CHANGED } from "./session";
 
 const TIMEOUT_MS = 20_000;
 
@@ -53,27 +54,52 @@ export async function callApi<Data>({
   signal,
   schema,
 }: ApiRequest & { schema?: z.ZodMiniType<Data> }): Promise<Answer<Data | null>> {
+  const member = screenMember();
+  const limit = limitTo(TIMEOUT_MS, signal);
   let response: Response;
   let content: unknown;
   try {
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
     response = await fetch(url, {
       method,
       headers: {
         ...(body !== undefined && { "content-type": "application/json" }),
         ...(key !== undefined && { "idempotency-key": key }),
+        ...(member !== null && { "x-member-id": member }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      signal: limit.signal,
     });
     content = await readJson(response);
   } catch {
     return { failure: local("offline", OFFLINE) };
+  } finally {
+    limit.release();
   }
-  if (!response.ok) return { failure: describeFailure(response, content) };
+  if (!response.ok) {
+    const failure = describeFailure(response, content);
+    if (failure.code === SESSION_CHANGED) reportSessionChanged();
+    return { failure };
+  }
   if (!schema) return { data: null };
   const parsed = schema.safeParse(content);
   return parsed.success ? { data: parsed.data } : { failure: local("server_down", SERVER_DOWN) };
+}
+
+/**
+ * Desiste depois do prazo, ou antes, se quem pediu desistir. `AbortSignal.any` faria isto em uma
+ * linha, mas falta em navegadores que o Next ainda atende, como o do iPhone que parou no iOS 16.
+ */
+function limitTo(ms: number, signal: AbortSignal | undefined) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, ms);
+  if (signal?.aborted) abort();
+  signal?.addEventListener("abort", abort);
+  const release = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  };
+  return { signal: controller.signal, release };
 }
 
 /** Um proxy no caminho pode responder HTML: nesse caso só sabemos que falhou. */

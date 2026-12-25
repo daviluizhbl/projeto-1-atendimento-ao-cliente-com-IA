@@ -1,11 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import type * as z from "zod/mini";
 import { callApi, type Answer, type ApiRequest, type Failure } from "./call-api";
 
 const INCOMPLETE = "Confira os campos destacados.";
+
+/** `randomUUID` só existe em endereço seguro, e falta em quem testa pelo IP da rede local. */
+const newKey = (): string =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
 
 export interface Problem {
   failure: Failure;
@@ -15,6 +21,10 @@ export interface Problem {
 
 interface Change<Data> extends ApiRequest {
   schema?: z.ZodMiniType<Data>;
+  /** O que faz deste pedido o mesmo de antes, quando não é ele inteiro. */
+  sameAs?: unknown;
+  /** Qual dos botões da tela foi tocado, se há mais de um: ver `progressOf`. */
+  action?: string;
   /** Roda junto com a página, que se atualiza. */
   onDone?: (data: Data) => void;
   /** Para o que a tela sabe resolver melhor que uma mensagem. Verdadeiro: não mostra erro. */
@@ -30,22 +40,34 @@ export function useRequest({ refreshes = true }: { refreshes?: boolean } = {}) {
   const [isPending, startTransition] = useTransition();
   const [problem, setProblem] = useState<Problem | null>(null);
   const intent = useRef<{ content: string; key: string } | null>(null);
+  const [lastAction, setLastAction] = useState<string>();
   const isBusy = useRef(false);
 
+  useEffect(() => {
+    // Só com a tela já em dia. Antes disso, um atalho do teclado mandaria outra vez o que
+    // continua no campo, e com chave nova: seria mesmo outro pedido.
+    if (!isPending) isBusy.current = false;
+  }, [isPending]);
+
   const send = useCallback(
-    <Data = null>({ schema, onDone, onFailure, ...request }: Change<Data>): void => {
+    <Data = null>({
+      schema,
+      sameAs,
+      action,
+      onDone,
+      onFailure,
+      ...request
+    }: Change<Data>): void => {
       if (isBusy.current) return;
       isBusy.current = true;
+      setLastAction(action);
       startTransition(async () => {
-        const content = JSON.stringify(request);
-        if (intent.current?.content !== content) {
-          intent.current = { content, key: crypto.randomUUID() };
-        }
+        const content = JSON.stringify(sameAs ?? request);
+        if (intent.current?.content !== content) intent.current = { content, key: newKey() };
         const { key } = intent.current;
         const answer = (await (schema
           ? callApi({ ...request, key, schema })
           : callApi({ ...request, key }))) as Answer<Data>;
-        isBusy.current = false;
         startTransition(() => {
           if (answer.failure) {
             const { failure } = answer;
@@ -80,7 +102,12 @@ export function useRequest({ refreshes = true }: { refreshes?: boolean } = {}) {
     setProblem((last) => ({ failure, attempt: (last?.attempt ?? 0) + 1 }));
   }, []);
   const forget = useCallback(() => setProblem(null), []);
-  return { send, isPending, problem, refuse, forget };
+  /** Para `PendingButton`: só o que foi tocado diz que está trabalhando. Os outros esperam. */
+  const progressOf = (action: string) => ({
+    pending: isPending && lastAction === action,
+    waiting: isPending && lastAction !== action,
+  });
+  return { send, isPending, progressOf, problem, refuse, forget };
 }
 
 export type Request = ReturnType<typeof useRequest>;

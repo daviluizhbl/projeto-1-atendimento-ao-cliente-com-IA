@@ -7,6 +7,7 @@ import { refuseDuplicate } from "@/server/platform/db/errors";
 import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import { LastOwnerError, OwnAccessError } from "./errors";
 import type { memberBody } from "./input";
+import { permissionsOf } from "./permissions";
 import { actorOf, requireTeamChange, type Principal } from "./principal";
 
 export interface Member {
@@ -65,11 +66,12 @@ export function updateMember(
       select: { id: true },
     });
     await requireAnOwner(db, tenantId);
-    // Quem perdeu o acesso não responde mais: as conversas dele voltam a esperar pela equipe.
-    if (!active)
-      await leaveConversations(db, { tenantId, memberId: id, actor: actorOf(principal) });
-
     const after = await findMember(db, tenantId, id);
+    // Sem o acesso, ou em um papel que não atende, não há como responder: as conversas dele
+    // voltam a esperar pela equipe.
+    if (!active || !permissionsOf(after).has("inbox.manage")) {
+      await leaveConversations(db, { tenantId, memberId: id, actor: actorOf(principal) });
+    }
     await recordAudit(db, tenantId, actorOf(principal), {
       entityType: "membership",
       entityId: id,
@@ -99,13 +101,14 @@ export async function requireFreeProfessional(
 
 /**
  * Trava também todos os donos, sempre na mesma ordem: dois que se rebaixassem ao mesmo tempo
- * deixariam o negócio sem nenhum.
+ * deixariam o negócio sem nenhum. `NO KEY`: a trava inteira pararia quem está respondendo a um
+ * cliente em nome da pessoa, e esta transação ainda vai esperar pela conversa.
  */
 async function lockMember(db: TenantDb, tenantId: string, id: string) {
   await db.$executeRaw`
     SELECT 1 FROM memberships
     WHERE tenant_id = ${tenantId}::uuid AND (role = 'owner' OR id = ${id}::uuid)
-    ORDER BY id FOR UPDATE`;
+    ORDER BY id FOR NO KEY UPDATE`;
   return findMember(db, tenantId, id);
 }
 

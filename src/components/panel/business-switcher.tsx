@@ -2,6 +2,7 @@
 
 import { Building2 } from "lucide-react";
 import { useState } from "react";
+import { tellOtherTabs } from "@/components/api/session";
 import { useRequest } from "@/components/api/use-request";
 import { FailureNotice } from "@/components/form/form";
 import { Button } from "@/components/ui/button";
@@ -22,8 +23,11 @@ export function BusinessSwitcher({ others }: BusinessSwitcherProps) {
       method: "POST",
       url: "/api/auth/switch",
       body: { tenantId },
-      // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa: nada do negócio anterior pode continuar na memória da aba
-      onDone: () => window.location.assign("/painel"),
+      onDone: () => {
+        tellOtherTabs();
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa: nada do negócio anterior pode continuar na memória da aba
+        window.location.assign("/painel");
+      },
     });
 
   return (

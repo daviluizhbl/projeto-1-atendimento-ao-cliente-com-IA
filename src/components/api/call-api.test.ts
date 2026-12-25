@@ -1,7 +1,8 @@
 import * as z from "zod/mini";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { callApi } from "./call-api";
 import { alternativesIn, instant } from "./schemas";
+import { ownScreen } from "./session";
 
 const respondWith = (response: Response) => {
   const fetched = vi.fn().mockResolvedValue(response);
@@ -79,6 +80,65 @@ describe("callApi", () => {
     expect((await callApi({ url: "/x" })).failure).toMatchObject({
       code: "offline",
       message: "Não conseguimos conectar. Confira sua internet e tente de novo.",
+    });
+  });
+
+  it("diz de quem é a tela, e avisa a moldura do painel quando a sessão já é de outro", async () => {
+    const onChanged = vi.fn();
+    const leave = ownScreen({ memberId: "rita", onChanged });
+    const fetched = respondWith(refusal(412, { code: "session_changed" }));
+    const { failure } = await callApi({ url: "/x" });
+    // Não é conflito: buscar a página de novo traria os dados do outro negócio.
+    expect(failure).toMatchObject({ code: "session_changed", isConflict: false });
+    expect(fetched).toHaveBeenCalledWith(
+      "/x",
+      expect.objectContaining({ headers: { "x-member-id": "rita" } }),
+    );
+    expect(onChanged).toHaveBeenCalledOnce();
+
+    leave();
+    const outside = respondWith(new Response(null, { status: 204 }));
+    await callApi({ url: "/x" });
+    expect(outside).toHaveBeenCalledWith("/x", expect.objectContaining({ headers: {} }));
+  });
+
+  describe("desistir, também onde não existe AbortSignal.any", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.spyOn(AbortSignal, "any").mockImplementation(() => {
+        throw new TypeError("AbortSignal.any is not a function");
+      });
+      // Um servidor que nunca responde.
+      const fetchForever = (_: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          const stop = () => reject(new DOMException("", "AbortError"));
+          if (signal.aborted) stop();
+          signal.addEventListener("abort", stop);
+        });
+      vi.stubGlobal("fetch", fetchForever);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it("quando o prazo passa", async () => {
+      const { signal } = new AbortController();
+      const answer = callApi({ url: "/x", signal });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect((await answer).failure?.code).toBe("offline");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("quando quem perguntou já não quer saber, antes ou durante", async () => {
+      const controller = new AbortController();
+      const asked = callApi({ url: "/x", signal: controller.signal });
+      controller.abort();
+      const tooLate = callApi({ url: "/x", signal: controller.signal });
+      expect((await Promise.all([asked, tooLate])).map(({ failure }) => failure?.code)).toEqual([
+        "offline",
+        "offline",
+      ]);
     });
   });
 });

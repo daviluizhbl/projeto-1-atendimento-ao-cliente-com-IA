@@ -83,18 +83,18 @@ export function FailureNotice({
   );
 }
 
+export const LoginLink = ({ failure }: { failure: Failure }) =>
+  failure.code === "unauthenticated" ? <NewTabLogin /> : null;
+
 /** Em outra aba: quem estava no meio de um texto não o perde. */
-export function LoginLink({ failure }: { failure: Failure }) {
-  if (failure.code !== "unauthenticated") return null;
-  return (
-    <>
-      {" "}
-      <a href="/login" target="_blank" className="font-semibold underline underline-offset-2">
-        Entrar em outra aba
-      </a>
-    </>
-  );
-}
+export const NewTabLogin = () => (
+  <>
+    {" "}
+    <a href="/login" target="_blank" className="font-semibold underline underline-offset-2">
+      Entrar em outra aba
+    </a>
+  </>
+);
 
 interface SubmitRowProps {
   request: Pick<Request, "problem" | "isPending">;

@@ -108,11 +108,11 @@ test.describe("com o worker no ar", () => {
     ]);
 
     expect(await say("quero falar com uma pessoa")).toContain("Vou chamar alguém da equipe");
-    const { id, status, messages } = await read();
+    const { id, status, messages, lastReceivedId } = await read();
     expect(status).toBe("waiting_human");
     const answer = await request.post(`/api/conversations/${id}/messages`, {
       headers: { "idempotency-key": randomUUID() },
-      data: { text: "Oi, Bia! Aqui é a Rita. Como posso ajudar?" },
+      data: { text: "Oi, Bia! Aqui é a Rita. Como posso ajudar?", lastReceivedId },
     });
     expect(answer.status()).toBe(201);
     await expect

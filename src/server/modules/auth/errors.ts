@@ -17,6 +17,17 @@ export class AccessDisabledError extends AppError {
   }
 }
 
+/** O cookie é um só para todas as abas: em outra, a pessoa trocou de negócio ou de conta. */
+export class SessionChangedError extends AppError {
+  constructor() {
+    super(
+      "session_changed",
+      412,
+      "Em outra aba, você trocou de negócio ou entrou com outra conta. Recarregue esta página.",
+    );
+  }
+}
+
 /** Um erro só para link inventado, vencido, já usado ou cancelado. */
 export class InvalidInviteError extends AppError {
   constructor() {

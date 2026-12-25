@@ -227,6 +227,29 @@ export const callTeam = (
     return conversationId;
   });
 
+/** O cliente escreve de novo, e o robô, com a equipe na conversa, já leu e ficou calado. */
+export const writeAs = (
+  { tenantId }: BookableBusiness,
+  conversationId: string,
+  text: string,
+): Promise<{ id: string }> =>
+  withDatabase((prisma) =>
+    prisma.message.create({
+      data: {
+        ...{ tenantId, conversationId, body: text, handledAt: new Date() },
+        ...{ direction: "inbound", status: "received", authorType: "customer" },
+      },
+      select: { id: true },
+    }),
+  );
+
+/** A mesma pessoa passa a mandar também neste negócio. */
+export const joinTeam = ({ tenantId }: BookableBusiness, email: string) =>
+  withDatabase(async (prisma) => {
+    const { id: userId } = await prisma.user.findUniqueOrThrow({ where: { email } });
+    await prisma.membership.create({ data: { tenantId, userId, role: "owner" } });
+  });
+
 /** Códigos que "chegaram" a telefones novos. O de verdade só sai na mensagem, nunca na API. */
 export async function deliverCodes({ tenantId }: BookableBusiness, code: string, count: number) {
   const codeHash = await hashPassword(code);
