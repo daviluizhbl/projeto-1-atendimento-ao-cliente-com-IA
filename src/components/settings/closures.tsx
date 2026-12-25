@@ -3,6 +3,7 @@
 import { useState } from "react";
 import * as z from "zod/mini";
 import { AffectedList } from "@/components/agenda/affected-list";
+import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { SelectField, TextField } from "@/components/form/fields";
@@ -22,35 +23,32 @@ interface Closure {
 
 interface ClosuresProps {
   closures: Closure[];
-  today: string;
-  timezone: string;
+  setup: AgendaSetup;
 }
 
 const KIND_LABELS: Record<ClosureKind, string> = { holiday: "Feriado", day_off: "Folga" };
 
 const saved = z.object({ affected });
 
-export function Closures({ closures, today, timezone }: ClosuresProps) {
+export function Closures({ closures, setup }: ClosuresProps) {
   const announce = useAnnounce();
   const request = useRequest();
   const [left, setLeft] = useState<AgendaItem[]>([]);
-  // Limpa o formulário depois de cada dia acrescentado.
-  const [round, setRound] = useState(0);
 
-  const add = (form: FormData) =>
+  const add = (data: FormData, form: HTMLFormElement) =>
     request.send({
       method: "POST",
       url: "/api/business/closures",
       body: {
-        date: textOf(form, "date"),
-        kind: textOf(form, "kind"),
-        name: textOf(form, "name"),
+        date: textOf(data, "date"),
+        kind: textOf(data, "kind"),
+        name: textOf(data, "name"),
       },
       schema: saved,
       onDone: ({ affected: appointments }) => {
         announce("Dia fechado. Ninguém marca nele.");
         setLeft(appointments);
-        setRound((last) => last + 1);
+        form.reset();
       },
     });
 
@@ -68,13 +66,13 @@ export function Closures({ closures, today, timezone }: ClosuresProps) {
       {left.length > 0 && (
         <AffectedList
           appointments={left}
-          timezone={timezone}
+          setup={setup}
           reason="Há horários marcados no dia que você fechou."
         />
       )}
-      <Form key={round} request={request} onSubmit={add}>
+      <Form request={request} onSubmit={add}>
         <div className="grid gap-x-3 gap-y-5 sm:grid-cols-[11rem_9rem_minmax(0,1fr)]">
-          <TextField label="Dia" name="date" type="date" min={today} />
+          <TextField label="Dia" name="date" type="date" min={setup.today} />
           <SelectField label="Tipo" name="kind" defaultValue="holiday">
             {Object.entries(KIND_LABELS).map(([kind, label]) => (
               <option key={kind} value={kind}>

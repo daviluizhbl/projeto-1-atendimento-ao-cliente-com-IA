@@ -5,6 +5,7 @@ import { ProfileForm } from "@/components/settings/profile-form";
 import { SlugForm } from "@/components/settings/slug-form";
 import { getProfile } from "@/server/modules/business/profile";
 import { getEnv } from "@/server/platform/config/env";
+import { loadAgendaSetup } from "../../agenda-setup";
 import { principalWith } from "../../current-principal";
 import { SettingsPage } from "../settings-page";
 
@@ -19,19 +20,20 @@ export default function BusinessPage() {
 }
 
 async function Business() {
-  const { tenantId, tenant } = await principalWith("business.manage");
-  const profile = await getProfile(tenantId);
+  const principal = await principalWith("business.manage");
+  const profile = await getProfile(principal.tenantId);
+  const { setup } = await loadAgendaSetup(principal);
   return (
     <SettingsPage
       title="Dados do negócio"
       lead="O que o cliente vê na página pública e ouve do robô."
     >
-      <ProfileForm profile={profile} />
+      <ProfileForm profile={profile} setup={setup} />
       <Section
         title="Link da página pública"
         detail="É por ele que o cliente marca sozinho. Se você trocar, o link antigo continua valendo."
       >
-        <SlugForm slug={tenant.slug} baseUrl={`${getEnv().APP_URL}/agendar/`} />
+        <SlugForm slug={principal.tenant.slug} baseUrl={`${getEnv().APP_URL}/agendar/`} />
       </Section>
     </SettingsPage>
   );

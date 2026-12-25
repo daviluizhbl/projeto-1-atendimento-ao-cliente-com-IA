@@ -96,7 +96,20 @@ test("fechar um dia mostra quem estava marcado e tira o dia da página pública"
   await page.getByLabel("Nome", { exact: true }).fill("Festa da cidade");
   await button(page, "Fechar este dia").click();
   await expect(notice(page, "Dia fechado. Ninguém marca nele.")).toBeVisible();
-  await expect(page.getByRole("list", { name: "Horários atingidos" })).toContainText("Duda");
+  await expect(button(page, "Fechar este dia")).toBeFocused();
+  await expect(page.getByLabel("Nome", { exact: true })).toHaveValue("");
+
+  // Quem ficou de fora se resolve ali mesmo, sem sair da página.
+  const duda = page
+    .getByRole("list", { name: "Horários atingidos" })
+    .getByRole("button", { name: /^Duda/ });
+  await duda.click();
+  const details = page.getByRole("dialog");
+  await details.getByRole("button", { name: "Cancelar horário" }).click();
+  await details.getByRole("button", { name: "Cancelar horário" }).click();
+  await expect(notice(page, "Horário cancelado: Duda.")).toBeVisible();
+  await expect(duda).toHaveText(/Resolvido/);
+  await expect(page).toHaveURL("/painel/configuracoes/funcionamento");
   await expect(page.getByRole("list", { name: "Próximos dias fechados" })).toContainText(
     "Festa da cidade",
   );

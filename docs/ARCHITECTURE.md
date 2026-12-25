@@ -157,8 +157,8 @@ A [constraint do banco](DATA_MODEL.md#a-constraint-que-impede-conflito) continua
 
 - **Remarcar** segue os mesmos passos com o horário antigo já liberado dentro da transação: dá para empurrar em 15 minutos um atendimento de uma hora. Se o novo não couber, o antigo continua valendo.
 - **Cancelar e remarcar têm prazo** para o cliente (`tenant_settings`, duas horas por padrão). A equipe não tem.
-- **Tudo o que muda quando dá para atender** também trava a agenda e, se puder ter aberto horário, avisa a lista de espera: bloqueio, turno, funcionamento, dia fechado, fuso, regras, serviço e quem o executa (`scheduling/working-time.ts`). O que já estava marcado continua de pé: a resposta lista os atingidos em `affected`, a tela os mostra, e a equipe decide.
-- **Confirmar, concluir e marcar falta** é da equipe. O desfecho só existe depois de o atendimento começar e pode ser corrigido (`scheduling/outcome.ts`). A falta e o concluído que terminou antes devolvem à agenda o que sobrou do horário.
+- **Tudo o que muda quando dá para atender** também trava a agenda e, se puder ter aberto horário, avisa a lista de espera: bloqueio, turno, funcionamento, dia fechado, fuso, regras, serviço e quem o executa (`scheduling/working-time.ts`). O que já estava marcado continua de pé: a resposta lista os atingidos em `affected`, e a equipe resolve um por um na própria tela (`agenda/affected-list.tsx`).
+- **Confirmar, concluir e marcar falta** é da equipe. O desfecho só existe depois de o atendimento começar e pode ser corrigido, inclusive a hora em que terminou (`scheduling/outcome.ts`). A falta e o concluído que terminou antes devolvem à agenda o que sobrou do horário.
 
 **Ordem das travas.** Para duas transações nunca esperarem uma pela outra, todas pedem na mesma ordem: chave de idempotência, depois agendas (`lockAgendas` as ordena), depois linhas (agendamento, cliente, espera) e, por último, a conversa e as mensagens dela. Quem só libera horário, como cancelar, recusar uma oferta ou sair da espera, não trava a agenda. `lockEntry`, `lockConversation` e `lockOpenConversation` já travam o cliente antes da espera ou da conversa.
 

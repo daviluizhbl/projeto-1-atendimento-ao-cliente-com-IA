@@ -3,6 +3,7 @@
 import { useState } from "react";
 import * as z from "zod/mini";
 import { AffectedList } from "@/components/agenda/affected-list";
+import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { SelectField, TextAreaField, TextField } from "@/components/form/fields";
@@ -19,6 +20,7 @@ interface ProfileFormProps {
     paymentMethods: string | null;
     timezone: string;
   };
+  setup: AgendaSetup;
 }
 
 /** Um por horário oficial do Brasil. */
@@ -31,7 +33,7 @@ const TIMEZONES: Record<string, string> = {
 
 const saved = z.object({ affected });
 
-export function ProfileForm({ profile }: ProfileFormProps) {
+export function ProfileForm({ profile, setup }: ProfileFormProps) {
   const { name, phone, address, paymentMethods, timezone } = profile;
   const announce = useAnnounce();
   const request = useRequest();
@@ -61,7 +63,7 @@ export function ProfileForm({ profile }: ProfileFormProps) {
       {left.length > 0 && (
         <AffectedList
           appointments={left}
-          timezone={timezone}
+          setup={setup}
           reason="Com o fuso novo, há horários marcados fora do expediente."
         />
       )}

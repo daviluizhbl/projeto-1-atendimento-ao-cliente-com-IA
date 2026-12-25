@@ -102,8 +102,11 @@ export function useRequest({ refreshes = true }: { refreshes?: boolean } = {}) {
     setProblem((last) => ({ failure, attempt: (last?.attempt ?? 0) + 1 }));
   }, []);
   const forget = useCallback(() => setProblem(null), []);
-  /** Para `PendingButton`: só o que foi tocado diz que está trabalhando. Os outros esperam. */
-  const progressOf = (action: string) => ({
+  /**
+   * Para `PendingButton`: só o que foi tocado diz que está trabalhando. Os outros esperam. Sem
+   * nome, é o botão principal da tela.
+   */
+  const progressOf = (action?: string) => ({
     pending: isPending && lastAction === action,
     waiting: isPending && lastAction !== action,
   });

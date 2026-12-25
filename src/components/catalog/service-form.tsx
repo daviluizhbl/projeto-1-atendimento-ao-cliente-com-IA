@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import * as z from "zod/mini";
 import { AffectedList } from "@/components/agenda/affected-list";
+import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { DurationField } from "@/components/form/duration-field";
@@ -31,12 +32,13 @@ interface ServiceFormProps {
   /** Nulo: um serviço novo. */
   service: ServiceDetails | null;
   professionals: { id: string; name: string; active: boolean }[];
-  timezone: string;
+  /** Nulo em um cadastro novo, que não deixa ninguém de fora. */
+  setup: AgendaSetup | null;
 }
 
 const saved = z.object({ affected: z.optional(affected) });
 
-export function ServiceForm({ service, professionals, timezone }: ServiceFormProps) {
+export function ServiceForm({ service, professionals, setup }: ServiceFormProps) {
   const router = useRouter();
   const announce = useAnnounce();
   const request = useRequest();
@@ -76,7 +78,7 @@ export function ServiceForm({ service, professionals, timezone }: ServiceFormPro
 
   return (
     <div className="grid max-w-2xl gap-6">
-      {left && <AffectedList {...left} timezone={timezone} />}
+      {left && setup && <AffectedList {...left} setup={setup} />}
       <Form key={round} request={request} onSubmit={save}>
         <TextField
           label="Nome"

@@ -30,17 +30,14 @@ export function useAgendaActions(): Actions {
 
 interface AgendaActionsProps {
   setup: AgendaSetup;
-  /** Um agendamento para já mostrar aberto, quando se chega por um link até ele. */
-  appointmentId?: string;
   children: React.ReactNode;
 }
 
-export function AgendaActions({ setup, appointmentId, children }: AgendaActionsProps) {
-  const [current, setCurrent] = useState<Open | null>(
-    appointmentId ? { kind: "appointment", id: appointmentId } : null,
-  );
+export function AgendaActions({ setup, children }: AgendaActionsProps) {
+  const [current, setCurrent] = useState<Open | null>(null);
   const actions = useMemo(() => ({ setup, open: setCurrent }), [setup]);
-  const close = () => setCurrent(null);
+  // Só a si mesmo: um pedido que termina depois de fechado não leva junto o diálogo seguinte.
+  const close = () => setCurrent((shown) => (shown === current ? null : shown));
 
   return (
     <ActionsContext value={actions}>
@@ -67,15 +64,17 @@ export function AgendaActions({ setup, appointmentId, children }: AgendaActionsP
 }
 
 interface AgendaButtonsProps {
-  /** O dia que está na tela. */
+  /** O dia e a agenda que estão na tela. */
   date: string;
   professionalId?: string;
 }
 
 /** Marcar e bloquear, para quem pode mexer em alguma agenda. */
-export function AgendaButtons({ date, professionalId }: AgendaButtonsProps) {
+export function AgendaButtons({ date, professionalId: shownId }: AgendaButtonsProps) {
   const { setup, open } = useAgendaActions();
-  if (setup.writes.kind === "none") return null;
+  if (setup.professionals.length === 0) return null;
+  // A agenda na tela pode ser de alguém que a pessoa só vê.
+  const professionalId = setup.professionals.find(({ id }) => id === shownId)?.id;
   return (
     <>
       <Button variant="outline" onClick={() => open({ kind: "new-block", date, professionalId })}>

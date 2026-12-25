@@ -243,6 +243,19 @@ export const writeAs = (
     }),
   );
 
+/** Uma conta de profissional: mexe só na própria agenda e vê também a dos outros. */
+export async function hire({ slug, tenantId }: BookableBusiness, professionalId?: string) {
+  const email = `equipe-${slug}@agendaia.test`;
+  await withDatabase(async (prisma) => {
+    await createAccount(prisma, tenantId, email, "staff");
+    await prisma.membership.updateMany({
+      where: { tenantId, user: { email } },
+      data: { professionalId, canViewAllSchedules: true },
+    });
+  });
+  return email;
+}
+
 /** A mesma pessoa passa a mandar também neste negócio. */
 export const joinTeam = ({ tenantId }: BookableBusiness, email: string) =>
   withDatabase(async (prisma) => {

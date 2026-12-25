@@ -16,7 +16,7 @@ export default function NewProfessionalPage() {
 }
 
 async function NewProfessional() {
-  const { tenantId, tenant } = await principalWith("catalog.manage");
+  const { tenantId } = await principalWith("catalog.manage");
   const services = await listServices(tenantId);
   return (
     <PanelPage
@@ -27,7 +27,7 @@ async function NewProfessional() {
       <ProfessionalForm
         professional={null}
         services={services.filter(({ active }) => active)}
-        timezone={tenant.timezone}
+        setup={null}
       />
     </PanelPage>
   );

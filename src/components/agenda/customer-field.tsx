@@ -1,6 +1,7 @@
 "use client";
 
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import * as z from "zod/mini";
 import { useApiData } from "@/components/api/use-api-data";
 import { TextField } from "@/components/form/fields";
@@ -47,6 +48,8 @@ interface CustomerFieldProps {
 
 /** Enquanto se digita, aparecem os clientes parecidos: escolher um evita cadastro repetido. */
 export function CustomerField({ value, onChange, canSearch }: CustomerFieldProps) {
+  const swapRef = useRef<HTMLButtonElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [lastTyped, setLastTyped] = useState<"name" | "phone">("name");
   const typed = value[lastTyped].trim();
   const search = useDeferredValue(typed);
@@ -57,6 +60,12 @@ export function CustomerField({ value, onChange, canSearch }: CustomerFieldProps
   // Procurar é ajuda: se falhar, dá para seguir digitando.
   const { data } = useApiData(url, found);
 
+  // O botão tocado some da tela. O foco passa para o que entrou no lugar dele.
+  const choose = (chosen: CustomerDraft["chosen"]) => {
+    flushSync(() => onChange({ ...value, chosen }));
+    (swapRef.current ?? nameRef.current)?.focus();
+  };
+
   if (value.chosen) {
     return (
       <div className="grid gap-1.5">
@@ -64,10 +73,11 @@ export function CustomerField({ value, onChange, canSearch }: CustomerFieldProps
         <div className="flex items-center justify-between gap-3 rounded-md border px-3 py-1">
           <p className="min-w-0 wrap-anywhere">{value.chosen.label}</p>
           <Button
+            ref={swapRef}
             variant="ghost"
             size="sm"
             className="-mr-2"
-            onClick={() => onChange({ ...value, chosen: null })}
+            onClick={() => choose(null)}
           >
             Trocar
           </Button>
@@ -84,6 +94,7 @@ export function CustomerField({ value, onChange, canSearch }: CustomerFieldProps
     <div className="grid gap-3">
       <div className="grid gap-x-3 gap-y-5 sm:grid-cols-2">
         <TextField
+          ref={nameRef}
           label="Nome do cliente"
           name="customerName"
           value={value.name}
@@ -111,7 +122,7 @@ export function CustomerField({ value, onChange, canSearch }: CustomerFieldProps
                   <button
                     type="button"
                     className="min-h-11 w-full cursor-pointer px-3 py-2 text-left wrap-anywhere -outline-offset-2 hover:bg-muted"
-                    onClick={() => onChange({ ...value, chosen: { id, label } })}
+                    onClick={() => choose({ id, label })}
                   >
                     {label}
                   </button>

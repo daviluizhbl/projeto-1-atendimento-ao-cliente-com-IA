@@ -2,7 +2,7 @@
 
 import { cn } from "cn";
 import { X } from "lucide-react";
-import { useId, useLayoutEffect, useRef } from "react";
+import { useEffect, useId, useLayoutEffect, useRef } from "react";
 import { Button } from "./button";
 
 interface DialogProps {
@@ -20,6 +20,8 @@ interface DialogProps {
  */
 function Dialog({ title, onClose, children, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const shownTitle = useRef(title);
   const titleId = useId();
 
   // De layout: o foco só volta a quem abriu se o fechamento vier antes de o elemento sumir.
@@ -29,11 +31,21 @@ function Dialog({ title, onClose, children, className }: DialogProps) {
     return () => dialog?.close();
   }, []);
 
+  // Outro título é outra etapa. O botão que levou a ela sumiu: sem isto, quem usa o teclado ou
+  // um leitor de tela ficaria sem saber onde está.
+  useEffect(() => {
+    if (shownTitle.current === title) return;
+    shownTitle.current = title;
+    titleRef.current?.focus();
+  }, [title]);
+
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       onCancel={(event) => {
+        // O React repassa também o Esc de um diálogo aberto por cima deste.
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
         onClose();
       }}
@@ -48,7 +60,12 @@ function Dialog({ title, onClose, children, className }: DialogProps) {
       )}
     >
       <div className="sticky top-0 z-10 flex items-center gap-3 border-b bg-background py-2 pr-2 pl-5">
-        <h2 id={titleId} className="min-w-0 flex-1 text-lg font-bold text-balance">
+        <h2
+          ref={titleRef}
+          id={titleId}
+          tabIndex={-1}
+          className="min-w-0 flex-1 text-lg font-bold text-balance"
+        >
           {title}
         </h2>
         <Button variant="ghost" size="icon" aria-label="Fechar" onClick={onClose}>

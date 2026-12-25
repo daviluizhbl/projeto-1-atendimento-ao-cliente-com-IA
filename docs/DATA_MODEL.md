@@ -117,7 +117,7 @@ stateDiagram-v2
     no_show --> completed : correção
 ```
 
-Concluir e marcar falta só valem depois de o atendimento começar. A correção de falta para concluído volta a ocupar o horário e esbarra na constraint se alguém já o pegou. Concluído que terminou antes muda `ends_at` e, junto, `blocked_until`.
+Concluir e marcar falta só valem depois de o atendimento começar. A correção de falta para concluído volta a ocupar o horário e esbarra na constraint se alguém já o pegou. A hora em que terminou muda `ends_at` e, junto, `blocked_until`. Digitada errada, corrige-se para menos ou para mais, até a hora de agora, com a mesma constraint por trás.
 
 Remarcar marca o antigo como `rescheduled` (o que libera o horário) e cria outro com `rescheduled_from_id`, na mesma transação. O histórico não se perde.
 

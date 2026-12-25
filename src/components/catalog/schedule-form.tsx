@@ -3,6 +3,7 @@
 import { useState } from "react";
 import * as z from "zod/mini";
 import { AffectedList } from "@/components/agenda/affected-list";
+import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { Form, SubmitRow } from "@/components/form/form";
@@ -17,13 +18,13 @@ import { useAnnounce } from "@/components/notices";
 interface ScheduleFormProps {
   professionalId: string;
   schedule: { shifts: WeekInterval[]; breaks: WeekInterval[] };
-  timezone: string;
+  setup: AgendaSetup;
 }
 
 const saved = z.object({ affected });
 const INCOMPLETE = "Preencha o começo e o fim de cada horário.";
 
-export function ScheduleForm({ professionalId, schedule, timezone }: ScheduleFormProps) {
+export function ScheduleForm({ professionalId, schedule, setup }: ScheduleFormProps) {
   const announce = useAnnounce();
   const request = useRequest();
   const shifts = useWeekRows(schedule.shifts);
@@ -51,7 +52,7 @@ export function ScheduleForm({ professionalId, schedule, timezone }: ScheduleFor
       {left.length > 0 && (
         <AffectedList
           appointments={left}
-          timezone={timezone}
+          setup={setup}
           reason="Há horários marcados fora do novo expediente."
         />
       )}

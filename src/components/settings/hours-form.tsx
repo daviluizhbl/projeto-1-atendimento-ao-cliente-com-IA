@@ -3,6 +3,7 @@
 import { useState } from "react";
 import * as z from "zod/mini";
 import { AffectedList } from "@/components/agenda/affected-list";
+import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { Form, SubmitRow } from "@/components/form/form";
@@ -16,7 +17,7 @@ import { useAnnounce } from "@/components/notices";
 
 const saved = z.object({ affected });
 
-export function HoursForm({ hours, timezone }: { hours: WeekInterval[]; timezone: string }) {
+export function HoursForm({ hours, setup }: { hours: WeekInterval[]; setup: AgendaSetup }) {
   const announce = useAnnounce();
   const request = useRequest();
   const week = useWeekRows(hours);
@@ -42,7 +43,7 @@ export function HoursForm({ hours, timezone }: { hours: WeekInterval[]; timezone
       {left.length > 0 && (
         <AffectedList
           appointments={left}
-          timezone={timezone}
+          setup={setup}
           reason="Há horários marcados fora do novo funcionamento."
         />
       )}

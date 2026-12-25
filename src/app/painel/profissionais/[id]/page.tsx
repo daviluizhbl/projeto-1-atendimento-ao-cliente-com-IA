@@ -7,6 +7,7 @@ import { PanelPage, PanelPageSkeleton, Section } from "@/components/panel/page";
 import { getProfessional } from "@/server/modules/catalog/professionals";
 import { listServices } from "@/server/modules/catalog/services";
 import { getWeeklySchedule } from "@/server/modules/scheduling/weekly-schedule";
+import { loadAgendaSetup } from "../../agenda-setup";
 import { principalWith } from "../../current-principal";
 import { idFrom, orNotFound, type IdParams } from "../../page-params";
 
@@ -21,12 +22,13 @@ export default function ProfessionalPage({ params }: { params: IdParams }) {
 }
 
 async function EditProfessional({ params }: { params: IdParams }) {
-  const { tenantId, tenant, permissions } = await principalWith("catalog.manage");
+  const principal = await principalWith("catalog.manage");
+  const { tenantId, permissions } = principal;
   const id = await idFrom(params);
   const professional = await orNotFound(getProfessional(tenantId, id));
   const services = await listServices(tenantId);
   const schedule = await getWeeklySchedule(tenantId, id);
-  const { timezone } = tenant;
+  const { setup } = await loadAgendaSetup(principal);
 
   return (
     <PanelPage
@@ -59,7 +61,7 @@ async function EditProfessional({ params }: { params: IdParams }) {
                 ({ id: serviceId, active }) =>
                   active || professional.serviceIds.includes(serviceId),
               )}
-              timezone={timezone}
+              setup={setup}
             />
           </Section>
         </div>
@@ -68,7 +70,7 @@ async function EditProfessional({ params }: { params: IdParams }) {
             title="Horário de trabalho"
             detail="Dias e horas em que esta pessoa atende. Fora do funcionamento do negócio ninguém marca, mesmo com turno."
           >
-            <ScheduleForm professionalId={id} schedule={schedule} timezone={timezone} />
+            <ScheduleForm professionalId={id} schedule={schedule} setup={setup} />
           </Section>
         </div>
       </div>

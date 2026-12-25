@@ -1,4 +1,5 @@
 import type { AppointmentSource } from "@/generated/prisma/enums";
+import { findDestination } from "@/server/modules/messaging/send-message";
 import { withTenant } from "@/server/platform/db";
 import { NotFoundError } from "@/server/platform/errors";
 import { SUMMARY, type AppointmentSummary } from "./appointments";
@@ -12,6 +13,8 @@ export interface AppointmentDetails extends AppointmentSummary {
   source: AppointmentSource;
   createdAt: Date;
   customer: { id: string; name: string | null; phone: string | null };
+  /** Se há por onde avisar o cliente do que a equipe fizer com o horário. */
+  canNotify: boolean;
 }
 
 type Target = Pick<AppointmentChange, "tenantId" | "appointmentId" | "authorize">;
@@ -28,13 +31,19 @@ export function getAppointment({
         ...SUMMARY,
         source: true,
         createdAt: true,
-        customer: { select: { id: true, name: true, phone: true } },
+        customer: { select: { id: true, name: true, phone: true, whatsappUserId: true } },
       },
     });
     if (!appointment) throw new NotFoundError("Não encontramos este agendamento.");
     const { customer, professional } = appointment;
     authorize({ customerId: customer.id, professionalId: professional.id });
-    return appointment;
+    const { id: customerId, name, phone } = customer;
+    const destination = await findDestination(db, tenantId, customer);
+    return {
+      ...appointment,
+      customer: { id: customerId, name, phone },
+      canNotify: destination !== null,
+    };
   });
 }
 

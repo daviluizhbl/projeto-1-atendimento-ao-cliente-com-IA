@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { Route } from "next";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useTransition } from "react";
+import { useEffect, useRef, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -44,6 +44,13 @@ export function AgendaToolbar({ place, today, professionals }: AgendaToolbarProp
     startMoving(() => router.push(linkTo({ ...place, ...changes })));
   const span = view === "semana" ? "Semana" : "Dia";
 
+  const dateRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const field = dateRef.current;
+    // Pelo teclado, cada tecla já forma uma data: mexer no campo cortaria a digitação no meio.
+    if (field && field !== document.activeElement) field.value = date;
+  }, [date]);
+
   return (
     <div
       className={cn(
@@ -72,12 +79,15 @@ export function AgendaToolbar({ place, today, professionals }: AgendaToolbarProp
         type="date"
         aria-label="Ir para o dia"
         className="h-11 w-40"
-        // Outra data, outro campo: o que foi digitado pela metade não sobra.
-        key={date}
+        ref={dateRef}
         defaultValue={date}
         onChange={({ target }) => {
           // Enquanto se digita o ano, o navegador entrega datas como 0002-01-01.
           if (target.value >= "2000-01-01") go({ date: target.value });
+        }}
+        onBlur={({ target }) => {
+          // O que foi digitado pela metade não sobra.
+          if (target.value === "") target.value = date;
         }}
       />
       <div role="group" aria-label="Mostrar" className="flex rounded-md border border-input p-0.5">

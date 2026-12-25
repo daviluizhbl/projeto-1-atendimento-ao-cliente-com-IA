@@ -5,6 +5,7 @@ import { ServiceForm } from "@/components/catalog/service-form";
 import { PanelPage, PanelPageSkeleton } from "@/components/panel/page";
 import { listProfessionals } from "@/server/modules/catalog/professionals";
 import { listServices } from "@/server/modules/catalog/services";
+import { loadAgendaSetup } from "../../agenda-setup";
 import { principalWith } from "../../current-principal";
 import { idFrom, type IdParams } from "../../page-params";
 
@@ -19,11 +20,13 @@ export default function ServicePage({ params }: { params: IdParams }) {
 }
 
 async function EditService({ params }: { params: IdParams }) {
-  const { tenantId, tenant } = await principalWith("catalog.manage");
+  const principal = await principalWith("catalog.manage");
+  const { tenantId } = principal;
   const id = await idFrom(params);
   const service = (await listServices(tenantId)).find((each) => each.id === id);
   if (!service) notFound();
   const professionals = await listProfessionals(tenantId);
+  const { setup } = await loadAgendaSetup(principal);
   return (
     <PanelPage title={service.name} back={{ href: "/painel/servicos", label: "Serviços" }}>
       <ServiceForm
@@ -32,7 +35,7 @@ async function EditService({ params }: { params: IdParams }) {
           ({ id: professionalId, active }) =>
             active || service.professionalIds.includes(professionalId),
         )}
-        timezone={tenant.timezone}
+        setup={setup}
       />
     </PanelPage>
   );

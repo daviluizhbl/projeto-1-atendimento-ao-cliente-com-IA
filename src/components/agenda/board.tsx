@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "cn";
-import { Check, UserX } from "lucide-react";
+import { Check, CircleQuestionMark, UserX, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { AgendaItem } from "@/components/api/schemas";
@@ -326,6 +326,13 @@ const LOOKS: Partial<Record<AgendaItem["status"], string>> = {
   no_show: "border-input bg-background text-muted-foreground hover:border-foreground",
 };
 
+/** Cor sozinha não diz nada a quem não a distingue. O confirmado é o que não tem marca. */
+const MARKS: Partial<Record<AgendaItem["status"], LucideIcon>> = {
+  pending_confirmation: CircleQuestionMark,
+  completed: Check,
+  no_show: UserX,
+};
+
 function AppointmentBox({ appointment, hours }: AppointmentBoxProps) {
   const { setup, open } = useAgendaActions();
   const { id, status, startsAt, endsAt, customerName, serviceName, start, end, lane, lanes } =
@@ -333,6 +340,7 @@ function AppointmentBox({ appointment, hours }: AppointmentBoxProps) {
   const { timezone } = setup;
   const name = customerName ?? "Cliente sem nome";
   const isShort = end - start < 30;
+  const Mark = MARKS[status];
   return (
     <li
       className="absolute px-0.5 pb-0.5"
@@ -354,8 +362,7 @@ function AppointmentBox({ appointment, hours }: AppointmentBoxProps) {
         )}
       >
         <span className="flex max-w-full min-w-0 items-center gap-1">
-          {status === "completed" && <Check size={14} className="shrink-0" />}
-          {status === "no_show" && <UserX size={14} className="shrink-0" />}
+          {Mark && <Mark size={14} className="shrink-0" />}
           <span className="tabular-nums">{formatTime(startsAt, timezone)}</span>
           <span className={cn("truncate font-semibold", status === "no_show" && "line-through")}>
             {name}
@@ -369,9 +376,13 @@ function AppointmentBox({ appointment, hours }: AppointmentBoxProps) {
 
 const LEGEND = [
   { label: "Confirmado", look: "border border-foreground/25 bg-booked" },
-  { label: "A confirmar", look: "border border-foreground/25 bg-highlight" },
-  { label: "Concluído", look: "border border-input bg-background", icon: Check },
-  { label: "Faltou", look: "border border-input bg-background", icon: UserX },
+  {
+    label: "A confirmar",
+    look: "border border-foreground/25 bg-highlight",
+    icon: MARKS.pending_confirmation,
+  },
+  { label: "Concluído", look: "border border-input bg-background", icon: MARKS.completed },
+  { label: "Faltou", look: "border border-input bg-background", icon: MARKS.no_show },
   {
     label: "Bloqueado",
     look: "border border-input/50 bg-[repeating-linear-gradient(135deg,transparent_0_0.25rem,var(--border)_0.25rem_0.5rem)]",

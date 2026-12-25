@@ -16,14 +16,14 @@ export default function NewServicePage() {
 }
 
 async function NewService() {
-  const { tenantId, tenant } = await principalWith("catalog.manage");
+  const { tenantId } = await principalWith("catalog.manage");
   const professionals = await listProfessionals(tenantId);
   return (
     <PanelPage title="Novo serviço" back={{ href: "/painel/servicos", label: "Serviços" }}>
       <ServiceForm
         service={null}
         professionals={professionals.filter(({ active }) => active)}
-        timezone={tenant.timezone}
+        setup={null}
       />
     </PanelPage>
   );

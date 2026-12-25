@@ -36,6 +36,7 @@ const detailsSchema = z.object({
       name: z.nullable(z.string()),
       phone: z.nullable(z.string()),
     }),
+    canNotify: z.boolean(),
   }),
 });
 
@@ -46,8 +47,6 @@ const SOURCE_LABELS: Record<AppointmentSource, string> = {
   public_page: "Pela página pública",
   whatsapp: "Pelo WhatsApp",
 };
-
-const NOTIFIED = "Se houver telefone no cadastro, o cliente recebe um aviso pelo WhatsApp.";
 
 type Step = "details" | "move" | "cancel" | "finish";
 
@@ -62,13 +61,24 @@ interface AppointmentDialogProps {
   id: string;
   setup: AgendaSetup;
   onClose: () => void;
+  /** O horário foi remarcado, cancelado ou encerrado. Vem antes de fechar. */
+  onSettled?: () => void;
 }
 
 /** Um agendamento de perto, e o que dá para fazer com ele agora. */
-export function AppointmentDialog({ id, setup, onClose }: AppointmentDialogProps) {
+export function AppointmentDialog({ id, setup, onClose, onSettled }: AppointmentDialogProps) {
+  const announce = useAnnounce();
   const [step, setStep] = useState<Step>("details");
   const { data, failure, retry } = useApiData(`/api/appointments/${id}`, detailsSchema);
   const appointment = data?.appointment;
+  const finish = (notice: string) => {
+    announce(notice);
+    onClose();
+  };
+  const settle = (notice: string) => {
+    onSettled?.();
+    finish(notice);
+  };
 
   return (
     <Dialog title={TITLES[step]} onClose={onClose}>
@@ -82,13 +92,13 @@ export function AppointmentDialog({ id, setup, onClose }: AppointmentDialogProps
       ) : !appointment ? (
         <DetailsSkeleton />
       ) : step === "details" ? (
-        <AppointmentDetails {...{ appointment, setup, onClose }} goTo={setStep} />
+        <AppointmentDetails {...{ appointment, setup, settle }} confirm={finish} goTo={setStep} />
       ) : step === "move" ? (
-        <MoveForm {...{ appointment, setup, onClose }} />
+        <MoveForm {...{ appointment, setup, settle }} />
       ) : step === "cancel" ? (
-        <CancelForm {...{ appointment, setup, onClose }} goBack={() => setStep("details")} />
+        <CancelForm {...{ appointment, setup, settle }} goBack={() => setStep("details")} />
       ) : (
-        <FinishForm {...{ appointment, setup, onClose }} />
+        <FinishForm {...{ appointment, setup, settle }} />
       )}
     </Dialog>
   );
@@ -97,37 +107,44 @@ export function AppointmentDialog({ id, setup, onClose }: AppointmentDialogProps
 interface StepProps {
   appointment: Details;
   setup: AgendaSetup;
-  onClose: () => void;
+  /** Deu certo: fecha e diz o que aconteceu. */
+  settle: (notice: string) => void;
 }
+
+/** Se o cliente fica sabendo sozinho, ou se alguém precisa falar com ele. */
+const NoticeNote = ({ isSent }: { isSent: boolean }) => (
+  <span className="text-muted-foreground">
+    {isSent
+      ? "O cliente recebe um aviso pelo WhatsApp."
+      : "O cliente não recebe aviso: fale com ele."}
+  </span>
+);
 
 const nameOf = ({ customer }: Details): string => customer.name ?? "Cliente sem nome";
 
-function AppointmentDetails({
-  appointment,
-  setup,
-  onClose,
-  goTo,
-}: StepProps & { goTo: (step: Step) => void }) {
+interface DetailsProps extends StepProps {
+  confirm: (notice: string) => void;
+  goTo: (step: Step) => void;
+}
+
+function AppointmentDetails({ appointment, setup, settle, confirm, goTo }: DetailsProps) {
   const { timezone, seesCustomers } = setup;
   const { id, status, startsAt, endsAt, customer, service, professional } = appointment;
-  const announce = useAnnounce();
-  const request = useRequest();
+  const { send, progressOf, problem } = useRequest();
   const now = useNow();
   const hasStarted = startsAt <= now;
 
-  const settle = (action: "confirm" | "complete" | "no-show", done: string) =>
-    request.send({
+  const mark = (action: "confirm" | "complete" | "no-show", onDone: () => void) =>
+    send({
+      action,
       method: "POST",
       url: `/api/appointments/${id}/${action}`,
       body: action === "complete" ? { endedAt: null } : undefined,
-      onDone: () => {
-        announce(done);
-        onClose();
-      },
+      onDone,
     });
   // Ainda dentro do horário, quem terminou antes pode liberar o que sobrou.
   const complete = () =>
-    endsAt > now ? goTo("finish") : settle("complete", "Atendimento concluído.");
+    endsAt > now ? goTo("finish") : mark("complete", () => settle(COMPLETED));
 
   return (
     <div className="grid gap-5">
@@ -175,14 +192,16 @@ function AppointmentDetails({
           </>
         )}
       </dl>
-      <FailureNotice problem={request.problem} />
+      <FailureNotice problem={problem} />
       {canChange(setup, professional.id) && (
         <div className="flex flex-wrap gap-2">
           {status === "pending_confirmation" && (
             <PendingButton
-              pending={request.isPending}
+              {...progressOf("confirm")}
               pendingLabel="Confirmando…"
-              onClick={() => settle("confirm", `Presença confirmada: ${nameOf(appointment)}.`)}
+              onClick={() =>
+                mark("confirm", () => confirm(`Presença confirmada: ${nameOf(appointment)}.`))
+              }
             >
               Confirmar presença
             </PendingButton>
@@ -190,7 +209,7 @@ function AppointmentDetails({
           {hasStarted && status !== "completed" && status !== "cancelled" && (
             <PendingButton
               variant={status === "confirmed" ? "default" : "outline"}
-              pending={request.isPending}
+              {...progressOf("complete")}
               pendingLabel="Salvando…"
               onClick={complete}
             >
@@ -200,16 +219,18 @@ function AppointmentDetails({
           {hasStarted && status !== "no_show" && status !== "cancelled" && (
             <PendingButton
               variant="outline"
-              pending={request.isPending}
+              {...progressOf("no-show")}
               pendingLabel="Salvando…"
-              onClick={() => settle("no-show", `Falta registrada: ${nameOf(appointment)}.`)}
+              onClick={() =>
+                mark("no-show", () => settle(`Falta registrada: ${nameOf(appointment)}.`))
+              }
             >
               Marcar falta
             </PendingButton>
           )}
           {status === "completed" && (
             <Button variant="outline" onClick={() => goTo("finish")}>
-              Terminou antes
+              Mudar a hora do fim
             </Button>
           )}
           {isUpcoming(status) && (
@@ -234,13 +255,12 @@ function useNow(): Date {
   return now;
 }
 
-function MoveForm({ appointment, setup, onClose }: StepProps) {
+function MoveForm({ appointment, setup, settle }: StepProps) {
   const { id, startsAt, service, professional } = appointment;
   const { timezone, professionals, services, today } = setup;
-  const announce = useAnnounce();
   const request = useRequest();
-  const { alternatives, remember } = useAlternatives();
   const [professionalId, setProfessionalId] = useState(professional.id);
+  const { alternatives, remember } = useAlternatives(professionalId);
   const [slot, setSlot] = useState<SlotDraft>(() => {
     const current = draftOf(startsAt, timezone);
     return { date: current.date < today ? today : current.date, time: "" };
@@ -262,10 +282,7 @@ function MoveForm({ appointment, setup, onClose }: StepProps) {
       url: `/api/appointments/${id}/reschedule`,
       body: { startsAt: newStart, professionalId },
       onFailure: remember,
-      onDone: () => {
-        announce(`Horário remarcado para ${formatDayAndTime(newStart, timezone)}.`);
-        onClose();
-      },
+      onDone: () => settle(`Horário remarcado para ${formatDayAndTime(newStart, timezone)}.`),
     });
   };
 
@@ -273,7 +290,7 @@ function MoveForm({ appointment, setup, onClose }: StepProps) {
     <Form request={request} onSubmit={move}>
       <p className="text-pretty">
         Horário atual de {nameOf(appointment)}: {formatDayAndTime(startsAt, timezone)}.{" "}
-        <span className="text-muted-foreground">{NOTIFIED}</span>
+        <NoticeNote isSent={appointment.canNotify} />
       </p>
       {team.length > 0 && (
         <SelectField
@@ -306,26 +323,24 @@ function MoveForm({ appointment, setup, onClose }: StepProps) {
 function CancelForm({
   appointment,
   setup: { timezone },
-  onClose,
+  settle,
   goBack,
 }: StepProps & { goBack: () => void }) {
-  const announce = useAnnounce();
   const { send, isPending, problem } = useRequest();
+  const now = useNow();
   const cancel = () =>
     send({
       method: "POST",
       url: `/api/appointments/${appointment.id}/cancel`,
-      onDone: () => {
-        announce(`Horário cancelado: ${nameOf(appointment)}.`);
-        onClose();
-      },
+      onDone: () => settle(`Horário cancelado: ${nameOf(appointment)}.`),
     });
   return (
     <div className="grid gap-5">
       <p className="text-pretty">
         {nameOf(appointment)}, {appointment.service.name},{" "}
         {formatDayAndTime(appointment.startsAt, timezone)}. O horário volta a ficar livre.{" "}
-        <span className="text-muted-foreground">{NOTIFIED}</span>
+        {/* De um horário que já começou, ninguém é avisado. */}
+        <NoticeNote isSent={appointment.canNotify && appointment.startsAt > now} />
       </p>
       <FailureNotice problem={problem} />
       <div className="flex flex-wrap gap-3">
@@ -345,36 +360,35 @@ function CancelForm({
   );
 }
 
-function FinishForm({ appointment, setup: { timezone }, onClose }: StepProps) {
-  const { id, startsAt, endsAt } = appointment;
-  const announce = useAnnounce();
+const COMPLETED = "Atendimento concluído.";
+
+function FinishForm({ appointment, setup: { timezone }, settle }: StepProps) {
+  const { id, status, startsAt, endsAt } = appointment;
+  const wasCompleted = status === "completed";
   const request = useRequest();
   const now = useNow();
   const { date, time: initial } = draftOf(endsAt < now ? endsAt : now, timezone);
   const [time, setTime] = useState(initial);
 
-  const finish = () => {
-    const endedAt = instantOf({ date, time }, timezone);
-    if (!endedAt) {
-      request.refuse({ endedAt: "Informe a hora." });
-      return;
-    }
+  const complete = (endedAt: Date | null, action?: string) =>
     request.send({
+      action,
       method: "POST",
       url: `/api/appointments/${id}/complete`,
       body: { endedAt },
-      onDone: () => {
-        announce("Atendimento concluído.");
-        onClose();
-      },
+      onDone: () => settle(wasCompleted ? "Hora do fim corrigida." : COMPLETED),
     });
+  const finish = () => {
+    const endedAt = instantOf({ date, time }, timezone);
+    if (endedAt) complete(endedAt);
+    else request.refuse({ endedAt: "Informe a hora." });
   };
 
   return (
     <Form request={request} onSubmit={finish}>
       <p className="text-pretty">
-        Estava marcado das {formatTime(startsAt, timezone)} às {formatTime(endsAt, timezone)}. O que
-        sobrar volta a ficar livre na agenda.
+        {wasCompleted ? "Está registrado" : "Estava marcado"} das {formatTime(startsAt, timezone)}{" "}
+        às {formatTime(endsAt, timezone)}. O que sobrar volta a ficar livre na agenda.
       </p>
       <TextField
         label="Terminou às"
@@ -384,24 +398,16 @@ function FinishForm({ appointment, setup: { timezone }, onClose }: StepProps) {
         onChange={(event) => setTime(event.target.value)}
         className="max-w-48"
       />
-      <SubmitRow request={request} label="Concluir">
-        {endsAt > now && (
-          <Button
+      <SubmitRow request={request} label={wasCompleted ? "Salvar" : "Concluir"}>
+        {endsAt > now && !wasCompleted && (
+          <PendingButton
             variant="outline"
-            onClick={() =>
-              request.send({
-                method: "POST",
-                url: `/api/appointments/${id}/complete`,
-                body: { endedAt: null },
-                onDone: () => {
-                  announce("Atendimento concluído.");
-                  onClose();
-                },
-              })
-            }
+            {...request.progressOf("keep")}
+            pendingLabel="Salvando…"
+            onClick={() => complete(null, "keep")}
           >
             Manter até {formatTime(endsAt, timezone)}
-          </Button>
+          </PendingButton>
         )}
       </SubmitRow>
     </Form>

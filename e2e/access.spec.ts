@@ -104,7 +104,7 @@ test("senha esquecida: o link do e-mail troca, e a antiga deixa de valer", async
   const { owner } = await createBookableBusiness();
   await page.goto("/login");
   await page.getByRole("link", { name: "Esqueci a senha" }).click();
-  await page.waitForURL("/esqueci-a-senha");
+  await expect(page.getByRole("heading", { name: "Esqueci a senha" })).toBeVisible();
   await page.getByRole("textbox", { name: "E-mail" }).fill(owner);
   await page.getByRole("button", { name: "Enviar link" }).click();
   await expect(page.getByRole("status").filter({ hasText: owner })).toContainText(

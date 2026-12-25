@@ -13,6 +13,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { formatDayAndTime } from "@/lib/format";
 import { addDaysToDate, instantAt } from "@/lib/time";
 import { AffectedList } from "./affected-list";
+import { OwnAgendaNote } from "./own-agenda-note";
 import { canChange, type AgendaSetup } from "./setup";
 import { instantOf } from "./slot-fields";
 
@@ -66,9 +67,10 @@ export function NewBlockDialog({ setup, date, professionalId, onClose }: NewBloc
       body: { professionalId: who === EVERYONE ? null : who, startsAt, endsAt, reason },
       schema: created,
       onDone: ({ affected }) => {
+        // O título novo do diálogo já diz que bloqueou.
+        if (affected.length > 0) return setInside(affected);
         announce("Horário bloqueado.");
-        if (affected.length > 0) setInside(affected);
-        else onClose();
+        onClose();
       },
     });
   };
@@ -78,7 +80,7 @@ export function NewBlockDialog({ setup, date, professionalId, onClose }: NewBloc
       <Dialog title="Bloqueado, com gente marcada" onClose={onClose}>
         <AffectedList
           appointments={inside}
-          timezone={timezone}
+          setup={setup}
           reason="Estes horários ficaram dentro do bloqueio."
         />
       </Dialog>
@@ -88,6 +90,7 @@ export function NewBlockDialog({ setup, date, professionalId, onClose }: NewBloc
   return (
     <Dialog title="Bloquear horário" onClose={onClose}>
       <Form request={request} onSubmit={block}>
+        <OwnAgendaNote setup={setup} />
         {writes.kind === "all" && (
           <SelectField
             label="Agenda"

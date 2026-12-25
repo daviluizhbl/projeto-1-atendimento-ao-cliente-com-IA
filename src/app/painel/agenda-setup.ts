@@ -1,5 +1,6 @@
 import "server-only";
 import type { AgendaSetup, Named } from "@/components/agenda/setup";
+import { localDate } from "@/lib/time";
 import { scheduleScope, type Principal } from "@/server/modules/auth/principal";
 import { listProfessionals } from "@/server/modules/catalog/professionals";
 import { listServices } from "@/server/modules/catalog/services";
@@ -7,7 +8,7 @@ import { listServices } from "@/server/modules/catalog/services";
 /** O que as telas da agenda oferecem a esta pessoa, e de quem ela vê a agenda. */
 export async function loadAgendaSetup(
   principal: Principal,
-  today: string,
+  today = localDate(new Date(), principal.tenant.timezone),
 ): Promise<{ setup: AgendaSetup; visible: Named[] }> {
   const { tenantId, tenant, permissions } = principal;
   const working = (await listProfessionals(tenantId)).filter(({ active }) => active);

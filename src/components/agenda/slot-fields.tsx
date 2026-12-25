@@ -27,13 +27,16 @@ export const draftOf = (startsAt: Date, timezone: string): SlotDraft => ({
   time: formatMinute(minuteOfDay(startsAt, timezone)),
 });
 
-/** Os horários que o servidor sugeriu no lugar do que estava ocupado. */
-export function useAlternatives() {
-  const [alternatives, setAlternatives] = useState<Opening[]>([]);
+/**
+ * Os horários que o servidor sugeriu no lugar do que estava ocupado. Valem só para o que foi
+ * pedido (`wish`: o serviço, quem atende): mudou, deixam de aparecer.
+ */
+export function useAlternatives(wish: string) {
+  const [last, setLast] = useState<{ wish: string; openings: Opening[] } | null>(null);
   return {
-    alternatives,
+    alternatives: last?.wish === wish ? last.openings : [],
     remember: (failure: Failure) => {
-      setAlternatives(alternativesIn(failure.details));
+      setLast({ wish, openings: alternativesIn(failure.details) });
       return false;
     },
   };

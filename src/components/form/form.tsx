@@ -30,7 +30,8 @@ export function FieldProblem({ name }: { name: string }) {
 
 interface FormProps extends Omit<React.ComponentProps<"form">, "onSubmit"> {
   request: Pick<Request, "problem">;
-  onSubmit: (form: FormData) => void;
+  /** O segundo é o próprio formulário, para quem precisa limpá-lo depois. */
+  onSubmit: (data: FormData, form: HTMLFormElement) => void;
 }
 
 /** Cada campo mostra o erro com o seu nome, e o primeiro errado recebe o foco. */
@@ -51,7 +52,7 @@ export function Form({ request: { problem }, onSubmit, className, ...props }: Fo
         className={cn("grid gap-5", className)}
         onSubmit={(event) => {
           event.preventDefault();
-          onSubmit(new FormData(event.currentTarget));
+          onSubmit(new FormData(event.currentTarget), event.currentTarget);
         }}
         {...props}
       />
@@ -97,7 +98,7 @@ export const NewTabLogin = () => (
 );
 
 interface SubmitRowProps {
-  request: Pick<Request, "problem" | "isPending">;
+  request: Pick<Request, "problem" | "progressOf">;
   label: string;
   pendingLabel?: string;
   /** Outras saídas, ao lado do botão principal. */
@@ -105,7 +106,7 @@ interface SubmitRowProps {
 }
 
 export function SubmitRow({
-  request: { problem, isPending },
+  request: { problem, progressOf },
   label,
   pendingLabel = "Salvando…",
   children,
@@ -114,7 +115,7 @@ export function SubmitRow({
     <div className="grid gap-4">
       <FailureNotice problem={problem} />
       <div className="flex flex-wrap items-center gap-3">
-        <PendingButton type="submit" pending={isPending} pendingLabel={pendingLabel}>
+        <PendingButton type="submit" {...progressOf()} pendingLabel={pendingLabel}>
           {label}
         </PendingButton>
         {children}

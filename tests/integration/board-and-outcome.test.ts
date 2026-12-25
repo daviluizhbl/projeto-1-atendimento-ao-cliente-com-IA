@@ -102,10 +102,47 @@ describe("como o atendimento terminou", () => {
     expect(await auditOf(id)).toEqual(["completed", "completed"]);
   });
 
+  it("a hora do fim digitada errada se corrige, e o que ela tinha liberado volta", async () => {
+    const { id } = await place({ startsAt: at("10:00"), bufferAfter: 10 });
+    const finish = (end: string, now: string) =>
+      completeAppointment({ ...change(id), endedAt: at(end) }, at(now));
+    await finish("10:03", "10:31");
+    expect((await stored(id)).blockedUntil).toEqual(at("10:13"));
+    await finish("10:30", "10:32");
+    expect(await stored(id)).toMatchObject({ endsAt: at("10:30"), blockedUntil: at("10:40") });
+    // Passou da hora: o que vale é quando terminou de verdade.
+    await finish("10:35", "10:36");
+    expect(await stored(id)).toMatchObject({ endsAt: at("10:35"), blockedUntil: at("10:45") });
+  });
+
+  it("não estica o fim por cima de quem já ocupou o horário", async () => {
+    const { id } = await place({ startsAt: at("10:00") });
+    await completeAppointment({ ...change(id), endedAt: at("10:03") }, at("10:04"));
+    await place({ startsAt: at("10:10") });
+    const attempt = completeAppointment({ ...change(id), endedAt: at("10:20") }, at("10:21"));
+    await expect(attempt).rejects.toMatchObject({ code: "slot_retaken" });
+    expect((await stored(id)).endsAt).toEqual(at("10:03"));
+  });
+
+  it("cada vez que o horário volta a abrir, a lista de espera fica sabendo", async () => {
+    const { id } = await place({ startsAt: at("10:00"), minutes: 60, bufferAfter: 10 });
+    const now = at("10:10");
+    await markNoShow(change(id), now);
+    await completeAppointment(change(id), now);
+    await markNoShow(change(id), now);
+    expect(await storedEvents(business.tenantId, "agenda.released")).toHaveLength(2);
+
+    const finish = (end: string) =>
+      completeAppointment({ ...change(id), endedAt: at(end) }, at("10:30"));
+    await finish("10:20");
+    await finish("10:29");
+    await finish("10:20");
+    expect(await storedEvents(business.tenantId, "agenda.released")).toHaveLength(4);
+  });
+
   it.each([
     ["antes de começar", "10:00", "10:20"],
     ["no futuro", "10:25", "10:20"],
-    ["depois do previsto", "10:45", "11:00"],
   ])("recusa fim %s", async (_, end, now) => {
     const { id } = await place({ startsAt: at("10:00") });
     const attempt = completeAppointment({ ...change(id), endedAt: at(end) }, at(now));
@@ -201,6 +238,25 @@ describe("pela API", () => {
     const staff = await signIn(business.tenantId, { role: "staff", canViewAllSchedules: true });
     const seen = (await call(read, "GET", { cookie: staff, params })).body.appointment;
     expect(seen.customer).toEqual({ id: business.customer.id, name: "Cliente", phone: null });
+  });
+
+  it("diz se há como avisar o cliente, sem contar por onde a quem não vê o telefone", async () => {
+    const { tenantId, customer } = business;
+    const { id } = await place({ startsAt: at("10:00", DAY) });
+    const cookie = await signIn(tenantId, { role: "staff", canViewAllSchedules: true });
+    const canNotify = async () =>
+      (await call(read, "GET", { cookie, params: { id } })).body.appointment.canNotify;
+    const reach = (data: { phone: string | null; whatsappUserId: string | null }) =>
+      adminDb.customer.update({ where: { id: customer.id }, data });
+
+    expect(await canNotify()).toBe(true);
+    await reach({ phone: null, whatsappUserId: null });
+    expect(await canNotify()).toBe(false);
+    // Quem usa nome de usuário no WhatsApp conversa sem mostrar o telefone.
+    await reach({ phone: null, whatsappUserId: "BR.1234" });
+    expect(await canNotify()).toBe(true);
+    await adminDb.messagingChannel.updateMany({ where: { tenantId }, data: { active: false } });
+    expect(await canNotify()).toBe(false);
   });
 
   it("diz para onde dá para remarcar, contando o próprio horário como livre", async () => {

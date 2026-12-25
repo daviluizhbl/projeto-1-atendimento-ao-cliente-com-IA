@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import * as z from "zod/mini";
 import { AffectedList } from "@/components/agenda/affected-list";
+import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { CheckField, FieldGroup, TextField } from "@/components/form/fields";
@@ -15,7 +16,8 @@ interface ProfessionalFormProps {
   /** Nulo: um profissional novo. */
   professional: { id: string; name: string; active: boolean; serviceIds: string[] } | null;
   services: { id: string; name: string; active: boolean }[];
-  timezone: string;
+  /** Nulo em um cadastro novo, que não deixa ninguém de fora. */
+  setup: AgendaSetup | null;
 }
 
 const saved = z.object({
@@ -23,7 +25,7 @@ const saved = z.object({
   affected: z.optional(affected),
 });
 
-export function ProfessionalForm({ professional, services, timezone }: ProfessionalFormProps) {
+export function ProfessionalForm({ professional, services, setup }: ProfessionalFormProps) {
   const router = useRouter();
   const announce = useAnnounce();
   const request = useRequest();
@@ -57,7 +59,7 @@ export function ProfessionalForm({ professional, services, timezone }: Professio
 
   return (
     <div className="grid max-w-2xl gap-6">
-      {left && <AffectedList {...left} timezone={timezone} />}
+      {left && setup && <AffectedList {...left} setup={setup} />}
       <Form key={round} request={request} onSubmit={save}>
         <TextField
           label="Nome"

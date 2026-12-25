@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { addDays } from "date-fns";
 import type { AppointmentStatus } from "@/generated/prisma/enums";
 import { recordAudit } from "@/server/modules/audit/record-audit";
 import { withTenant, type TenantDb } from "@/server/platform/db";
@@ -40,9 +42,13 @@ export class SlotRetakenError extends AppError {
 
 const EXCLUSION_VIOLATION = "23P01";
 
+/** O desfecho se desfaz e se refaz: cada vez que o horário volta a abrir é outra liberação. */
+const occupantOf = (id: string): string => `appointment:${id}:${randomUUID()}`;
+
 /**
- * O cliente foi atendido. Com `endedAt`, o atendimento terminou antes do previsto, e o que
- * sobrou volta para a agenda: vale também para encurtar um que já estava concluído.
+ * O cliente foi atendido. Com `endedAt`, vale a hora em que terminou: se sobrou horário, ele
+ * volta para a agenda. Para corrigir uma hora errada, basta concluir de novo com a certa, desde
+ * que ninguém tenha ocupado o que ela tinha liberado.
  */
 export function completeAppointment(
   { endedAt, ...change }: AppointmentChange & { endedAt?: Date | null },
@@ -50,9 +56,9 @@ export function completeAppointment(
 ): Promise<AppointmentSummary> {
   return settle(change, now, async (db, appointment) => {
     const { tenantId, id, startsAt, endsAt, blockedUntil, status, professionalId } = appointment;
-    if (endedAt && (endedAt <= startsAt || endedAt > endsAt || endedAt > now)) {
+    if (endedAt && (endedAt <= startsAt || endedAt > now || endedAt > addDays(startsAt, 1))) {
       throw new ValidationError({
-        endedAt: ["Informe uma hora entre o começo do atendimento e agora, sem passar do fim."],
+        endedAt: ["Informe uma hora entre o começo do atendimento e agora."],
       });
     }
     const newEnd = endedAt ?? endsAt;
@@ -67,7 +73,7 @@ export function completeAppointment(
       select: { id: true },
     });
     if (saved > 0) {
-      const occupant = `appointment_end:${id}:${newEnd.toISOString()}`;
+      const occupant = occupantOf(id);
       const released = { professionalId, from: freeFrom, until: blockedUntil, occupant };
       await publishRelease(db, tenantId, [released], now);
     }
@@ -94,7 +100,7 @@ export function markNoShow(
       data: { status: "no_show" },
       select: { id: true },
     });
-    const occupant = `appointment:${id}`;
+    const occupant = occupantOf(id);
     const released = { professionalId, from: blockedFrom, until: blockedUntil, occupant };
     await publishRelease(db, tenantId, [released], now);
     await recordAudit(db, tenantId, change.actor, {

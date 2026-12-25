@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
-import { instantAt, localDate } from "@/lib/time";
-import { bookFor, createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures";
+import { addDaysToDate, instantAt, localDate } from "@/lib/time";
+import { bookFor, createBookableBusiness, DAY, hire, TIMEZONE, withDatabase } from "./fixtures";
 import { signIn } from "./sign-in";
 
 // A equipe mexendo na agenda pela tela. As regras são provadas nos testes de integração.
@@ -92,7 +92,8 @@ test("voltar pelo navegador fecha o diálogo, e ele não reabre sozinho", async 
   await signIn(page, business.owner);
   await expect(page).toHaveURL("/painel");
   await page.getByRole("link", { name: "Agenda", exact: true }).click();
-  await page.waitForURL("/painel/agenda");
+  // O endereço muda antes de a página anterior sumir, e ela tem o mesmo botão.
+  await expect(board(page)).toBeVisible();
   const open = page.getByRole("button", { name: "Marcar horário" });
   await open.click();
   await expect(dialog(page, "Marcar horário")).toBeVisible();
@@ -131,11 +132,153 @@ test("horário ocupado: diz que não dá, sugere os vizinhos, e um toque resolve
   await expect(page.getByText(/^Horário marcado para .*, às 10:30\.$/)).toBeVisible();
 });
 
+test("as sugestões são da pergunta que as trouxe: trocou o serviço, elas saem", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness({ services: ["Barba"] });
+  await bookFor(business, { startsAt: at(10), customer: "Quem chegou antes" });
+  await openAgenda(page, business.owner);
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  const booking = dialog(page, "Marcar horário");
+  await booking.getByLabel("Nome do cliente").fill("Caio");
+  await booking.getByLabel("Serviço").selectOption({ label: "Corte (30 min, R$\u00a050,00)" });
+  await booking.getByLabel("Hora", { exact: true }).fill("10:00");
+  await booking.getByRole("button", { name: "Marcar horário" }).click();
+  const nearby = booking.getByRole("group", { name: "Horários próximos que estão livres" });
+  await expect(nearby).toBeVisible();
+  await booking.getByLabel("Serviço").selectOption({ label: "Barba (30 min, R$\u00a050,00)" });
+  await expect(nearby).toHaveCount(0);
+});
+
+test("quem vê a agenda de todos e cuida só da sua marca na própria, e a tela diz isso", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness({ team: ["Rita", "Nina"] });
+  const [rita, nina] = business.professionalIds;
+  const email = await hire(business, nina);
+  await signIn(page, email);
+  await expect(page).toHaveURL("/painel");
+  await page.goto(`/painel/agenda?data=${DAY}&profissional=${rita}`);
+  await expect(board(page).getByRole("heading", { name: "Rita" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  const booking = dialog(page, "Marcar horário");
+  await expect(booking).toContainText("Na sua agenda.");
+  await booking.getByLabel("Nome do cliente").fill("Hugo");
+  await booking.getByText("10:00", { exact: true }).click();
+  await booking.getByRole("button", { name: "Marcar horário" }).click();
+  await expect(page.getByText(/^Horário marcado para .*, às 10:00\.$/)).toBeVisible();
+
+  await page.getByRole("button", { name: "Bloquear" }).click();
+  const blocking = dialog(page, "Bloquear horário");
+  await expect(blocking).toContainText("Na sua agenda.");
+  await blocking.getByLabel("Começa às").fill("16:00");
+  await blocking.getByLabel("Termina às").fill("17:00");
+  await blocking.getByRole("button", { name: "Bloquear horário" }).click();
+  await expect(page.getByText("Horário bloqueado.")).toBeVisible();
+
+  const { tenantId } = business;
+  const owners = await withDatabase(async (prisma) => [
+    await prisma.appointment.findFirstOrThrow({ where: { tenantId } }),
+    await prisma.timeBlock.findFirstOrThrow({ where: { tenantId } }),
+  ]);
+  expect(owners.map(({ professionalId }) => professionalId)).toEqual([nina, nina]);
+});
+
+test("sem serviço cadastrado, diz o que falta em vez de uma lista vazia", async ({ page }) => {
+  const business = await createBookableBusiness();
+  const { tenantId, professionalIds } = business;
+  await withDatabase((prisma) =>
+    prisma.service.updateMany({ where: { tenantId }, data: { active: false } }),
+  );
+  await openAgenda(page, business.owner);
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  const booking = dialog(page, "Marcar horário");
+  await expect(booking).toContainText("Falta um serviço em uso, com quem o faça.");
+  await expect(booking.getByRole("link", { name: "Ver os serviços" })).toBeVisible();
+
+  await page.context().clearCookies();
+  await openAgenda(page, await hire(business, professionalIds[0]));
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  await expect(booking).toContainText("Peça a quem administra o negócio");
+});
+
+test("um pedido que termina tarde não fecha o diálogo que veio depois dele", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await openAgenda(page, business.owner);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/appointments", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  const booking = dialog(page, "Marcar horário");
+  await booking.getByLabel("Nome do cliente").fill("Caio");
+  await booking.getByLabel("Hora", { exact: true }).fill("10:00");
+  await booking.getByRole("button", { name: "Marcar horário" }).click();
+  await booking.getByRole("button", { name: "Fechar" }).click();
+  await page.getByRole("button", { name: "Bloquear" }).click();
+  const blocking = dialog(page, "Bloquear horário");
+  await blocking.getByLabel("Motivo").fill("Médico");
+
+  release();
+  await expect(page.getByText(/^Horário marcado para/)).toBeAttached();
+  await expect(blocking.getByLabel("Motivo")).toHaveValue("Médico");
+});
+
+test("a data digitada tecla por tecla chega inteira, e as setas mudam o campo", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await openAgenda(page, business.owner);
+  const field = page.getByLabel("Ir para o dia");
+  // Dia igual ao mês: a ordem dos dois no campo depende do idioma do navegador.
+  const target = `${Number(DAY.slice(0, 4)) + 2}-05-05`;
+  await field.focus();
+  await page.keyboard.type(target.split("-").toReversed().join(""), { delay: 120 });
+  await expect(page).toHaveURL(new RegExp(`data=${target}`));
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(target);
+
+  await page.getByRole("link", { name: "Dia seguinte" }).click();
+  await expect(field).toHaveValue(addDaysToDate(target, 1));
+});
+
+test("dentro do diálogo, o foco vai para a etapa nova e volta para quem abriu", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await bookFor(business, { startsAt: at(10), customer: "Duda" });
+  await openAgenda(page, business.owner);
+  const duda = board(page).getByRole("button", { name: /Duda/ });
+  await duda.click();
+  await dialog(page, "Agendamento").getByRole("button", { name: "Cancelar horário" }).click();
+  await expect(page.getByRole("heading", { name: "Cancelar o horário?" })).toBeFocused();
+  // Ela não tem telefone no cadastro.
+  await expect(dialog(page, "Cancelar o horário?")).toContainText("O cliente não recebe aviso");
+  await dialog(page, "Cancelar o horário?").getByRole("button", { name: "Voltar" }).click();
+  await expect(page.getByRole("heading", { name: "Agendamento", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(duda).toBeFocused();
+
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  const booking = dialog(page, "Marcar horário");
+  await booking.getByLabel("Nome do cliente").fill("dud");
+  await booking.getByRole("button", { name: "Duda" }).click();
+  await expect(booking.getByRole("button", { name: "Trocar" })).toBeFocused();
+  await booking.getByRole("button", { name: "Trocar" }).click();
+  await expect(booking.getByLabel("Nome do cliente")).toBeFocused();
+});
+
 test("bloquear com gente marcada mostra quem ficou dentro, e dá para voltar atrás", async ({
   page,
 }) => {
   const business = await createBookableBusiness();
   await bookFor(business, { startsAt: at(10), customer: "Duda" });
+  await bookFor(business, { startsAt: at(11), customer: "Eva" });
   await openAgenda(page, business.owner);
 
   await page.getByRole("button", { name: "Bloquear" }).click();
@@ -146,7 +289,28 @@ test("bloquear com gente marcada mostra quem ficou dentro, e dá para voltar atr
   await blocking.getByRole("button", { name: "Bloquear horário" }).click();
 
   const inside = dialog(page, "Bloqueado, com gente marcada");
-  await expect(inside.getByRole("list", { name: "Horários atingidos" })).toContainText("Duda");
+  await expect(page.getByRole("heading", { name: "Bloqueado, com gente marcada" })).toBeFocused();
+  const reached = inside.getByRole("list", { name: "Horários atingidos" });
+  await expect(reached).toContainText("Duda");
+  await expect(reached).toContainText("Eva");
+
+  // Dali mesmo se resolve um por um: ao terminar, a lista continua na tela.
+  const duda = reached.getByRole("button", { name: /^Duda/ });
+  await duda.click();
+  await dialog(page, "Agendamento").getByRole("button", { name: "Remarcar" }).click();
+  const moving = dialog(page, "Remarcar");
+  await moving.getByText("15:30", { exact: true }).click();
+  await moving.getByRole("button", { name: "Remarcar" }).click();
+  await expect(moving).toHaveCount(0);
+  await expect(duda).toHaveText(/Resolvido/);
+  await expect(duda).toBeFocused();
+  // Esc fecha só o diálogo de cima.
+  const eva = reached.getByRole("button", { name: /^Eva/ });
+  await eva.click();
+  await expect(dialog(page, "Agendamento")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page, "Agendamento")).toHaveCount(0);
+  await expect(eva).not.toHaveText(/Resolvido/);
   await inside.getByRole("button", { name: "Fechar" }).click();
 
   await board(page).getByRole("button", { name: "Bloqueado: Médico" }).click();
@@ -154,20 +318,35 @@ test("bloquear com gente marcada mostra quem ficou dentro, e dá para voltar atr
   await expect(page.getByText("Bloqueio removido.")).toBeVisible();
   await expect(board(page).getByRole("button", { name: /^Bloqueado/ })).toHaveCount(0);
   // Quem estava marcado continua marcado.
-  await expect(board(page).getByRole("button", { name: /Duda/ })).toBeVisible();
+  await expect(board(page).getByRole("button", { name: /^11:00 às 11:30, Eva/ })).toBeVisible();
+  await expect(board(page).getByRole("button", { name: /^15:30 às 16:00, Duda/ })).toBeVisible();
 });
 
 test("depois do horário, a equipe registra a falta e pode corrigir para concluído", async ({
   page,
 }) => {
   const business = await createBookableBusiness();
-  const startsAt = new Date(Date.now() - 2 * 60 * 60_000);
+  const yesterday = addDaysToDate(localDate(new Date(), TIMEZONE), -1);
+  const startsAt = instantAt(yesterday, 600, TIMEZONE);
   await bookFor(business, { startsAt, customer: "Eva" });
-  await openAgenda(page, business.owner, localDate(startsAt, TIMEZONE));
+  await openAgenda(page, business.owner, yesterday);
 
   const eva = board(page).getByRole("button", { name: /Eva/ });
   await eva.click();
-  await dialog(page, "Agendamento").getByRole("button", { name: "Marcar falta" }).click();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/no-show", async (route) => {
+    await held;
+    await route.continue();
+  });
+  const details = dialog(page, "Agendamento");
+  await details.getByRole("button", { name: "Marcar falta" }).click();
+  // Só o botão tocado diz que está trabalhando.
+  await expect(details.getByRole("button", { name: "Salvando…" })).toHaveCount(1);
+  await expect(details.getByRole("button", { name: "Concluir" })).toBeVisible();
+  release();
   await expect(page.getByText("Falta registrada: Eva.")).toBeVisible();
   await expect(eva).toHaveAccessibleName(/Faltou$/);
 
@@ -175,6 +354,12 @@ test("depois do horário, a equipe registra a falta e pode corrigir para conclu�
   await dialog(page, "Agendamento").getByRole("button", { name: "Concluir" }).click();
   await expect(page.getByText("Atendimento concluído.")).toBeVisible();
   await expect(eva).toHaveAccessibleName(/Concluído$/);
+
+  await eva.click();
+  await dialog(page, "Agendamento").getByRole("button", { name: "Mudar a hora do fim" }).click();
+  await dialog(page, "Quando terminou?").getByLabel("Terminou às").fill("10:10");
+  await dialog(page, "Quando terminou?").getByRole("button", { name: "Salvar" }).click();
+  await expect(eva).toHaveAccessibleName(/^10:00 às 10:10, Eva/);
 });
 
 test("o que o cliente marca pelo link aparece na agenda aberta, sem recarregar", async ({

@@ -32,7 +32,6 @@ const placeQuery = z.object({
   data: date.optional().catch(undefined),
   visao: z.enum(["dia", "semana"]).catch("dia"),
   profissional: id.optional().catch(undefined),
-  agendamento: id.optional().catch(undefined),
 });
 
 async function Agenda({ searchParams }: { searchParams: SearchParams }) {
@@ -67,7 +66,7 @@ async function Agenda({ searchParams }: { searchParams: SearchParams }) {
   const cancelled = board.appointments.filter(({ status }) => status === "cancelled");
 
   return (
-    <AgendaActions setup={setup} appointmentId={query.agendamento}>
+    <AgendaActions setup={setup}>
       <RefreshEvery seconds={30} />
       <PanelPage
         title={titleOf(span)}
