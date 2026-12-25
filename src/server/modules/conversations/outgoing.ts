@@ -104,15 +104,14 @@ export async function settleMessage(
   const { tenantId, payload } = event;
   const { messageId: id } = payload;
   const { sentAt, externalId } = delivery;
-  await db.message.update({
-    where: { tenantId_id: { tenantId, id } },
-    data: { sentAt, externalId, errorCode: null },
-  });
-  // O aviso de entrega pode ter chegado antes de nós: entregue não volta a ser enviada.
-  await db.message.updateMany({
+  const sent = { sentAt, externalId, errorCode: null };
+  // Uma gravação só: a segunda travaria também a conversa, que deve vir antes da mensagem.
+  const { count } = await db.message.updateMany({
     where: { tenantId, id, status: { in: ["queued", "failed", "discarded"] } },
-    data: { status: "sent" },
+    data: { ...sent, status: "sent" },
   });
+  // O aviso de entrega chegou antes de nós: entregue não volta a ser enviada.
+  if (count === 0) await db.message.updateMany({ where: { tenantId, id }, data: sent });
 }
 
 /** A resposta não saiu ou não chegou. Se quem respondia era o robô, a equipe precisa ver. */

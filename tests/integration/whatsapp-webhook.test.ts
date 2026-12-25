@@ -1,10 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/webhooks/whatsapp/route";
+import { SYSTEM } from "@/server/modules/audit/record-audit";
+import { queueMessage } from "@/server/modules/conversations/outgoing";
 import { receiveMessage } from "@/server/modules/conversations/receive";
 import type { Contact } from "@/server/modules/messaging/provider";
 import { INVALID_SIGNATURES } from "@/server/modules/messaging/whatsapp/admit-meta";
+import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
+import { withTenant } from "@/server/platform/db";
 import {
   addMinutes,
   adminDb,
@@ -465,6 +469,91 @@ describe("reconhecer quem escreveu", () => {
     );
     const [kept] = await storedCustomers(tenantId);
     expect(kept).toMatchObject({ id: customer.id, optedOutAt: expect.any(Date) });
+  });
+
+  it("responder enquanto os cadastros viram um não trava nenhum dos dois", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, customer } = business;
+    const { write, work } = talk(business);
+    const { phone } = customer;
+    const whatsappUserId = "BR.666";
+    await createCustomer(tenantId, { phone: null, whatsappUserId });
+
+    await write({ phone, whatsappUserId: null }, 0, "oi");
+    const { merging, working } = await adminDb.$transaction(async (tx) => {
+      // Quem responde para aqui, já com a conversa na mão.
+      await tx.$executeRaw`SELECT 1 FROM messages WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      const working = work(1);
+      await untilBlocking(tx);
+      const merging = write({ phone, whatsappUserId }, 1, "👍").catch((error: unknown) => error);
+      await untilBlocking(tx, 2);
+      return { merging, working };
+    });
+    expect(await merging).toBeUndefined();
+    expect(JSON.stringify(await working)).toContain("Como posso ajudar?");
+  });
+
+  it.each([
+    ["fica", 1],
+    // A primeira tentativa lê o cadastro antigo; a segunda, o que ficou.
+    ["some", 2],
+  ])(
+    "o aviso é do cadastro que %s, e os dois viram um: entra na conversa certa, sem travar",
+    async (fate, attempts) => {
+      const business = await createOpenBusiness();
+      const { tenantId, customer } = business;
+      const { write, work } = talk(business);
+      const whatsappUserId = "BR.555";
+      const other = await createCustomer(tenantId, { phone: null, whatsappUserId });
+      await write({ phone: null, whatsappUserId }, 0, "oi");
+      await work(1);
+      const { id } = fate === "fica" ? customer : other;
+      const { id: appointmentId } = await bookFor(business, { customer: { id } });
+      const byStaff = { actor: staffActor(), authorize: allowed };
+      await cancelAppointment({ tenantId, appointmentId, ...byStaff }, addMinutes(NOW, 2));
+
+      const { merging, working } = await adminDb.$transaction(async (tx) => {
+        // Quem junta para aqui, já com os dois cadastros na mão.
+        await tx.$executeRaw`SELECT 1 FROM conversations WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+        const from = { phone: customer.phone, whatsappUserId };
+        const merging = write(from, 2, "👍").catch((error: unknown) => error);
+        await untilBlocking(tx);
+        const working = work(3);
+        await untilBlocking(tx, 2);
+        return { merging, working };
+      });
+      expect(await merging).toBeUndefined();
+      const sent = [...(await working), ...(await work(5))];
+      const notices = sent.filter(({ content }) => content.kind === "appointment_notice");
+      expect(notices).toHaveLength(1);
+      expect(await storedEvents(tenantId, "appointment.changed")).toMatchObject([
+        { status: "done", attempts },
+      ]);
+      const [conversation, ...others] = await storedConversations(tenantId);
+      expect(others).toEqual([]);
+      expect(conversation).toMatchObject({ customerId: customer.id });
+      const history = (await storedMessages(tenantId)).map(({ body }) => body);
+      expect(history.filter((body) => body?.includes("foi cancelado"))).toHaveLength(1);
+    },
+  );
+
+  it("anotar que uma resposta saiu não espera por quem está com a conversa", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, customer } = business;
+    const { write, work } = talk(business);
+    await write({ phone: customer.phone, whatsappUserId: null }, 0, "oi");
+    await work(0);
+    const [conversation] = await storedConversations(tenantId);
+    const conversationId = conversation?.id ?? "";
+    const reply = { tenantId, conversationId, text: "Já vejo.", author: SYSTEM };
+    await withTenant(tenantId, (db) => queueMessage(db, reply, NOW));
+
+    await adminDb.$transaction(async (tx) => {
+      // Quem junta dois cadastros segura as conversas, e ainda vai precisar das mensagens.
+      await tx.$executeRaw`SELECT 1 FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
+      expect(await work(1)).toMatchObject([{ content: { text: "Já vejo." } }]);
+    });
+    expect((await storedMessages(tenantId)).at(-1)).toMatchObject({ status: "sent" });
   });
 
   it("escrever enquanto os cadastros viram um: a mensagem vai para o que ficou", async () => {

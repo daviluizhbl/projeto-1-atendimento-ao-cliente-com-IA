@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readState } from "@/server/modules/conversations/state";
-import type { MessageContent } from "@/server/modules/messaging/provider";
+import type { MessageContent, OutboundMessage } from "@/server/modules/messaging/provider";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { confirmAttendance } from "@/server/modules/scheduling/attendance";
 import { AppointmentNotActiveError } from "@/server/modules/scheduling/errors";
 import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
 import { joinWaitlist } from "@/server/modules/scheduling/waitlist/join";
 import { CustomerUnreachableError } from "@/server/modules/scheduling/waitlist/errors";
+import { startChat } from "../support/conversation";
 import {
   addMinutes,
   adminDb,
@@ -417,6 +418,23 @@ describe("aviso de entrega", () => {
       status: "done",
     });
     expect(await historyOf(tenantId)).toMatchObject([{ id: event.id, status: "sent" }]);
+  });
+
+  it("de uma resposta, chega antes de a chamada de envio voltar: ela continua entregue", async () => {
+    const business = await createOpenBusiness();
+    const chat = startChat(business);
+    await chat.write("oi");
+    const send = async ({ idempotencyKey: key }: OutboundMessage) => {
+      const delivered = { id: "wamid.1", status: "delivered", key };
+      await deliver(statusWebhook(business.channel.externalId, delivered));
+      return { externalId: "wamid.1" };
+    };
+    await chat.receive({ resolveProvider: () => ({ name: "fake", send }) });
+    expect((await chat.stored()).messages.at(-1)).toMatchObject({
+      status: "delivered",
+      externalId: "wamid.1",
+      sentAt: chat.now(),
+    });
   });
 
   it.each(["não é um ID", "0190f0c0-0000-7000-8000-000000000000", undefined])(

@@ -145,7 +145,7 @@ A [constraint do banco](DATA_MODEL.md#a-constraint-que-impede-conflito) continua
 - **Cancelar e remarcar têm prazo** para o cliente (`tenant_settings`, duas horas por padrão). A equipe não tem.
 - **Bloqueio e turno novo** também travam a agenda. O que já estava marcado continua de pé: a resposta lista os atingidos em `affected`, e a equipe decide.
 
-**Ordem das travas.** Para duas transações nunca esperarem uma pela outra, todas pedem na mesma ordem: chave de idempotência, depois agendas (`lockAgendas` as ordena), depois linhas (agendamento, cliente, espera) e, por último, a conversa. Quem só libera horário, como cancelar, recusar uma oferta ou sair da espera, trava apenas a linha.
+**Ordem das travas.** Para duas transações nunca esperarem uma pela outra, todas pedem na mesma ordem: chave de idempotência, depois agendas (`lockAgendas` as ordena), depois linhas (agendamento, cliente, espera) e, por último, a conversa e as mensagens dela. Quem só libera horário, como cancelar, recusar uma oferta ou sair da espera, não trava a agenda. `lockEntry`, `lockConversation` e `lockOpenConversation` já travam o cliente antes da espera ou da conversa.
 
 Juntar dois cadastros da mesma pessoa é a exceção: reserva primeiro os clientes, com uma trava mais fraca, que não segura quem está remarcando. Se ainda assim duas transações se travarem, o banco desfaz uma delas. Marcar, remarcar e aceitar uma vaga tentam de novo, em vez de responder que o horário foi ocupado.
 

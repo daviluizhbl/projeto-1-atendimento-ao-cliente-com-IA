@@ -72,7 +72,7 @@ O ESLint cobra essas fronteiras.
 ## Agenda e envios
 
 - **Quem lê a agenda para decidir chama `lockAgendas` antes de ler,** na mesma transação. Ler primeiro e travar depois decide com dado velho.
-- **Ordem das travas, sempre a mesma:** chave de idempotência, agendas, linhas (agendamento, cliente, espera), conversa. Fora dela, duas transações podem travar uma à outra.
+- **Ordem das travas, sempre a mesma:** chave de idempotência, agendas, linhas (agendamento, cliente, espera), conversa, mensagem. Fora dela, duas transações podem travar uma à outra.
 - **Mudança que libera horário chama `publishRelease`** na mesma transação, ou a lista de espera não fica sabendo.
 - **Todo envio nasce no outbox.** A mensagem é montada na hora de enviar, com os dados daquele momento. A exceção é o código por telefone, que não pode ficar gravado.
 - **Quem grava mensagem ou publica evento de uma conversa trava a conversa antes** (`open-conversation.ts`). É o que mantém as respostas na ordem.
@@ -90,6 +90,7 @@ O ESLint cobra essas fronteiras.
 
 - **Fuso na conexão.** O adapter `pg` do Prisma troca o offset por `+00:00` sem converter. Se a sessão do banco não estiver em UTC, todo horário é gravado errado sem erro nenhum. `platform/db/connection.ts` força UTC: não remova.
 - **Índice parcial com enum.** O Prisma manda o valor como parâmetro (`CAST($1 AS "outbox_status")`), o Postgres não consegue ligá-lo ao `WHERE` do índice e lê a tabela inteira. Nesses casos, escreva a consulta em SQL com o valor literal, como em `outbox/due-events.ts`.
+- **Gravar a mesma linha duas vezes em uma transação trava também a linha que ela referencia.** Na segunda gravação o Postgres confere a chave estrangeira de novo. Trave antes, na ordem combinada, ou grave uma vez só.
 - **Aviso `client.query() ... already executing`.** Vem do próprio Prisma ao carregar relações dentro de uma transação. É inofensivo com o `pg` 8, que está fixado.
 - **O ID de mensagem da Meta (`wamid`) traz o telefone do cliente codificado.** Fica só em `messages`: nunca em log, auditoria ou fila.
 - **Prompt publicado não se edita.** A versão fica gravada em cada `ai_runs`. Mudou o texto, crie a seguinte em `ai/prompts.ts`.

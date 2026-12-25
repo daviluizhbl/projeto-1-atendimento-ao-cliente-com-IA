@@ -33,7 +33,7 @@ Como funciona está em [ARCHITECTURE](ARCHITECTURE.md#como-uma-conversa-funciona
 
 | O quê | Resultado |
 | --- | --- |
-| Testes unitários e de integração, com Postgres e Redis reais | 1.201 passam, em 62 arquivos |
+| Testes unitários e de integração, com Postgres e Redis reais | 1.208 passam, em 62 arquivos |
 | Testes contra o build de produção, por HTTP e no navegador | 40 passam |
 | Conversa simulada, do "oi" ao fim, com e sem IA | agenda, remarca e cancela, e só depois do "sim" |
 | "Ok", 👍, "sim" escrito antes do resumo, atrasado, repetido ou dito à atendente | não marca nada |
@@ -47,12 +47,12 @@ Como funciona está em [ARCHITECTURE](ARCHITECTURE.md#como-uma-conversa-funciona
 | Worker morto à força depois do "sim" do cliente | marca uma vez, e a pessoa é avisada uma vez |
 | Redis fora | a mensagem fica guardada, e a equipe lê e responde |
 | Servidores que imitam a Meta, a Anthropic e a OpenAI | pedidos, recusas e erros no formato da documentação |
-| 40 pessoas escrevendo ao mesmo tempo, com mensagem repetida, equipe interferindo, envio falhando e worker morrendo (fora da suíte) | nada se perde nem se repete; toda mudança na agenda tem um "sim" antes e um aviso depois |
-| 67 regras quebradas de propósito, uma por vez (fora da suíte) | todas acusadas por algum teste |
+| 40 pessoas escrevendo ao mesmo tempo (e 120, cada uma com dois cadastros que viram um no meio da conversa), com mensagem repetida, equipe interferindo, envio falhando e worker morrendo (fora da suíte) | nada se perde nem se repete; toda mudança na agenda tem um "sim" antes e um aviso depois |
+| 74 regras quebradas de propósito, uma por vez (fora da suíte) | todas acusadas por algum teste |
 
 **Revisão independente.** O agente `revisor-qa-seguranca`, que só lê, passou pelo código duas vezes. Na primeira, apontou 19 pontos: 18 foram resolvidos, cada defeito com um teste que falhava antes, e um ficou de fora de propósito (cliente cadastrado sem o nono dígito antes desta fase, o que só existe em banco de desenvolvimento). Na segunda, não achou nada grave: três defeitos leves, corrigidos do mesmo jeito, e um limite, que está na lista abaixo.
 
-O teste com 40 pessoas também achou dois defeitos, já corrigidos: alguém podia ficar com o horário sem ser avisado se o worker morresse no meio, e dois avisos simultâneos da mesma pessoa davam erro.
+O teste com muita gente também achou três defeitos, já corrigidos: alguém podia ficar com o horário sem ser avisado se o worker morresse no meio; dois avisos simultâneos da mesma pessoa davam erro; e juntar dois cadastros enquanto o robô respondia à mesma pessoa podia travar os dois, e a Meta tinha de mandar a mensagem de novo.
 
 A verificação das fases anteriores está nos PRs delas.
 

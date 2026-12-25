@@ -21,11 +21,21 @@ export async function findConversation(db: TenantDb, tenantId: string, id: strin
  * A conversa aberta do cliente neste canal, criada se não houver e travada até o fim da
  * transação. Quem grava mensagem ou publica evento de uma conversa passa por uma destas duas
  * travas: é o que mantém as respostas na ordem. Ela é a última na ordem das travas do projeto.
+ *
+ * O cliente vem antes, nas duas. Gravar a conversa mais de uma vez já o trava, e quem junta dois
+ * cadastros segura os clientes enquanto espera pelas conversas: um pararia o outro.
  */
 export async function lockOpenConversation(
   db: TenantDb,
   key: ConversationKey,
 ): Promise<Conversation> {
+  const [customer] = await db.$queryRaw<unknown[]>`
+    SELECT 1 FROM customers
+    WHERE tenant_id = ${key.tenantId}::uuid AND id = ${key.customerId}::uuid
+      AND anonymized_at IS NULL
+    FOR KEY SHARE`;
+  // Foi juntado a outro depois de lido: na próxima tentativa, quem chamou lê o que ficou.
+  if (!customer) throw new NotFoundError("Não encontramos este cliente.");
   await db.conversation.createMany({ data: key, skipDuplicates: true });
   const [open] = await db.$queryRaw<{ id: string }[]>`
     SELECT id FROM conversations
@@ -43,6 +53,13 @@ export async function lockConversation(
   tenantId: string,
   id: string,
 ): Promise<Conversation> {
+  await db.$executeRaw`
+    SELECT 1 FROM customers
+    WHERE tenant_id = ${tenantId}::uuid AND id = (
+      SELECT customer_id FROM conversations
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+    )
+    FOR KEY SHARE`;
   await db.$executeRaw`
     SELECT 1 FROM conversations
     WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid

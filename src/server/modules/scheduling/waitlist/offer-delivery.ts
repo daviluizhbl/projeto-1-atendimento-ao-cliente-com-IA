@@ -46,14 +46,19 @@ export async function composeOffer(
   );
 }
 
-/** Quem não chegou a saber da oferta não pode ser tratado como quem a deixou passar. */
-export async function recordNotice(
-  db: TenantDb,
-  { tenantId, payload }: OfferMade,
-  sentAt: Date,
-): Promise<void> {
-  await db.waitlistOffer.updateMany({
+async function lockEntryOf(db: TenantDb, { tenantId, payload }: OfferMade) {
+  const { entryId } = await db.waitlistOffer.findFirstOrThrow({
     where: { tenantId, id: payload.offerId },
+    select: { entryId: true },
+  });
+  return lockEntry(db, tenantId, entryId);
+}
+
+/** Quem não chegou a saber da oferta não pode ser tratado como quem a deixou passar. */
+export async function recordNotice(db: TenantDb, event: OfferMade, sentAt: Date): Promise<void> {
+  await lockEntryOf(db, event);
+  await db.waitlistOffer.updateMany({
+    where: { tenantId: event.tenantId, id: event.payload.offerId },
     data: { notifiedAt: sentAt },
   });
 }
@@ -64,16 +69,15 @@ export async function recordNotice(
  */
 export async function undoNotice(
   db: TenantDb,
-  { tenantId, payload: { offerId: id }, now }: OfferMade,
+  event: OfferMade,
   { unreachable }: DeliveryFailure,
 ): Promise<void> {
-  const { entryId } = await db.waitlistOffer.findFirstOrThrow({
-    where: { tenantId, id },
-    select: { entryId: true },
+  const entry = await lockEntryOf(db, event);
+  await db.waitlistOffer.updateMany({
+    where: { tenantId: event.tenantId, id: event.payload.offerId },
+    data: { notifiedAt: null },
   });
-  const entry = await lockEntry(db, tenantId, entryId);
-  await db.waitlistOffer.updateMany({ where: { tenantId, id }, data: { notifiedAt: null } });
   if (unreachable && OPEN.includes(entry.status)) {
-    await closeEntry(db, entry, "cancelled", SYSTEM, now);
+    await closeEntry(db, entry, "cancelled", SYSTEM, event.now);
   }
 }

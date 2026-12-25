@@ -10,8 +10,18 @@ export const OPEN: WaitlistStatus[] = ["waiting", "offered"];
 /**
  * A entrada como está agora, com a oferta pendente dela. Toda mudança em uma entrada ou nas
  * ofertas dela trava esta linha antes, para que aceitar, recusar e vencer não se cruzem.
+ *
+ * O cliente vem antes: quem recusa ainda vai gravar na conversa dele, e quem junta dois
+ * cadastros segura os clientes enquanto espera pelas entradas.
  */
 export async function lockEntry(db: TenantDb, tenantId: string, id: string) {
+  await db.$executeRaw`
+    SELECT 1 FROM customers
+    WHERE tenant_id = ${tenantId}::uuid AND id = (
+      SELECT customer_id FROM waitlist_entries
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+    )
+    FOR KEY SHARE`;
   await db.$executeRaw`
     SELECT 1 FROM waitlist_entries
     WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
