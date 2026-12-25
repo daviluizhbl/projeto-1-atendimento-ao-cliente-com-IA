@@ -52,4 +52,5 @@ const accessFields = {
 };
 
 export const inviteBody = z.strictObject({ email, ...accessFields });
-export const memberBody = z.strictObject({ ...accessFields, active: z.boolean() });
+/** Só o que mudou: uma tela aberta há tempo não devolve o acesso que outra acabou de tirar. */
+export const memberChanges = z.strictObject({ ...accessFields, active: z.boolean() }).partial();

@@ -5,7 +5,8 @@ import { phoneSchema } from "@/server/modules/customers/phone";
 import { weeklyIntervals } from "@/server/modules/scheduling/input";
 import { date, longText, optional, text, whole } from "@/server/platform/http/fields";
 
-// O que as rotas de configuração do negócio aceitam.
+// O que as rotas de configuração do negócio aceitam. Os `…Changes` trazem só o que mudou: uma
+// tela aberta há tempo não desfaz o que outra salvou.
 
 const HOUR = 60;
 const DAY = 24 * HOUR;
@@ -29,6 +30,7 @@ export const profileBody = z.strictObject({
       error: "Fuso desconhecido.",
     }),
 });
+export const profileChanges = profileBody.partial();
 
 export const slugBody = z.strictObject({
   // O mesmo formato do CHECK em tenants.
@@ -51,6 +53,7 @@ export const policiesBody = z.strictObject({
   quietFromMinute: minuteOfDay,
   quietUntilMinute: minuteOfDay,
 });
+export const policiesChanges = policiesBody.partial();
 
 const MAX_REMINDERS = 5;
 
@@ -74,25 +77,21 @@ const confidence = z
   .min(0, "Use um número de 0 a 1.")
   .max(1, "Use um número de 0 a 1.");
 
-export const aiSettingsBody = z
-  .strictObject({
-    enabled: z.boolean(),
-    assistantName: text(40),
-    tone: text(120),
-    executeConfidence: confidence,
-    clarifyConfidence: confidence,
-    automatedCategories: z
-      .array(z.enum(ConversationCategory, "Categoria inválida."))
-      .transform((categories) => [...new Set(categories)]),
-    /** Nulas: vale o texto do sistema. */
-    greetingMessage: optional(longText(500)),
-    handoffMessage: optional(longText(500)),
-    fallbackMessage: optional(longText(500)),
-  })
-  .refine(({ clarifyConfidence, executeConfidence }) => clarifyConfidence < executeConfidence, {
-    path: ["clarifyConfidence"],
-    error: "Precisa ser menor que o limite para agir sozinho.",
-  });
+export const aiSettingsBody = z.strictObject({
+  enabled: z.boolean(),
+  assistantName: text(40),
+  tone: text(120),
+  executeConfidence: confidence,
+  clarifyConfidence: confidence,
+  automatedCategories: z
+    .array(z.enum(ConversationCategory, "Categoria inválida."))
+    .transform((categories) => [...new Set(categories)]),
+  /** Nulas: vale o texto do sistema. */
+  greetingMessage: optional(longText(500)),
+  handoffMessage: optional(longText(500)),
+  fallbackMessage: optional(longText(500)),
+});
+export const aiSettingsChanges = aiSettingsBody.partial();
 
 export const channelBody = z.strictObject({ active: z.boolean() });
 
@@ -112,3 +111,4 @@ export const readyAnswerBody = z.strictObject({
     ),
   answer: longText(1_000),
 });
+export const readyAnswerChanges = readyAnswerBody.partial();

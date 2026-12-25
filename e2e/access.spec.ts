@@ -27,6 +27,14 @@ test("convite: a pessoa escolhe a própria senha e entra só no que é dela", as
   await expect(page.getByText("Convite enviado.")).toBeVisible();
   await expect(page.getByRole("list", { name: "Convites em aberto" })).toContainText(email);
 
+  // Reenviar quando o e-mail está fora do ar: o recado não pode dizer que saiu.
+  await page.route("**/api/team/invites/*/resend", (route) =>
+    route.fulfill({ json: { invite: { emailSent: false } } }),
+  );
+  await page.getByRole("button", { name: `Reenviar convite de ${email}` }).click();
+  await expect(page.getByText("O e-mail não saiu de novo. Reenvie daqui a pouco.")).toBeVisible();
+  await expect(page.getByText(/^Convite reenviado/)).toHaveCount(0);
+
   const link = await linkFromEmail("convite", email);
   const context = await browser.newContext({ extraHTTPHeaders: newAddress() });
   const guest = await context.newPage();
@@ -94,8 +102,20 @@ test("quem já tem conta aceita o convite com a senha de sempre e troca de negó
   const [here, there] = (await banner.textContent())?.includes("Clínica Um")
     ? ["Clínica Um", "Clínica Dois"]
     : ["Clínica Dois", "Clínica Um"];
-  await page.getByRole("button", { name: "Trocar negócio" }).click();
-  await page.getByRole("dialog").getByRole("button", { name: there }).click();
+  await page.getByRole("button", { name: "Trocar negócio" }).press("Enter");
+  // O contorno do foco é branco na barra do topo. Aqui o fundo também é, e ele fica da cor do
+  // texto.
+  await page.keyboard.press("Tab");
+  const other = page.getByRole("dialog").getByRole("button", { name: there });
+  await other.focus();
+  await expect(other).toHaveCSS("outline-style", "solid");
+  const ring = () =>
+    other.evaluate((element) => {
+      const { outlineColor, color } = getComputedStyle(element);
+      return outlineColor === color;
+    });
+  await expect.poll(ring).toBe(true);
+  await other.click();
   await expect(banner).toContainText(there);
   await expect(banner).not.toContainText(here);
 });
@@ -110,6 +130,12 @@ test("senha esquecida: o link do e-mail troca, e a antiga deixa de valer", async
   await expect(page.getByRole("status").filter({ hasText: owner })).toContainText(
     "vale por 1 hora",
   );
+  // Quem usar esta aba depois não fica sabendo de quem é a conta.
+  await page.goBack();
+  await expect(page).toHaveURL("/login");
+  await page.getByRole("link", { name: "Esqueci a senha" }).click();
+  await expect(page.getByRole("textbox", { name: "E-mail" })).toHaveValue("");
+  await expect(page.getByText(owner)).toHaveCount(0);
 
   const link = await linkFromEmail("redefinir-senha", owner);
   await page.goto(link);

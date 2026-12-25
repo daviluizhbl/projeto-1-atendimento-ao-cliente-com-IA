@@ -7,6 +7,7 @@ import { AffectedList } from "@/components/agenda/affected-list";
 import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
+import { changesIn, checksIn } from "@/components/form/edits";
 import { CheckField, FieldGroup, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
@@ -30,37 +31,43 @@ export function ProfessionalForm({ professional, services, setup }: Professional
   const announce = useAnnounce();
   const request = useRequest();
   const [left, setLeft] = useState<{ reason: string; appointments: AgendaItem[] } | null>(null);
-  // O Next guarda a página ao sair dela: sem isto, a próxima pessoa abriria com a anterior.
-  const [round, setRound] = useState(0);
 
-  const save = (form: FormData) =>
+  const save = (data: FormData, form: HTMLFormElement) => {
+    const typed = {
+      name: textOf(data, "name"),
+      active: !professional || data.has("active"),
+    };
     request.send({
-      method: professional ? "PUT" : "POST",
-      url: professional ? `/api/professionals/${professional.id}` : "/api/professionals",
-      body: {
-        name: textOf(form, "name"),
-        active: !professional || form.has("active"),
-        serviceIds: form.getAll("serviceIds"),
-      },
+      ...(professional
+        ? {
+            method: "PATCH",
+            url: `/api/professionals/${professional.id}`,
+            body: { ...changesIn(form, typed), services: checksIn(form, "serviceIds") },
+          }
+        : {
+            method: "POST",
+            url: "/api/professionals",
+            body: { ...typed, serviceIds: data.getAll("serviceIds") },
+          }),
       schema: saved,
       onDone: ({ professional: { id }, affected: appointments = [] }) => {
         if (!professional) {
           announce("Profissional criado. Confira os dias e as horas em que atende.");
-          setRound((last) => last + 1);
           return router.push(`/painel/profissionais/${id}`);
         }
         announce("Profissional salvo.");
-        const reason = form.has("active")
+        const reason = typed.active
           ? "Há horários marcados de serviços que esta pessoa não faz mais."
           : "Há horários marcados com esta pessoa, que saiu de uso.";
         setLeft(appointments.length > 0 ? { reason, appointments } : null);
       },
     });
+  };
 
   return (
     <div className="grid max-w-2xl gap-6">
       {left && setup && <AffectedList {...left} setup={setup} />}
-      <Form key={round} request={request} onSubmit={save}>
+      <Form request={request} onSubmit={save}>
         <TextField
           label="Nome"
           name="name"

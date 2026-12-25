@@ -30,7 +30,7 @@ async function Customer({ params }: { params: IdParams }) {
   const { tenantId, tenant, permissions } = principal;
   const { timezone } = tenant;
   const customer = await orNotFound(getCustomer(tenantId, await idFrom(params)));
-  const { id, name, phone, createdAt, wantsNotices, appointments, conversationId } = customer;
+  const { id, name, phone, createdAt, appointments, conversationId } = customer;
   const today = localDate(new Date(), timezone);
   const { setup } = await loadAgendaSetup(principal, today);
   const label = [name, phone && formatPhone(phone)].filter(Boolean).join(" · ");
@@ -63,7 +63,11 @@ async function Customer({ params }: { params: IdParams }) {
               <CustomerForm customer={{ id, name, phone }} />
             </Section>
             <Section title="Avisos pelo WhatsApp">
-              <CustomerNotices id={id} wantsNotices={wantsNotices} hasPhone={phone !== null} />
+              <CustomerNotices
+                id={id}
+                wantsNotices={customer.wantsNotices}
+                canBeReached={customer.canBeReached}
+              />
             </Section>
           </div>
         </div>

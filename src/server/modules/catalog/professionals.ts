@@ -8,7 +8,7 @@ import { releaseAgendas } from "@/server/modules/scheduling/working-time";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { NotFoundError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
-import type { professionalBody } from "./input";
+import type { professionalBody, professionalChanges } from "./input";
 import { linkServices, unlinkedFrom } from "./professional-services";
 
 export type ProfessionalInput = z.infer<typeof professionalBody>;
@@ -56,7 +56,7 @@ export function createProfessional(
         data: { tenantId, ...fields },
         select: { id: true },
       });
-      await linkServices(db, tenantId, { professionalId }, serviceIds);
+      await linkServices(db, tenantId, { professionalId }, { add: serviceIds });
       const shifts = await db.businessHour.findMany({
         where: { tenantId },
         select: { weekday: true, startMinute: true, endMinute: true },
@@ -75,11 +75,11 @@ export function createProfessional(
   });
 }
 
-/** Devolve os agendamentos futuros que ele não vai mais atender. */
+/** O que não veio fica como está. Devolve os agendamentos futuros que ele não vai mais atender. */
 export function updateProfessional(
   tenantId: string,
   id: string,
-  { serviceIds, ...fields }: ProfessionalInput,
+  { services, ...fields }: z.infer<typeof professionalChanges>,
   actor: Actor,
   now = new Date(),
 ): Promise<{ professional: Professional; affected: AgendaItem[] }> {
@@ -89,7 +89,7 @@ export function updateProfessional(
 
     const before = await findProfessional(db, tenantId, id);
     await db.professional.update({ where: { tenantId_id: { tenantId, id } }, data: fields });
-    await linkServices(db, tenantId, { professionalId: id }, serviceIds);
+    await linkServices(db, tenantId, { professionalId: id }, services);
     await releaseAgendas(db, tenantId, [id], now);
     const professional = await findProfessional(db, tenantId, id);
     await recordAudit(db, tenantId, actor, {
@@ -97,14 +97,14 @@ export function updateProfessional(
       entityId: id,
       action: "updated",
       before: { active: before.active, serviceIds: before.serviceIds },
-      after: { active: professional.active, serviceIds },
+      after: { active: professional.active, serviceIds: professional.serviceIds },
     });
 
     const affected = await listAffected(db, tenantId, {
       professionalId: id,
       startsAt: { gt: now },
       ...(professional.active && {
-        serviceId: { in: unlinkedFrom(before.serviceIds, serviceIds) },
+        serviceId: { in: unlinkedFrom(before.serviceIds, professional.serviceIds) },
       }),
     });
     return { professional, affected };

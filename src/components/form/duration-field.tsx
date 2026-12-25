@@ -2,6 +2,7 @@
 
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { savedText } from "./edits";
 import { Field, type FieldFrame } from "./fields";
 import { UNIT_SUFFIX } from "./read";
 
@@ -34,12 +35,14 @@ export function DurationField({ label, name, defaultValue, ...frame }: DurationF
             inputMode="numeric"
             autoComplete="off"
             defaultValue={defaultValue / unit}
+            {...savedText({ defaultValue: defaultValue / unit })}
             className="w-24"
           />
           <Select
             name={name + UNIT_SUFFIX}
             aria-label={`Unidade de ${label.toLowerCase()}`}
             defaultValue={unit}
+            {...savedText({ defaultValue: unit })}
             className="w-36"
           >
             {UNITS.map(({ name: unitName, minutes }) => (

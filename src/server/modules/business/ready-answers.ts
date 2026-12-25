@@ -52,15 +52,16 @@ export function createReadyAnswer(
   return refuseDuplicate("title", TAKEN, creation);
 }
 
+/** O que não veio fica como está. */
 export function updateReadyAnswer(
   tenantId: string,
   id: string,
-  answer: ReadyAnswerInput,
+  changes: Partial<ReadyAnswerInput>,
   actor: Actor,
 ): Promise<ReadyAnswer> {
   const update = withTenant(tenantId, async (db) => {
     await findReadyAnswer(db, tenantId, id);
-    await db.readyAnswer.updateMany({ where: { tenantId, id }, data: answer });
+    await db.readyAnswer.updateMany({ where: { tenantId, id }, data: changes });
     await audit(db, tenantId, actor, id, "updated");
     return findReadyAnswer(db, tenantId, id);
   });

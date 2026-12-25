@@ -31,6 +31,13 @@ export const idList = (max: number) =>
     .max(max, "Itens demais.")
     .transform((ids) => [...new Set(ids)]);
 
+/**
+ * O que entra em uma lista e o que sai dela, em vez da lista inteira: duas telas ligando pessoas
+ * ao mesmo serviço não desfazem uma a outra.
+ */
+export const listChanges = (max: number) =>
+  z.strictObject({ add: idList(max), remove: idList(max) }).default({ add: [], remove: [] });
+
 export const date = z.iso.date("Use o formato AAAA-MM-DD.").refine(isPlausible, "Data inválida.");
 
 export const instant = z.iso

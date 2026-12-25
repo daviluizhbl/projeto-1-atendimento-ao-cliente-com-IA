@@ -8,7 +8,7 @@ import { withTenant, type TenantDb } from "@/server/platform/db";
 import { refuseDuplicate } from "@/server/platform/db/errors";
 import { NotFoundError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
-import type { serviceBody } from "./input";
+import type { serviceBody, serviceChanges } from "./input";
 import { linkTeam, unlinkedFrom } from "./professional-services";
 
 export type ServiceInput = z.infer<typeof serviceBody>;
@@ -56,7 +56,7 @@ export function createService(
         data: { tenantId, ...fields },
         select: { id: true },
       });
-      await linkTeam(db, tenantId, { serviceId: created.id }, professionalIds);
+      await linkTeam(db, tenantId, { serviceId: created.id }, { add: professionalIds });
       await recordAudit(db, tenantId, actor, {
         entityType: "service",
         entityId: created.id,
@@ -71,13 +71,14 @@ export function createService(
 }
 
 /**
- * O que já está marcado continua com a duração e o preço combinados. Devolve os agendamentos
- * futuros que perderam quem os atenderia, ou o próprio serviço.
+ * O que não veio fica como está, e o que já está marcado continua com a duração e o preço
+ * combinados. Devolve os agendamentos futuros que perderam quem os atenderia, ou o próprio
+ * serviço.
  */
 export function updateService(
   tenantId: string,
   id: string,
-  { professionalIds, ...fields }: ServiceInput,
+  { professionals, ...fields }: z.infer<typeof serviceChanges>,
   actor: Actor,
   now = new Date(),
 ): Promise<{ service: Service; affected: AgendaItem[] }> {
@@ -87,9 +88,9 @@ export function updateService(
 
     const before = await findService(db, tenantId, id);
     await db.service.update({ where: { tenantId_id: { tenantId, id } }, data: fields });
-    await linkTeam(db, tenantId, { serviceId: id }, professionalIds);
-    await releaseAgendas(db, tenantId, professionalIds, now);
+    await linkTeam(db, tenantId, { serviceId: id }, professionals);
     const service = await findService(db, tenantId, id);
+    await releaseAgendas(db, tenantId, service.professionalIds, now);
     await recordAudit(db, tenantId, actor, {
       entityType: "service",
       entityId: id,
@@ -98,7 +99,7 @@ export function updateService(
       after: auditedFields(service),
     });
 
-    const removed = unlinkedFrom(before.professionalIds, professionalIds);
+    const removed = unlinkedFrom(before.professionalIds, service.professionalIds);
     const affected = await listAffected(db, tenantId, {
       serviceId: id,
       startsAt: { gt: now },

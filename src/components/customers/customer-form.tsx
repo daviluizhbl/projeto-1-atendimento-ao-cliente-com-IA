@@ -1,6 +1,7 @@
 "use client";
 
 import { useRequest } from "@/components/api/use-request";
+import { changesIn } from "@/components/form/edits";
 import { TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
@@ -18,11 +19,11 @@ export function CustomerForm({ customer: { id, name, phone } }: CustomerFormProp
   return (
     <Form
       request={request}
-      onSubmit={(form) =>
+      onSubmit={(data, form) =>
         request.send({
-          method: "PUT",
+          method: "PATCH",
           url: `/api/customers/${id}`,
-          body: { name: textOf(form, "name"), phone: textOf(form, "phone") },
+          body: changesIn(form, { name: textOf(data, "name"), phone: textOf(data, "phone") }),
           onDone: () => announce("Cliente salvo."),
         })
       }

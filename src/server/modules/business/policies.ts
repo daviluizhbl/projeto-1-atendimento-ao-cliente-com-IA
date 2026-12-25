@@ -20,9 +20,10 @@ const FIELDS = {
 export const getPolicies = (tenantId: string): Promise<Policies> =>
   withTenant(tenantId, (db) => readPolicies(db, tenantId));
 
+/** O que não veio fica como está. */
 export function updatePolicies(
   tenantId: string,
-  policies: Policies,
+  changes: Partial<Policies>,
   actor: Actor,
   now = new Date(),
 ): Promise<Policies> {
@@ -31,16 +32,16 @@ export function updatePolicies(
     // O passo da grade decide que horários a lista de espera enxerga.
     await changeWorkingTime(db, tenantId, team, now, async () => {
       const before = await readPolicies(db, tenantId);
-      await db.tenantSettings.update({ where: { tenantId }, data: policies });
+      await db.tenantSettings.update({ where: { tenantId }, data: changes });
       await recordAudit(db, tenantId, actor, {
         entityType: "business",
         entityId: tenantId,
         action: "policies_changed",
         before,
-        after: policies,
+        after: { ...before, ...changes },
       });
     });
-    return policies;
+    return readPolicies(db, tenantId);
   });
 }
 

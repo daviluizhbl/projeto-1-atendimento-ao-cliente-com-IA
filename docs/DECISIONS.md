@@ -430,3 +430,33 @@ Substitui essa parte da decisão 52. Em Configurações, Situação, dono e admi
 
 **Por quê:** quem sente falta do lembrete é o negócio, não quem instalou o sistema.
 **Tentar de novo não manda coisa velha:** quem processa decide com os dados daquele momento.
+
+### 63. Formulário manda só o que mudou
+
+Corrigir um cadastro é `PATCH`, com os campos em que a pessoa mexeu. O que não foi salvo some quando ela sai da página.
+
+**Por quê:** mandar o formulário inteiro devolveria ao valor de antes o que outra pessoa mudou nesse meio-tempo, sem avisar ninguém.
+**Descartado:** conferir a versão do cadastro e recusar. Barraria até quem mexeu em outro campo, e a pessoa teria de digitar tudo de novo.
+**Custo aceito:** no mesmo campo, vale quem salvou por último. O mesmo para horários, turnos e lembretes, que se trocam inteiros.
+
+### 64. Cada pedido do painel diz de quem é a tela
+
+O cabeçalho `x-member-id` leva o vínculo que a página mostrava. Se a sessão já é de outro negócio ou de outra conta, o servidor responde 412 e não grava nada.
+
+**Por quê:** o cookie é um só para todas as abas. Quem atende em dois negócios salvaria o horário de um por cima do horário do outro, e a tela diria que deu certo.
+**Não é permissão:** o que a pessoa pode fazer continua vindo da sessão.
+
+### 65. Ninguém responde sem ver a última mensagem
+
+Completa a decisão 50: responder também exige ter visto o que o cliente escreveu por último. A sugestão da IA some quando ele escreve de novo.
+
+**Por quê:** a resposta certa para a pergunta anterior pode ser a errada para esta.
+**Conversa assumida também cobra.** Se o cliente escreveu e ninguém respondeu, o aviso acende na hora para quem a assumiu e, passados dez minutos, para todos.
+**A resposta pela metade** fica na aba, por conversa, até ser enviada ou a pessoa sair do painel.
+
+### 66. Painel aberto conta como uso
+
+O aviso pergunta a cada 15 segundos (decisão 58), e cada pergunta renova a sessão. Com o painel aberto, o limite de 7 dias sem uso não chega; o de 30 dias, sim.
+
+**Por quê:** o balcão deixa o painel aberto o dia inteiro, e cair no meio do expediente esconderia justamente o aviso.
+**Custo aceito:** quem esquece o painel aberto em um aparelho alheio continua dentro. Sair, trocar a senha ou perder o acesso encerra na hora.

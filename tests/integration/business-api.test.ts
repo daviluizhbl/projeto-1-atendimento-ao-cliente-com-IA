@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as book } from "@/app/api/appointments/route";
-import { PUT as saveAi } from "@/app/api/business/ai/route";
-import { DELETE as dropAnswer, PUT as saveAnswer } from "@/app/api/business/answers/[id]/route";
+import { PATCH as saveAi } from "@/app/api/business/ai/route";
+import { DELETE as dropAnswer, PATCH as saveAnswer } from "@/app/api/business/answers/[id]/route";
 import { POST as addAnswer } from "@/app/api/business/answers/route";
 import { PUT as switchChannel } from "@/app/api/business/channels/[id]/route";
 import { DELETE as reopen } from "@/app/api/business/closures/[id]/route";
 import { POST as closeDay } from "@/app/api/business/closures/route";
 import { PUT as saveHours } from "@/app/api/business/hours/route";
-import { PUT as savePolicies } from "@/app/api/business/policies/route";
-import { PUT as saveProfile } from "@/app/api/business/profile/route";
+import { PATCH as savePolicies } from "@/app/api/business/policies/route";
+import { PATCH as saveProfile } from "@/app/api/business/profile/route";
 import { PUT as saveReminders } from "@/app/api/business/reminders/route";
 import { PUT as saveSlug } from "@/app/api/business/slug/route";
 import { addDaysToDate, localDate } from "@/lib/time";
@@ -26,8 +26,9 @@ import {
   createOpenBusiness,
   type OpenBusinessFixture,
 } from "../support/fixtures";
-import { call } from "../support/http";
-import { untilQueuedFor } from "../support/locks";
+import { call, type Method } from "../support/http";
+import { untilBlocking, untilQueuedFor } from "../support/locks";
+import { processEvents } from "../support/outbox";
 import { at, storedEvents } from "../support/scheduling";
 
 let business: OpenBusinessFixture;
@@ -39,6 +40,9 @@ beforeEach(async () => {
 
 const save = (route: RouteHandler, body: object, params: Record<string, string> = {}) =>
   call(route, "PUT", { cookie, body, params });
+/** Só o que mudou: o resto fica como está. */
+const change = (route: RouteHandler, body: object, params: Record<string, string> = {}) =>
+  call(route, "PATCH", { cookie, body, params });
 
 const bookAt = (clock: string, date = DAY) =>
   call(book, "POST", {
@@ -188,10 +192,10 @@ describe("dados do negócio", () => {
   };
 
   it("salva, com o telefone no formato de sempre e em branco como nada", async () => {
-    const { status, body } = await save(saveProfile, profile);
+    const { status, body } = await change(saveProfile, profile);
     expect(status).toBe(200);
     expect(body).toEqual({ profile: { ...profile, phone: "+5511988887777" }, affected: [] });
-    await save(saveProfile, { ...profile, phone: "", address: "", paymentMethods: "" });
+    await change(saveProfile, { ...profile, phone: "", address: "", paymentMethods: "" });
     expect(await getProfile(business.tenantId)).toMatchObject({
       phone: null,
       address: null,
@@ -205,14 +209,27 @@ describe("dados do negócio", () => {
   it("trocar o fuso não move o que está marcado, e mostra o que ficou de fora", async () => {
     const { appointment } = (await bookAt("09:00")).body;
     const inManaus = { ...profile, timezone: "America/Manaus" };
-    const { body } = await save(saveProfile, inManaus);
+    const { body } = await change(saveProfile, inManaus);
     // 9h em São Paulo são 8h em Manaus: antes de abrir.
     expect(body.affected).toMatchObject([{ id: appointment.id, startsAt: slot("09:00") }]);
     expect((await releases()).sort()).toEqual(everyone());
   });
 
+  it("o que não veio fica como está: uma tela não desfaz o que a outra salvou", async () => {
+    await change(saveProfile, profile);
+    const before = await getProfile(business.tenantId);
+    await change(saveProfile, { phone: "(11) 97777-6666" });
+    const { body } = await change(saveProfile, { address: "Rua Nova, 20" });
+    expect(body).toEqual({
+      profile: { ...before, phone: "+5511977776666", address: "Rua Nova, 20" },
+      affected: [],
+    });
+    // Sem mexer no fuso, ninguém fica fora do expediente nem a lista de espera é acordada.
+    expect(await releases()).toEqual([]);
+  });
+
   it("recusa fuso inventado", async () => {
-    const { body } = await save(saveProfile, { ...profile, timezone: "America/Nenhures" });
+    const { body } = await change(saveProfile, { ...profile, timezone: "America/Nenhures" });
     expect(body.error.fields).toEqual({ timezone: ["Fuso desconhecido."] });
   });
 });
@@ -269,7 +286,7 @@ describe("políticas e lembretes", () => {
   };
 
   it("salva as políticas e avisa a lista de espera, que passa a ver outra grade", async () => {
-    expect(await save(savePolicies, policies)).toMatchObject({ status: 200, body: { policies } });
+    expect(await change(savePolicies, policies)).toMatchObject({ status: 200, body: { policies } });
     expect(await getPolicies(business.tenantId)).toEqual(policies);
     expect((await releases()).sort()).toEqual(everyone());
     expect(await lastAudit()).toMatchObject({
@@ -278,29 +295,57 @@ describe("políticas e lembretes", () => {
     });
   });
 
+  it("o silêncio e as regras são de telas diferentes, e uma não desfaz a outra", async () => {
+    await change(savePolicies, policies);
+    await Promise.all([
+      change(savePolicies, { cancelMinNoticeMinutes: 180 }),
+      change(savePolicies, { quietFromMinute: 0, quietUntilMinute: 0 }),
+    ]);
+    expect(await getPolicies(business.tenantId)).toEqual({
+      ...policies,
+      cancelMinNoticeMinutes: 180,
+      quietFromMinute: 0,
+      quietUntilMinute: 0,
+    });
+    const { before, after } = await lastAudit();
+    expect(Object.keys(after as object).sort()).toEqual(Object.keys(before as object).sort());
+  });
+
   it.each([
     ["passo zero", { slotStepMinutes: 0 }, "slotStepMinutes"],
     ["aviso negativo", { cancelMinNoticeMinutes: -10 }, "cancelMinNoticeMinutes"],
     ["silêncio às 24h", { quietFromMinute: 1440 }, "quietFromMinute"],
   ])("recusa %s", async (_, wrong, field) => {
-    const { status, body } = await save(savePolicies, { ...policies, ...wrong });
+    const { status, body } = await change(savePolicies, { ...policies, ...wrong });
     expect(status).toBe(422);
     expect(Object.keys(body.error.fields)).toEqual([field]);
   });
 
   it("troca os lembretes: o que sai não é mais enviado, o que entra vale dali em diante", async () => {
+    // Marcado com os lembretes de fábrica: um dia e duas horas antes.
+    await bookAt("10:00");
     const rules = [
       { minutesBefore: 60, asksForConfirmation: false },
       { minutesBefore: 1440, asksForConfirmation: true },
     ];
     const { body } = await save(saveReminders, { rules });
     expect(body.rules).toEqual([rules[1], rules[0]]);
-    const { appointment } = (await bookAt("10:00")).body;
-    const reminders = await adminDb.reminder.findMany({
-      where: { appointmentId: appointment.id },
-      orderBy: { minutesBefore: "asc" },
-    });
-    expect(reminders.map(({ minutesBefore }) => minutesBefore)).toEqual([60, 1440]);
+    await bookAt("14:00");
+
+    const sentAt = async (clock: string, date = DAY) => {
+      const messages = await processEvents(business.tenantId, new Date(slot(clock, date)));
+      return messages.flatMap(({ content }) =>
+        content.kind === "appointment_reminder" ? [content.startsAt.toISOString()] : [],
+      );
+    };
+    // O de um dia antes continua valendo para os dois.
+    const dayBefore = addDaysToDate(DAY, -1);
+    expect(await sentAt("10:00", dayBefore)).toEqual([slot("10:00")]);
+    expect(await sentAt("14:00", dayBefore)).toEqual([slot("14:00")]);
+    // Quem já estava marcado perde o de duas horas e não ganha o de uma.
+    expect(await sentAt("08:00")).toEqual([]);
+    expect(await sentAt("09:00")).toEqual([]);
+    expect(await sentAt("13:00")).toEqual([slot("14:00")]);
   });
 
   it("sem lembrete nenhum também vale", async () => {
@@ -345,7 +390,7 @@ describe("configurações da IA", () => {
   };
 
   it("salva, e a auditoria guarda só o que decide, sem os textos", async () => {
-    const { status, body } = await save(saveAi, settings);
+    const { status, body } = await change(saveAi, settings);
     expect(status).toBe(200);
     expect(body.settings).toEqual({ ...settings, handoffMessage: null });
     expect(await getAiSettings(business.tenantId)).toEqual({ ...settings, handoffMessage: null });
@@ -355,13 +400,48 @@ describe("configurações da IA", () => {
   });
 
   it("perguntar de novo precisa vir antes de agir sozinho", async () => {
-    const { body } = await save(saveAi, { ...settings, clarifyConfidence: 0.9 });
+    const { body } = await change(saveAi, { ...settings, clarifyConfidence: 0.9 });
     expect(Object.keys(body.error.fields)).toEqual(["clarifyConfidence"]);
+  });
+
+  it("e isso vale também contra o que já estava salvo", async () => {
+    await change(saveAi, settings);
+    const { status, body } = await change(saveAi, { executeConfidence: 0.4 });
+    expect(status).toBe(422);
+    expect(Object.keys(body.error.fields)).toEqual(["clarifyConfidence"]);
+    expect(await getAiSettings(business.tenantId)).toMatchObject({ executeConfidence: 0.9 });
+  });
+
+  it("cada limite vindo de uma tela, ao mesmo tempo: o segundo é conferido contra o primeiro", async () => {
+    await change(saveAi, settings);
+    const { race } = await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT 1 FROM ai_settings WHERE tenant_id = ${business.tenantId}::uuid FOR UPDATE`;
+      const race = Promise.all([
+        change(saveAi, { executeConfidence: 0.5 }),
+        change(saveAi, { clarifyConfidence: 0.6 }),
+      ]);
+      await untilBlocking(tx, 2);
+      return { race };
+    });
+    expect((await race).map(({ status }) => status).sort()).toEqual([200, 422]);
+  });
+
+  it("religar o robô não devolve o texto que outra tela trocou", async () => {
+    await change(saveAi, settings);
+    await change(saveAi, { greetingMessage: "Olá!" });
+    const { body } = await change(saveAi, { enabled: true });
+    expect(body.settings).toEqual({
+      ...settings,
+      enabled: true,
+      greetingMessage: "Olá!",
+      handoffMessage: null,
+    });
   });
 
   it("recusa categoria que não existe", async () => {
     const wrong = { ...settings, automatedCategories: ["fofoca"] };
-    expect((await save(saveAi, wrong)).status).toBe(422);
+    expect((await change(saveAi, wrong)).status).toBe(422);
   });
 });
 
@@ -382,11 +462,16 @@ describe("respostas prontas", () => {
 
   it("edita e apaga", async () => {
     const { id } = (await add()).body.answer;
-    const edited = { ...answer, answer: "Peça no balcão." };
-    expect((await save(saveAnswer, edited, { id })).body.answer.answer).toBe("Peça no balcão.");
+    const edited = { answer: "Peça no balcão." };
+    expect((await change(saveAnswer, edited, { id })).body.answer).toEqual({
+      id,
+      title: "Wi-Fi",
+      keywords: ["wi fi", "internet"],
+      answer: "Peça no balcão.",
+    });
     expect((await call(dropAnswer, "DELETE", { cookie, params: { id } })).status).toBe(204);
     expect(await listReadyAnswers(business.tenantId)).toEqual([]);
-    expect((await save(saveAnswer, edited, { id })).status).toBe(404);
+    expect((await change(saveAnswer, edited, { id })).status).toBe(404);
     expect((await call(dropAnswer, "DELETE", { cookie, params: { id } })).status).toBe(404);
   });
 
@@ -450,20 +535,32 @@ describe("números de WhatsApp", () => {
   });
 });
 
+it("salvar sem ter mudado nada não é erro nem muda nada", async () => {
+  const { tenantId } = business;
+  const read = () =>
+    Promise.all([getProfile(tenantId), getPolicies(tenantId), getAiSettings(tenantId)]);
+  const before = await read();
+  const answers = await Promise.all(
+    [saveProfile, savePolicies, saveAi].map((route) => change(route, {})),
+  );
+  expect(answers.map(({ status }) => status)).toEqual([200, 200, 200]);
+  expect(await read()).toEqual(before);
+});
+
 it("quem só atende não muda nada do negócio", async () => {
   const staff = await signIn(business.tenantId, { role: "staff", canViewAllSchedules: true });
   const id = business.channel.id;
-  const attempts: [RouteHandler, "PUT" | "POST" | "DELETE"][] = [
+  const attempts: [RouteHandler, Method][] = [
     [saveHours, "PUT"],
     [closeDay, "POST"],
     [reopen, "DELETE"],
-    [saveProfile, "PUT"],
+    [saveProfile, "PATCH"],
     [saveSlug, "PUT"],
-    [savePolicies, "PUT"],
+    [savePolicies, "PATCH"],
     [saveReminders, "PUT"],
-    [saveAi, "PUT"],
+    [saveAi, "PATCH"],
     [addAnswer, "POST"],
-    [saveAnswer, "PUT"],
+    [saveAnswer, "PATCH"],
     [dropAnswer, "DELETE"],
     [switchChannel, "PUT"],
   ];

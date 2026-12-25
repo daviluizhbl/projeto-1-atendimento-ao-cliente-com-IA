@@ -34,7 +34,7 @@ async function Messages() {
       </Section>
       <Section
         title="Lembretes"
-        detail="Vale para o que for marcado a partir de agora. Tirar um lembrete também cala os que já estavam programados."
+        detail="Vale para o que for marcado a partir de agora. Tirar um lembrete, ou mudar o prazo dele, cala os que já estavam programados: quem já marcou não recebe outro no lugar."
       >
         <ReminderRulesForm rules={rules} />
       </Section>

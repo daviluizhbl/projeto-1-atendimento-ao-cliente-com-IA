@@ -9,6 +9,7 @@ import { FieldProblem, Form, SubmitRow } from "@/components/form/form";
 import { durationOf } from "@/components/form/read";
 import { useAnnounce } from "@/components/notices";
 import { Button } from "@/components/ui/button";
+import { useOnLeave } from "@/components/use-on-leave";
 
 interface ReminderRule {
   minutesBefore: number;
@@ -18,10 +19,18 @@ interface ReminderRule {
 const MAX_RULES = 5;
 const NEW_RULE: ReminderRule = { minutesBefore: 24 * 60, asksForConfirmation: false };
 
+let created = 0;
+const newRow = () => ({ key: `novo-${(created += 1)}`, rule: NEW_RULE });
+const toRow = (rule: ReminderRule) => ({ key: `salvo-${rule.minutesBefore}`, rule });
+
 export function ReminderRulesForm({ rules }: { rules: ReminderRule[] }) {
   const announce = useAnnounce();
   const request = useRequest();
-  const [rows, setRows] = useState(() => rules.map((rule, key) => ({ key, rule })));
+  // Nula até alguém pôr ou tirar um lembrete: a lista é a que está salva.
+  const [edited, setEdited] = useState<ReturnType<typeof toRow>[] | null>(null);
+  const rows = edited ?? rules.map(toRow);
+  const forget = () => setEdited(null);
+  useOnLeave(forget);
 
   const save = (form: FormData) =>
     request.send({
@@ -33,7 +42,10 @@ export function ReminderRulesForm({ rules }: { rules: ReminderRule[] }) {
           asksForConfirmation: form.has(`confirma-${key}`),
         })),
       },
-      onDone: () => announce("Lembretes salvos."),
+      onDone: () => {
+        announce("Lembretes salvos.");
+        forget();
+      },
     });
 
   return (
@@ -58,7 +70,7 @@ export function ReminderRulesForm({ rules }: { rules: ReminderRule[] }) {
                 variant="ghost"
                 size="icon"
                 aria-label="Tirar este lembrete"
-                onClick={() => setRows((all) => all.filter((row) => row.key !== key))}
+                onClick={() => setEdited(rows.filter((row) => row.key !== key))}
               >
                 <X size={18} />
               </Button>
@@ -71,15 +83,7 @@ export function ReminderRulesForm({ rules }: { rules: ReminderRule[] }) {
       <FieldProblem name="rules" />
       <SubmitRow request={request} label="Salvar lembretes">
         {rows.length < MAX_RULES && (
-          <Button
-            variant="outline"
-            onClick={() =>
-              setRows((all) => [
-                ...all,
-                { key: Math.max(-1, ...all.map(({ key }) => key)) + 1, rule: NEW_RULE },
-              ])
-            }
-          >
+          <Button variant="outline" onClick={() => setEdited([...rows, newRow()])}>
             <Plus size={20} />
             Outro lembrete
           </Button>

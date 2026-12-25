@@ -5,6 +5,7 @@ import { UserPlus } from "lucide-react";
 import { useState } from "react";
 import * as z from "zod/mini";
 import { useRequest } from "@/components/api/use-request";
+import { changesIn } from "@/components/form/edits";
 import { CheckField, FieldGroup, SelectField, TextField } from "@/components/form/fields";
 import { FailureNotice, Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
@@ -166,10 +167,12 @@ function MemberRow({ member, isMe, onEdit }: MemberRowProps) {
   );
 }
 
+const invited = z.object({ invite: z.object({ emailSent: z.boolean() }) });
+
 function InviteRow({ invite, timezone, now }: { invite: Invite; timezone: string; now: Date }) {
   const { id, email, expiresAt, emailSent } = invite;
   const announce = useAnnounce();
-  const { send, isPending, problem } = useRequest();
+  const { send, progressOf, problem } = useRequest();
   const isExpired = expiresAt <= now;
   const url = `/api/team/invites/${id}`;
   return (
@@ -188,14 +191,21 @@ function InviteRow({ invite, timezone, now }: { invite: Invite; timezone: string
           <PendingButton
             variant="outline"
             size="sm"
-            pending={isPending}
+            {...progressOf("resend")}
             pendingLabel="Enviando…"
             aria-label={`Reenviar convite de ${email}`}
             onClick={() =>
               send({
+                action: "resend",
                 method: "POST",
                 url: `${url}/resend`,
-                onDone: () => announce("Convite reenviado. O link anterior deixou de valer."),
+                schema: invited,
+                onDone: ({ invite: { emailSent: isSent } }) =>
+                  announce(
+                    isSent
+                      ? "Convite reenviado. O link anterior deixou de valer."
+                      : "O e-mail não saiu de novo. Reenvie daqui a pouco.",
+                  ),
               })
             }
           >
@@ -204,11 +214,12 @@ function InviteRow({ invite, timezone, now }: { invite: Invite; timezone: string
           <PendingButton
             variant="ghost"
             size="sm"
-            pending={isPending}
+            {...progressOf("cancel")}
             pendingLabel="Cancelando…"
             aria-label={`Cancelar convite de ${email}`}
             onClick={() =>
               send({
+                action: "cancel",
                 method: "DELETE",
                 url,
                 onDone: () => announce("Convite cancelado. O link não vale mais."),
@@ -236,8 +247,6 @@ interface DialogProps {
   canManageOwners: boolean;
   onClose: () => void;
 }
-
-const invited = z.object({ invite: z.object({ emailSent: z.boolean() }) });
 
 function InviteDialog({ onClose, ...rules }: DialogProps) {
   const announce = useAnnounce();
@@ -281,11 +290,11 @@ function MemberDialog({ member, onClose, ...rules }: DialogProps & { member: Mem
   const announce = useAnnounce();
   const request = useRequest();
 
-  const save = (form: FormData) =>
+  const save = (data: FormData, form: HTMLFormElement) =>
     request.send({
-      method: "PUT",
+      method: "PATCH",
       url: `/api/team/${member.id}`,
-      body: { ...accessOf(form), active: form.has("active") },
+      body: changesIn(form, { ...accessOf(data), active: data.has("active") }),
       onDone: () => {
         announce("Acesso salvo. Vale já na próxima página que a pessoa abrir.");
         onClose();
@@ -332,7 +341,7 @@ function AccessFields({ access, professionals, canManageOwners }: AccessFieldsPr
             value={each}
             label={ROLE_LABELS[each]}
             hint={ROLE_HINTS[each]}
-            checked={role === each}
+            defaultChecked={(access?.role ?? "staff") === each}
             onChange={() => setRole(each)}
           />
         ))}

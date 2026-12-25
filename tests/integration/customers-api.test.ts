@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { PUT as saveNotices } from "@/app/api/customers/[id]/notices/route";
-import { PUT as saveCustomer } from "@/app/api/customers/[id]/route";
+import { PATCH as saveCustomer } from "@/app/api/customers/[id]/route";
 import { GET as search } from "@/app/api/customers/route";
 import { getCustomer } from "@/server/modules/customers/directory";
 import { signIn } from "../support/api";
@@ -12,6 +12,7 @@ import {
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { call } from "../support/http";
+import { untilBlocking } from "../support/locks";
 import { at } from "../support/scheduling";
 
 let business: OpenBusinessFixture;
@@ -34,6 +35,8 @@ describe("procurar clientes", () => {
     await createCustomer(tenantId, { name: "José D'Ávila", phone: "+5521912340002" });
     await createCustomer(tenantId, { name: null, phone: "+5511987650003" });
     await createCustomer(tenantId, { name: "100% Beleza", phone: null, whatsappUserId: "u-1" });
+    // O apóstrofo curvo é o que o teclado do iPhone escreve.
+    await createCustomer(tenantId, { name: "Ana-Maria Sant’Anna", phone: "+5511933330004" });
   });
 
   it.each([
@@ -43,6 +46,11 @@ describe("procurar clientes", () => {
     ["por parte do telefone", "98765", ["Natália Souza", null]],
     ["pelo telefone como se escreve", "(21) 91234-0002", ["José D'Ávila"]],
     ["por ninguém", "zzz", []],
+    ["com o apóstrofo do nome", "José D'Ávila", ["José D'Ávila"]],
+    ["com espaço no lugar do apóstrofo", "d avila", ["José D'Ávila"]],
+    ["sem o apóstrofo", "davila", ["José D'Ávila"]],
+    ["com o hífen do nome", "Ana-Maria", ["Ana-Maria Sant’Anna"]],
+    ["sem o hífen, com outro apóstrofo", "ana maria sant'anna", ["Ana-Maria Sant’Anna"]],
     // Sem isto, o % valeria por qualquer coisa e traria todo mundo.
     ["por um curinga", "%", []],
   ])("%s", async (_, text, expected) => {
@@ -50,7 +58,13 @@ describe("procurar clientes", () => {
   });
 
   it("sem procurar nada vem em ordem de nome, com os sem nome no fim", async () => {
-    expect(await names()).toEqual(["100% Beleza", "José D'Ávila", "Natália Souza", null]);
+    expect(await names()).toEqual([
+      "100% Beleza",
+      "Ana-Maria Sant’Anna",
+      "José D'Ávila",
+      "Natália Souza",
+      null,
+    ]);
   });
 
   it("quem foi juntado a outro cadastro não aparece", async () => {
@@ -58,7 +72,7 @@ describe("procurar clientes", () => {
       where: { tenantId: business.tenantId, name: "Natália Souza" },
       data: { anonymizedAt: new Date(), name: null, phone: null },
     });
-    expect(await names()).toEqual(["100% Beleza", "José D'Ávila", null]);
+    expect(await names()).not.toContain("Natália Souza");
   });
 });
 
@@ -100,18 +114,52 @@ describe("ficha do cliente", () => {
     const customer = await createCustomer(business.tenantId);
     const other = await createCustomer(business.tenantId);
     const save = (body: object) =>
-      call(saveCustomer, "PUT", { cookie, params: { id: customer.id }, body });
+      call(saveCustomer, "PATCH", { cookie, params: { id: customer.id }, body });
     expect((await save({ name: "Ana", phone: "(11) 97777-1234" })).body.customer).toMatchObject({
       name: "Ana",
       phone: "+5511977771234",
     });
-    expect(await save({ name: "Ana", phone: other.phone })).toMatchObject({
+    expect(await save({ phone: other.phone })).toMatchObject({
       status: 422,
       body: { error: { fields: { phone: ["Outro cliente já tem este telefone."] } } },
     });
-    expect((await save({ name: "", phone: "" })).status).toBe(422);
+    // O que não veio fica como está.
+    expect((await save({ name: "" })).body.customer).toMatchObject({
+      name: null,
+      phone: "+5511977771234",
+    });
+    expect((await save({ phone: "" })).body.error.fields).toEqual({
+      name: ["Informe nome ou telefone."],
+    });
+    // Salvar sem ter mudado nada não é erro.
+    expect((await save({})).status).toBe(200);
     const audit = await adminDb.auditLog.findMany({ where: { entityId: customer.id } });
     expect(JSON.stringify(audit)).not.toMatch(/Ana|97777/);
+  });
+
+  it("uma tela apaga o nome e a outra, o telefone: não sobra um cadastro sem nenhum dos dois", async () => {
+    const { id } = await createCustomer(business.tenantId);
+    const save = (body: object) => call(saveCustomer, "PATCH", { cookie, params: { id }, body });
+    const { race } = await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM customers WHERE id = ${id}::uuid FOR UPDATE`;
+      const race = Promise.all([save({ name: "" }), save({ phone: "" })]);
+      await untilBlocking(tx, 2);
+      return { race };
+    });
+    expect((await race).map(({ status }) => status).sort()).toEqual([200, 422]);
+  });
+
+  it("diz se há por onde avisar: pelo telefone ou só pelo WhatsApp", async () => {
+    const { tenantId } = business;
+    const reachable = [
+      await createCustomer(tenantId),
+      await createCustomer(tenantId, { phone: null, whatsappUserId: "u-2" }),
+      await createCustomer(tenantId, { name: "Balcão", phone: null }),
+    ];
+    const details = await Promise.all(reachable.map(({ id }) => getCustomer(tenantId, id)));
+    expect(details.map(({ canBeReached }) => canBeReached)).toEqual([true, true, false]);
+    // O identificador do WhatsApp não interessa à tela.
+    expect(JSON.stringify(details)).not.toContain("u-2");
   });
 
   it("anota quem pediu para parar de receber avisos, e quem pediu para voltar", async () => {

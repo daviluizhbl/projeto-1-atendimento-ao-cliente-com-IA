@@ -109,9 +109,10 @@ interface StuckActionsProps {
 
 function StuckActions({ ids, about, retryLabel }: StuckActionsProps) {
   const announce = useAnnounce();
-  const { send, isPending, problem } = useRequest();
+  const { send, progressOf, problem } = useRequest();
   const act = (action: "retry" | "dismiss", done: string) =>
     send({
+      action,
       method: "POST",
       url: "/api/stuck-events",
       body: { action, ids },
@@ -123,17 +124,19 @@ function StuckActions({ ids, about, retryLabel }: StuckActionsProps) {
         <PendingButton
           variant="outline"
           size="sm"
-          pending={isPending}
+          {...progressOf("retry")}
           pendingLabel="Enviando…"
           aria-label={`${retryLabel}: ${about}`}
-          onClick={() => act("retry", "De volta à fila. Se falhar outra vez, aparece aqui.")}
+          onClick={() =>
+            act("retry", "De volta à fila. Se ainda fizer sentido, sai; se falhar, volta para cá.")
+          }
         >
           {retryLabel}
         </PendingButton>
         <PendingButton
           variant="ghost"
           size="sm"
-          pending={isPending}
+          {...progressOf("dismiss")}
           pendingLabel="Tirando…"
           aria-label={`Deixar para lá: ${about}`}
           onClick={() => act("dismiss", "Fora da lista. Nada foi enviado.")}

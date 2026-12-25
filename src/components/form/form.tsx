@@ -5,6 +5,7 @@ import { createContext, useContext, useEffect, useRef } from "react";
 import type { Failure } from "@/components/api/call-api";
 import type { Problem, Request } from "@/components/api/use-request";
 import { PendingButton } from "@/components/pending-button";
+import { dropEdits, followSaved, noteSent } from "./edits";
 
 const ProblemContext = createContext<Problem | null>(null);
 
@@ -29,18 +30,34 @@ export function FieldProblem({ name }: { name: string }) {
 }
 
 interface FormProps extends Omit<React.ComponentProps<"form">, "onSubmit"> {
-  request: Pick<Request, "problem">;
+  request: Pick<Request, "problem" | "forget">;
   /** O segundo é o próprio formulário, para quem precisa limpá-lo depois. */
   onSubmit: (data: FormData, form: HTMLFormElement) => void;
 }
 
-/** Cada campo mostra o erro com o seu nome, e o primeiro errado recebe o foco. */
-export function Form({ request: { problem }, onSubmit, className, ...props }: FormProps) {
+/**
+ * Cada campo mostra o erro com o seu nome, e o primeiro errado recebe o foco. O que está nos
+ * campos segue as regras de `edits.ts`.
+ */
+export function Form({ request, onSubmit, className, ...props }: FormProps) {
+  const { problem, forget } = request;
   const ref = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     if (problem) ref.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [problem]);
+  // Sem lista de dependências: o que vem do servidor chega pelos campos, e não por aqui.
+  useEffect(() => {
+    if (ref.current) followSaved(ref.current);
+  });
+  useEffect(() => {
+    const form = ref.current;
+    // Ao sair da página, e não só ao desmontar: ver `useOnLeave`.
+    return () => {
+      if (form) dropEdits(form);
+      forget();
+    };
+  }, [forget]);
 
   return (
     <ProblemContext value={problem}>
@@ -52,6 +69,7 @@ export function Form({ request: { problem }, onSubmit, className, ...props }: Fo
         className={cn("grid gap-5", className)}
         onSubmit={(event) => {
           event.preventDefault();
+          noteSent(event.currentTarget);
           onSubmit(new FormData(event.currentTarget), event.currentTarget);
         }}
         {...props}

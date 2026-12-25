@@ -10,7 +10,7 @@ import { POST as reschedule } from "@/app/api/appointments/[id]/reschedule/route
 import { GET as readAppointment } from "@/app/api/appointments/[id]/route";
 import { GET as listAppointments, POST as book } from "@/app/api/appointments/route";
 import { GET as availability } from "@/app/api/availability/route";
-import { DELETE as dropAnswer, PUT as saveAnswer } from "@/app/api/business/answers/[id]/route";
+import { DELETE as dropAnswer, PATCH as saveAnswer } from "@/app/api/business/answers/[id]/route";
 import { PUT as switchChannel } from "@/app/api/business/channels/[id]/route";
 import { DELETE as reopenDay } from "@/app/api/business/closures/[id]/route";
 import { POST as closeChat } from "@/app/api/conversations/[id]/close/route";
@@ -20,9 +20,9 @@ import { GET as readChat } from "@/app/api/conversations/[id]/route";
 import { POST as takeChat } from "@/app/api/conversations/[id]/take/route";
 import { GET as listChats } from "@/app/api/conversations/route";
 import { PUT as saveNotices } from "@/app/api/customers/[id]/notices/route";
-import { PUT as saveCustomer } from "@/app/api/customers/[id]/route";
+import { PATCH as saveCustomer } from "@/app/api/customers/[id]/route";
 import { GET as searchCustomers } from "@/app/api/customers/route";
-import { PUT as saveProfessional } from "@/app/api/professionals/[id]/route";
+import { PATCH as saveProfessional } from "@/app/api/professionals/[id]/route";
 import {
   GET as readSchedule,
   PUT as saveSchedule,
@@ -40,10 +40,10 @@ import { DELETE as leaveByVisitor } from "@/app/api/public/[slug]/waitlist/[id]/
 import { POST as accept } from "@/app/api/public/[slug]/waitlist/offers/[id]/accept/route";
 import { POST as decline } from "@/app/api/public/[slug]/waitlist/offers/[id]/decline/route";
 import { GET as visitorWaits, POST as waitByVisitor } from "@/app/api/public/[slug]/waitlist/route";
-import { PUT as saveService } from "@/app/api/services/[id]/route";
+import { PATCH as saveService } from "@/app/api/services/[id]/route";
 import { POST as addService } from "@/app/api/services/route";
 import { POST as handleStuck } from "@/app/api/stuck-events/route";
-import { PUT as saveMember } from "@/app/api/team/[id]/route";
+import { PATCH as saveMember } from "@/app/api/team/[id]/route";
 import { DELETE as revokeInvite } from "@/app/api/team/invites/[id]/route";
 import { POST as resendInvite } from "@/app/api/team/invites/[id]/resend/route";
 import { POST as invite } from "@/app/api/team/invites/route";
@@ -344,20 +344,24 @@ describe("o dono de um negócio com os IDs de outro", () => {
     ]),
     [
       "mudar um serviço de lá",
-      () => asOwner(saveService, "PUT", { params: { id: theirs.service.id }, body: serviceOf() }),
+      () =>
+        asOwner(saveService, "PATCH", {
+          params: { id: theirs.service.id },
+          body: { name: "Outro", professionals: { add: [], remove: [theirs.professional.id] } },
+        }),
     ],
     [
       "mudar um profissional de lá",
       () =>
-        asOwner(saveProfessional, "PUT", {
+        asOwner(saveProfessional, "PATCH", {
           params: { id: theirs.professional.id },
-          body: professionalOf(),
+          body: { name: "Outro", services: { add: [], remove: [theirs.service.id] } },
         }),
     ],
     [
       "corrigir o cadastro de um cliente de lá",
       () =>
-        asOwner(saveCustomer, "PUT", {
+        asOwner(saveCustomer, "PATCH", {
           params: { id: theirs.customer.id },
           body: { name: "Outro", phone: null },
         }),
@@ -376,7 +380,7 @@ describe("o dono de um negócio com os IDs de outro", () => {
     ],
     [
       "mudar uma resposta pronta de lá",
-      () => asOwner(saveAnswer, "PUT", { params: { id: theirs.answer.id }, body: readyAnswer }),
+      () => asOwner(saveAnswer, "PATCH", { params: { id: theirs.answer.id }, body: readyAnswer }),
     ],
     [
       "apagar uma resposta pronta de lá",
@@ -393,7 +397,7 @@ describe("o dono de um negócio com os IDs de outro", () => {
     [
       "desativar alguém da equipe de lá",
       () =>
-        asOwner(saveMember, "PUT", {
+        asOwner(saveMember, "PATCH", {
           params: { id: theirs.membership.id },
           body: { ...person, active: false },
         }),
@@ -424,9 +428,25 @@ describe("o dono de um negócio com os IDs de outro", () => {
       () => asOwner(addProfessional, "POST", { body: professionalOf(theirs.service.id) }),
     ],
     [
+      "um serviço seu, já cadastrado, a um profissional de lá",
+      () =>
+        asOwner(saveService, "PATCH", {
+          params: { id: mine.service.id },
+          body: { professionals: { add: [theirs.professional.id], remove: [] } },
+        }),
+    ],
+    [
+      "um profissional seu, já cadastrado, a um serviço de lá",
+      () =>
+        asOwner(saveProfessional, "PATCH", {
+          params: { id: mine.professional.id },
+          body: { services: { add: [theirs.service.id], remove: [] } },
+        }),
+    ],
+    [
       "alguém da sua equipe a um profissional de lá",
       () =>
-        asOwner(saveMember, "PUT", {
+        asOwner(saveMember, "PATCH", {
           params: { id: mine.membership.id },
           body: { ...person, professionalId: theirs.professional.id, active: true },
         }),
@@ -446,6 +466,22 @@ describe("o dono de um negócio com os IDs de outro", () => {
     const before = [await snapshot(mine.tenantId), await snapshot(theirs.tenantId)];
     expect([404, 422]).toContain((await attempt()).status);
     expect([await snapshot(mine.tenantId), await snapshot(theirs.tenantId)]).toEqual(before);
+  });
+
+  it("tirar dos seus cadastros quem é de lá não muda nada lá", async () => {
+    const before = await snapshot(theirs.tenantId);
+    const removals = [
+      await asOwner(saveService, "PATCH", {
+        params: { id: mine.service.id },
+        body: { professionals: { add: [], remove: [theirs.professional.id] } },
+      }),
+      await asOwner(saveProfessional, "PATCH", {
+        params: { id: mine.professional.id },
+        body: { services: { add: [], remove: [theirs.service.id] } },
+      }),
+    ];
+    expect(removals.map(({ status }) => status)).toEqual([200, 200]);
+    expect(await snapshot(theirs.tenantId)).toEqual(before);
   });
 
   it("não devolve à fila nem cala um envio de lá", async () => {

@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
 import type { aiSettingsBody } from "@/server/modules/business/input";
 import { withTenant, type TenantDb } from "@/server/platform/db";
+import { ValidationError } from "@/server/platform/errors";
 
 export type AiSettingsInput = z.infer<typeof aiSettingsBody>;
 
@@ -20,15 +21,24 @@ const FIELDS = {
 export const getAiSettings = (tenantId: string): Promise<AiSettingsInput> =>
   withTenant(tenantId, (db) => readSettings(db, tenantId));
 
-/** Vale para a próxima mensagem que chegar. */
+/** O que não veio fica como está. Vale para a próxima mensagem que chegar. */
 export function updateAiSettings(
   tenantId: string,
-  settings: AiSettingsInput,
+  changes: Partial<AiSettingsInput>,
   actor: Actor,
 ): Promise<AiSettingsInput> {
   return withTenant(tenantId, async (db) => {
+    // Os dois limites se conferem um contra o outro, e cada um pode vir de uma tela.
+    await db.$executeRaw`
+      SELECT 1 FROM ai_settings WHERE tenant_id = ${tenantId}::uuid FOR NO KEY UPDATE`;
     const before = await readSettings(db, tenantId);
-    await db.aiSettings.update({ where: { tenantId }, data: settings });
+    const settings = { ...before, ...changes };
+    if (settings.clarifyConfidence >= settings.executeConfidence) {
+      throw new ValidationError({
+        clarifyConfidence: ["Precisa ser menor que o limite para agir sozinho."],
+      });
+    }
+    await db.aiSettings.update({ where: { tenantId }, data: changes });
     await recordAudit(db, tenantId, actor, {
       entityType: "business",
       entityId: tenantId,

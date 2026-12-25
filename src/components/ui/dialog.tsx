@@ -55,6 +55,8 @@ function Dialog({ title, onClose, children, className }: DialogProps) {
         if (!dialog.open && dialog.isConnected) onClose();
       }}
       className={cn(
+        // Pode ter sido aberto de dentro da barra do topo, onde o anel de foco é branco.
+        "[--ring:var(--foreground)]",
         "m-auto max-h-[92dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl bg-background p-0 text-foreground shadow-[0_1.5rem_4rem_-1rem_oklch(0.25_0.035_262/0.5)] backdrop:bg-foreground/45 motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out max-sm:mb-0 max-sm:max-w-none max-sm:rounded-b-none motion-safe:starting:translate-y-6 motion-safe:starting:opacity-0",
         className,
       )}

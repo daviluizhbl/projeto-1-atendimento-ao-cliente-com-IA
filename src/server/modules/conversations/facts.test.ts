@@ -35,6 +35,8 @@ describe("o que a linha inteira pergunta", () => {
     ["tem estacionamentos aí?", [parking.answer]],
     ["tem wifi?", [wifi.answer]],
     ["Vocês têm Wi-Fi", [wifi.answer]],
+    ["aceitam cartões?", [PAYMENT]],
+    ["qual a forma de pagamento?", [PAYMENT]],
   ])("%s", (line, expected) => {
     expect(answered(readFacts(facts, line))).toEqual(expected);
   });
@@ -65,6 +67,29 @@ describe("o que a frase cita", () => {
 
   it("não confunde palavra parecida", () => {
     expect(findFacts(facts, "pixel, cartaozinho e enderecado")).toEqual([]);
+  });
+
+  /** Uma resposta com uma palavra só. */
+  const knowing = (keyword: string): Fact[] => [{ keywords: [plain(keyword)], answer: "Sim." }];
+
+  it.each([
+    ["vagas de carro", "vocês têm vaga de carro?"],
+    ["vaga de carro", "sobraram vagas de carro?"],
+    ["convênios médicos", "aceitam convênio médico?"],
+    ["convênio médico", "atendem por convênios médicos?"],
+    ["cartão-presente", "vendem cartões presente?"],
+    ["animais", "posso levar meu animal?"],
+    ["animal", "animais podem entrar?"],
+    ["pacotes por mês", "tem pacote por meses?"],
+    ["viagens", "e se eu estiver em viagem?"],
+    ["corte infantil", "fazem cortes infantis?"],
+    ["dias livres", "tem algum dia livre?"],
+  ])("singular ou plural, nos dois lados: %s acha %s", (keyword, said) => {
+    expect(answered(findFacts(knowing(keyword), said))).toEqual(["Sim."]);
+  });
+
+  it("palavra curta não perde o fim: 'mês' não é 'me'", () => {
+    expect(findFacts(knowing("mês"), "me diz o horário")).toEqual([]);
   });
 
   it("não responde sobre pagamento a quem quer o dinheiro de volta", () => {

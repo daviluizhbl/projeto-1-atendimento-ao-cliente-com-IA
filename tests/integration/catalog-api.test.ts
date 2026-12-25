@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as book } from "@/app/api/appointments/route";
-import { PUT as saveProfessional } from "@/app/api/professionals/[id]/route";
+import { PATCH as saveProfessional } from "@/app/api/professionals/[id]/route";
 import { POST as addProfessional } from "@/app/api/professionals/route";
-import { PUT as saveService } from "@/app/api/services/[id]/route";
+import { PATCH as saveService } from "@/app/api/services/[id]/route";
 import { POST as addService } from "@/app/api/services/route";
 import { listProfessionals } from "@/server/modules/catalog/professionals";
 import { listServices } from "@/server/modules/catalog/services";
@@ -40,6 +40,9 @@ const serviceBody = (extra: object = {}) => ({
   professionalIds: [business.professional.id],
   ...extra,
 });
+
+const saveCut = (changes: object) =>
+  call(saveService, "PATCH", { cookie, params: { id: business.service.id }, body: changes });
 
 const bookAt = (clock: string, extra: object = {}) =>
   call(book, "POST", {
@@ -113,7 +116,11 @@ describe("serviços", () => {
       body: { error: { fields: { name: ["Já existe um serviço com este nome."] } } },
     });
     const { id } = (await call(addService, "POST", { cookie, body: serviceBody() })).body.service;
-    const renamed = await call(saveService, "PUT", { cookie, params: { id }, body: repeated });
+    const renamed = await call(saveService, "PATCH", {
+      cookie,
+      params: { id },
+      body: { name: "Corte" },
+    });
     expect(renamed.status).toBe(422);
   });
 
@@ -131,18 +138,7 @@ describe("serviços", () => {
 
   it("mudar preço e duração não mexe no que já está marcado", async () => {
     const { appointment } = (await bookAt("10:00")).body;
-    const { id } = business.service;
-    const changed = serviceBody({
-      name: "Corte",
-      priceCents: 90_00,
-      durationMinutes: 60,
-      professionalIds: team(),
-    });
-    const { status, body } = await call(saveService, "PUT", {
-      cookie,
-      params: { id },
-      body: changed,
-    });
+    const { status, body } = await saveCut({ priceCents: 90_00, durationMinutes: 60 });
     expect(status).toBe(200);
     expect(body).toMatchObject({ service: { priceCents: 90_00 }, affected: [] });
     expect(
@@ -150,15 +146,56 @@ describe("serviços", () => {
     ).toMatchObject({ priceCents: 50_00, endsAt: at("10:30", DAY) });
   });
 
+  it("o que não veio fica como está, inclusive quem outra tela ligou nesse meio tempo", async () => {
+    const [before] = await listServices(business.tenantId);
+    const { body: newcomer } = await call(addProfessional, "POST", {
+      cookie,
+      body: { name: "Bia", active: true, serviceIds: [business.service.id] },
+    });
+    const { body } = await saveCut({ priceCents: 90_00 });
+    expect(body.service).toEqual({
+      ...before,
+      priceCents: 90_00,
+      professionalIds: expect.arrayContaining([...team(), newcomer.professional.id]),
+    });
+    expect(body.service.professionalIds).toHaveLength(3);
+  });
+
+  it("salvar sem ter mudado nada não é erro nem muda nada", async () => {
+    const [before] = await listServices(business.tenantId);
+    expect(await saveCut({})).toMatchObject({ status: 200, body: { affected: [] } });
+    expect(await listServices(business.tenantId)).toEqual([before]);
+  });
+
+  it("duas telas ligando gente ao mesmo tempo: ficam todos", async () => {
+    const [rita, other] = team();
+    await adminDb.professionalService.deleteMany({ where: { tenantId: business.tenantId } });
+    const answers = await Promise.all([
+      saveCut({ professionals: { add: [rita], remove: [] } }),
+      call(saveProfessional, "PATCH", {
+        cookie,
+        params: { id: other ?? "" },
+        body: { services: { add: [business.service.id], remove: [] } },
+      }),
+    ]);
+    expect(answers.map(({ status }) => status)).toEqual([200, 200]);
+    const [cut] = await listServices(business.tenantId);
+    expect(cut?.professionalIds.toSorted()).toEqual(team().sort());
+  });
+
+  it("ligar quem já faz e desligar quem não fazia não é erro", async () => {
+    const [rita, other] = team();
+    await saveCut({ professionals: { add: [], remove: [other] } });
+    const { status, body } = await saveCut({ professionals: { add: [rita], remove: [other] } });
+    expect(status).toBe(200);
+    expect(body.service.professionalIds).toEqual([rita]);
+  });
+
   it("quem deixa de executar aparece com o que já tinha marcado", async () => {
     const [rita, other] = team();
     const { appointment } = (await bookAt("10:00", { professionalId: rita })).body;
     await bookAt("10:00", { professionalId: other });
-    const { body } = await call(saveService, "PUT", {
-      cookie,
-      params: { id: business.service.id },
-      body: serviceBody({ name: "Corte", professionalIds: [other] }),
-    });
+    const { body } = await saveCut({ professionals: { add: [], remove: [rita] } });
     expect(body.affected).toMatchObject([
       { id: appointment.id, customerName: "Cliente", serviceName: "Corte", professionalId: rita },
     ]);
@@ -167,31 +204,19 @@ describe("serviços", () => {
   it("desativar tira do catálogo e devolve tudo o que estava marcado", async () => {
     await bookAt("10:00", { professionalId: team()[0] });
     await bookAt("10:00", { professionalId: team()[1] });
-    const { body } = await call(saveService, "PUT", {
-      cookie,
-      params: { id: business.service.id },
-      body: serviceBody({ name: "Corte", active: false, professionalIds: team() }),
-    });
+    const { body } = await saveCut({ active: false });
     expect(body.affected).toHaveLength(2);
     expect((await bookAt("15:00")).body.error.code).toBe("service_unavailable");
   });
 
   it("avisa a lista de espera de que pode ter aberto horário", async () => {
-    await call(saveService, "PUT", {
-      cookie,
-      params: { id: business.service.id },
-      body: serviceBody({ name: "Corte", professionalIds: team() }),
-    });
+    await saveCut({ durationMinutes: 20 });
     expect((await releasedAgendas()).sort()).toEqual(team().sort());
   });
 
   it("quem já estava marcando termina antes, e aparece na lista", async () => {
     const { body } = await whileSomeoneBooks(() =>
-      call(saveService, "PUT", {
-        cookie,
-        params: { id: business.service.id },
-        body: serviceBody({ name: "Corte", professionalIds: [team()[1]] }),
-      }),
+      saveCut({ professionals: { add: [], remove: [team()[0]] } }),
     );
     expect(body.affected).toMatchObject([{ professionalId: business.professional.id }]);
   });
@@ -231,11 +256,11 @@ describe("serviços", () => {
 });
 
 describe("profissionais", () => {
-  const saveRita = (extra: object = {}) =>
-    call(saveProfessional, "PUT", {
+  const saveRita = (changes: object = {}) =>
+    call(saveProfessional, "PATCH", {
       cookie,
       params: { id: business.professional.id },
-      body: { name: "Rita", active: true, serviceIds: [business.service.id], ...extra },
+      body: changes,
     });
 
   it("quem entra já atende no horário do negócio", async () => {
@@ -261,7 +286,9 @@ describe("profissionais", () => {
       professional: { name: "Rita Dias" },
       affected: [],
     });
-    const { affected } = (await saveRita({ serviceIds: [] })).body;
+    const remove = [business.service.id];
+    const { professional, affected } = (await saveRita({ services: { add: [], remove } })).body;
+    expect(professional).toMatchObject({ name: "Rita Dias", active: true, serviceIds: [] });
     expect(affected).toMatchObject([{ id: appointment.id }]);
   });
 
@@ -306,9 +333,9 @@ it("quem só atende não mexe no cadastro", async () => {
   const id = business.service.id;
   const answers = await Promise.all([
     call(addService, "POST", { cookie: staff, body: serviceBody() }),
-    call(saveService, "PUT", { cookie: staff, params: { id }, body: serviceBody() }),
+    call(saveService, "PATCH", { cookie: staff, params: { id }, body: {} }),
     call(addProfessional, "POST", { cookie: staff, body: {} }),
-    call(saveProfessional, "PUT", { cookie: staff, params: { id }, body: {} }),
+    call(saveProfessional, "PATCH", { cookie: staff, params: { id }, body: {} }),
   ]);
   expect(answers.map(({ status }) => status)).toEqual([403, 403, 403, 403]);
 });

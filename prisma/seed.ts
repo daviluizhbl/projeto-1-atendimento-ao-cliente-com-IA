@@ -74,7 +74,8 @@ const CUSTOMERS = [
 const READY_ANSWERS = [
   {
     title: "Estacionamento",
-    keywords: ["estacionamento", "estacionar", "vaga"],
+    // Só "vaga" chamaria também quem pergunta por um horário.
+    keywords: ["estacionamento", "estacionar", "vaga de carro", "vaga para carro"],
     answer: "Temos convênio com o estacionamento ao lado: a primeira hora é por nossa conta.",
   },
   {

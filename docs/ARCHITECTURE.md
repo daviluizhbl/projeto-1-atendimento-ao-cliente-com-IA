@@ -249,8 +249,9 @@ stateDiagram-v2
 ```
 
 - **O robô chama a equipe** quando o cliente pede, o assunto é sensível ou o negócio não quer automatizá-lo, a IA tem pouca certeza ou devolve saída inválida, não entendeu duas vezes seguidas, já respondeu 30 vezes em uma hora ou a resposta não saiu. O motivo fica na auditoria e aparece na conversa. O painel avisa em todas as telas de quem cuida da caixa de entrada.
-- **Rascunho.** A resposta que a IA sugeriu espera a revisão e só sai se alguém mandar. Enviada sem mudar nada, conta como da IA, com o nome de quem aprovou. Editada, é de quem editou.
-- **Quem responde assume a conversa.** Dela em diante, só a equipe a encerra ou devolve, e precisa ter visto a última mensagem: se chegou outra, 409 `unseen_message`.
+- **Rascunho.** A resposta que a IA sugeriu espera a revisão e só sai se alguém mandar. Enviada sem mudar nada, conta como da IA, com o nome de quem aprovou. Editada, é de quem editou. Se o cliente escreve de novo, ela some: respondia a outra coisa.
+- **Quem responde assume a conversa.** Dela em diante, só a equipe a encerra ou devolve. Responder, encerrar e devolver exigem ter visto a última mensagem: se chegou outra, 409 `unseen_message`.
+- **Assumida e sem resposta, também avisa:** na hora para quem a assumiu e, passados dez minutos, para todos que cuidam da caixa de entrada.
 - **Passadas 24 horas** da última mensagem do cliente, o WhatsApp não entrega texto livre: 409 `reply_window_closed`.
 - **Encerrada, acabou.** Quem escreve de novo começa outra conversa, com o robô.
 
@@ -275,9 +276,11 @@ stateDiagram-v2
 | `/login`, `/esqueci-a-senha`, `/redefinir-senha`, `/convite` | Acesso | qualquer pessoa |
 
 - **Lê no servidor, grava pela API.** A página chama os módulos direto, dentro de `<Suspense>`, e o navegador recebe primeiro o esqueleto. Tudo o que grava passa por `useRequest` (`components/api/`), que segura o clique duplo, repete a mesma `Idempotency-Key` enquanto o pedido é o mesmo, põe cada erro ao lado do campo e, no fim, atualiza a página.
+- **Formulário manda só o que a pessoa mudou** (`components/form/edits.ts`). Uma tela aberta há tempo não desfaz o que outra gravou, e o campo em que ninguém mexeu acompanha o servidor.
+- **Cada pedido do painel diz de quem é a tela,** em `x-member-id`. Se em outra aba a pessoa trocou de negócio ou de conta, o servidor responde 412 `session_changed`, nada é gravado e a tela pede para recarregar.
 - **A tela não decide.** O que cada papel vê, se um horário serve e o que ainda dá para mudar vêm do servidor. Página de quem não tem permissão responde como se não existisse.
 - **A hora é a do negócio,** não a do aparelho. O fuso vai do servidor para cada tela que mostra ou pede uma hora.
-- **O Next guarda escondidas as últimas páginas,** com o que foi digitado nelas. Por isso sair, trocar de negócio e "Não é você?" recarregam ou limpam a aba.
+- **O Next guarda escondidas as últimas páginas,** com o que foi digitado nelas. Por isso sair, trocar de negócio e "Não é você?" recarregam ou limpam a aba, e o que não foi salvo em um formulário some quando se sai da página. Só a resposta a um cliente fica guardada na aba, até sair ou ser enviada.
 - **Atualiza sozinha.** De quanto em quanto tempo está na [decisão 58](DECISIONS.md#58-as-telas-perguntam-de-tempos-em-tempos-se-algo-mudou).
 
 ## API
@@ -295,23 +298,26 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `POST /appointments/{id}/confirm`, `/complete` e `/no-show` | Confirma a presença; conclui, na hora prevista ou antes; marca falta |
 | `GET` e `POST /time-blocks`, `DELETE /time-blocks/{id}` | Bloqueios |
 | `GET` e `POST /waitlist`, `DELETE /waitlist/{id}` | Lista de espera |
-| `GET /alerts` | Quantas conversas esperam pela equipe e quantos envios não saíram. Vem nulo para quem não cuida disso |
+| `GET /alerts` | Quantas conversas esperam pela equipe, quantas alguém assumiu e estão sem resposta, e quantos envios não saíram. Vem nulo para quem não cuida disso |
 
 **Cadastros e configurações** (`/api`), só para dono e administração. As listas não têm rota: a página as lê no servidor.
 
 | Rota | Faz |
 | --- | --- |
-| `POST /services`, `PUT /services/{id}` | Serviço, com quem o executa |
-| `POST /professionals`, `PUT /professionals/{id}` | Profissional, com o que ele faz |
+| `POST /services`, `PATCH /services/{id}` | Serviço, com quem o executa |
+| `POST /professionals`, `PATCH /professionals/{id}` | Profissional, com o que ele faz |
 | `GET` e `PUT /professionals/{id}/schedule` | Turnos e pausas da semana |
-| `PUT /business/profile`, `/slug`, `/hours`, `/policies`, `/reminders` e `/ai` | Dados, link público, funcionamento, regras, lembretes e robô |
+| `PATCH /business/profile`, `/policies` e `/ai` | Dados, regras e robô |
+| `PUT /business/slug`, `/hours` e `/reminders` | Link público, funcionamento e lembretes |
 | `POST /business/closures`, `DELETE /business/closures/{id}` | Dia fechado |
-| `POST /business/answers`, `PUT` e `DELETE /business/answers/{id}` | Respostas prontas |
+| `POST /business/answers`, `PATCH` e `DELETE /business/answers/{id}` | Respostas prontas |
 | `PUT /business/channels/{id}` | Liga e desliga o número de WhatsApp |
-| `GET /customers`, `PUT /customers/{id}` e `/customers/{id}/notices` | Busca; corrige o cadastro; liga e desliga os avisos |
-| `PUT /team/{id}` | Papel, profissional ligado e acesso |
+| `GET /customers`, `PATCH /customers/{id}`, `PUT /customers/{id}/notices` | Busca; corrige o cadastro; liga e desliga os avisos |
+| `PATCH /team/{id}` | Papel, profissional ligado e acesso |
 | `POST /team/invites`, `POST /team/invites/{id}/resend`, `DELETE /team/invites/{id}` | Convida; reenvia; cancela |
 | `POST /stuck-events` | Tenta de novo ou deixa para lá o que a fila abandonou |
+
+`PATCH` leva só o que mudou. De quem faz o serviço, leva quem entra e quem sai. `PUT` troca o valor ou a lista inteira.
 
 **Acesso** (`/api/auth`).
 
@@ -342,7 +348,9 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `GET /{id}` | Histórico em páginas, por que o robô chamou, rascunho, até quando dá para responder e a última mensagem recebida |
 | `POST /{id}/messages` | Responde ao cliente e assume a conversa. É também por onde sai o rascunho |
 | `POST /{id}/take` | Assume |
-| `POST /{id}/release` e `/close` | Devolve ao robô; encerra. Levam `lastReceivedId`, a última mensagem vista |
+| `POST /{id}/release` e `/close` | Devolve ao robô; encerra |
+
+Responder, devolver e encerrar levam `lastReceivedId`, a última mensagem que a pessoa viu.
 
 **WhatsApp** (`/api/webhooks/whatsapp`), só para a Meta: `GET` confirma o endereço, e `POST` recebe os avisos, com assinatura. Sem uma no formato certo, o corpo nem é lido. O que não é de ninguém (número desconhecido ou desligado, negócio suspenso) também recebe 200, para a Meta não insistir. Se algo não pôde ser guardado, a resposta é 500, e ela repete o aviso inteiro por até sete dias: o que já tinha entrado não entra de novo.
 

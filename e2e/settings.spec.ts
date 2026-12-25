@@ -14,6 +14,8 @@ async function open(page: Page, owner: string, path: string): Promise<void> {
 }
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** A unidade de um prazo, em minutos. */
+const HOURS = "60";
 /** O aviso de que deu certo, no canto da tela. */
 const notice = (page: Page, text: string) => page.getByText(text, { exact: true });
 
@@ -201,9 +203,11 @@ test("regras, lembretes e robô continuam como foram salvos", async ({ page }) =
   await button(page, "Salvar regras").click();
   await expect(notice(page, "Regras salvas.")).toBeVisible();
   await page.reload();
+  await expect(page.getByLabel("Os horários começam a cada")).toHaveValue("30");
   await expect(page.getByLabel("Para cancelar sozinho, avisar com", { exact: true })).toHaveValue(
     "3",
   );
+  await expect(page.getByLabel("Unidade de para cancelar sozinho, avisar com")).toHaveValue(HOURS);
 
   await page.goto("/painel/configuracoes/mensagens");
   await button(page, "Outro lembrete").click();
@@ -213,6 +217,7 @@ test("regras, lembretes e robô continuam como foram salvos", async ({ page }) =
   await expect(notice(page, "Lembretes salvos.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Quanto antes", { exact: true })).toHaveValue("2");
+  await expect(page.getByLabel("Unidade de quanto antes")).toHaveValue(HOURS);
 
   await page.goto("/painel/configuracoes/robo");
   await page.getByLabel("Nome do assistente").fill("Nina");
@@ -247,9 +252,45 @@ test("resposta pronta: escreve, corrige e apaga", async ({ page }) => {
   await button(page, "Salvar resposta").click();
   await expect(answers).toContainText("Temos duas vagas na porta.");
 
+  // Um toque só não apaga, e desistir volta para onde estava, com o que foi digitado.
   await answers.getByRole("button", { name: /Estacionamento/ }).click();
+  await dialog.getByLabel("Resposta", { exact: true }).fill("Uma vaga só.");
   await button(page, "Apagar esta resposta").click();
+  const question = page.getByRole("dialog", { name: "Apagar esta resposta?" });
+  await question.getByRole("button", { name: "Voltar" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(dialog.getByLabel("Resposta", { exact: true })).toHaveValue("Uma vaga só.");
+  await button(page, "Apagar esta resposta").click();
+  await question.getByRole("button", { name: "Apagar", exact: true }).click();
   await expect(page.getByText("Nenhuma resposta pronta")).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+});
+
+test("desligar o número pergunta antes, porque para tudo; ligar, não", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await open(page, business.owner, "/painel/configuracoes/mensagens");
+  await button(page, "Desligar").click();
+  const question = page.getByRole("dialog", { name: "Desligar este número?" });
+  await question.getByRole("button", { name: "Voltar" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(button(page, "Desligar")).toBeFocused();
+  await button(page, "Desligar").click();
+  await question.getByRole("button", { name: "Desligar" }).click();
+  await expect(notice(page, "Número desligado.")).toBeVisible();
+  await button(page, "Ligar").click();
+  await expect(notice(page, "Número ligado.")).toBeVisible();
+});
+
+test("a situação da inteligência artificial é a deste negócio", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await open(page, business.owner, "/painel/configuracoes/situacao");
+  await expect(page.getByText("Demonstração: respostas simuladas")).toBeVisible();
+  await page.goto("/painel/configuracoes/robo");
+  await page.getByLabel("Usar inteligência artificial para entender as mensagens").uncheck();
+  await button(page, "Salvar robô").click();
+  await expect(notice(page, "Robô salvo. Vale a partir da próxima mensagem.")).toBeVisible();
+  await page.goto("/painel/configuracoes/situacao");
+  await expect(page.getByText("Desligada por este negócio: o robô atende pelo menu")).toBeVisible();
 });
 
 test("quem pediu para parar deixa de ser avisado", async ({ page }) => {
@@ -263,6 +304,15 @@ test("quem pediu para parar deixa de ser avisado", async ({ page }) => {
   await expect(page.getByText(/^Pediu para PARAR/)).toBeVisible();
   await page.reload();
   await expect(button(page, "Voltar a avisar")).toBeVisible();
+
+  // Quem usa nome de usuário no WhatsApp também recebe lembrete, mesmo sem telefone na ficha.
+  const { id } = await withDatabase((prisma) =>
+    prisma.customer.create({
+      data: { tenantId: business.tenantId, name: "Bia", whatsappUserId: randomUUID() },
+    }),
+  );
+  await page.goto(`/painel/clientes/${id}`);
+  await expect(button(page, "Parar de avisar")).toBeVisible();
 });
 
 test("envio que não saiu acende o aviso, e só some quando alguém decide", async ({ page }) => {

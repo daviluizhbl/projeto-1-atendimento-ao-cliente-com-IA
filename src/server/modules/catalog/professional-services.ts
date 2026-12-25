@@ -1,22 +1,26 @@
 import type { TenantDb } from "@/server/platform/db";
 import { NotFoundError } from "@/server/platform/errors";
 
-/**
- * Troca quem executa um serviço. Quem chama já travou as agendas de quem entra e de quem sai.
- */
+interface LinkChanges {
+  add: readonly string[];
+  remove?: readonly string[];
+}
+
+/** Muda quem executa um serviço. Quem chama já travou as agendas de quem entra e de quem sai. */
 export async function linkTeam(
   db: TenantDb,
   tenantId: string,
   { serviceId }: { serviceId: string },
-  professionalIds: readonly string[],
+  { add, remove = [] }: LinkChanges,
 ): Promise<void> {
-  const found = await db.professional.count({
-    where: { tenantId, id: { in: [...professionalIds] } },
+  const found = await db.professional.count({ where: { tenantId, id: { in: [...add] } } });
+  if (found < add.length) throw new NotFoundError("Não encontramos este profissional.");
+  await db.professionalService.deleteMany({
+    where: { tenantId, serviceId, professionalId: { in: [...remove] } },
   });
-  if (found < professionalIds.length) throw new NotFoundError("Não encontramos este profissional.");
-  await db.professionalService.deleteMany({ where: { tenantId, serviceId } });
   await db.professionalService.createMany({
-    data: professionalIds.map((professionalId) => ({ tenantId, serviceId, professionalId })),
+    data: add.map((professionalId) => ({ tenantId, serviceId, professionalId })),
+    skipDuplicates: true,
   });
 }
 
@@ -25,13 +29,16 @@ export async function linkServices(
   db: TenantDb,
   tenantId: string,
   { professionalId }: { professionalId: string },
-  serviceIds: readonly string[],
+  { add, remove = [] }: LinkChanges,
 ): Promise<void> {
-  const found = await db.service.count({ where: { tenantId, id: { in: [...serviceIds] } } });
-  if (found < serviceIds.length) throw new NotFoundError("Não encontramos este serviço.");
-  await db.professionalService.deleteMany({ where: { tenantId, professionalId } });
+  const found = await db.service.count({ where: { tenantId, id: { in: [...add] } } });
+  if (found < add.length) throw new NotFoundError("Não encontramos este serviço.");
+  await db.professionalService.deleteMany({
+    where: { tenantId, professionalId, serviceId: { in: [...remove] } },
+  });
   await db.professionalService.createMany({
-    data: serviceIds.map((serviceId) => ({ tenantId, professionalId, serviceId })),
+    data: add.map((serviceId) => ({ tenantId, professionalId, serviceId })),
+    skipDuplicates: true,
   });
 }
 

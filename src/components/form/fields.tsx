@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { savedCheck, savedText } from "./edits";
 import { useFieldProblem } from "./form";
 
 export interface FieldFrame {
@@ -62,7 +63,7 @@ type FieldOf<Element extends React.ElementType> = FieldFrame &
 
 export const TextField = ({ label, name, hint, className, ...input }: FieldOf<typeof Input>) => (
   <Field {...{ label, name, hint, className }}>
-    {(control) => <Input {...control} {...input} />}
+    {(control) => <Input {...control} {...savedText(input)} {...input} />}
   </Field>
 );
 
@@ -74,7 +75,7 @@ export const TextAreaField = ({
   ...textarea
 }: FieldOf<typeof Textarea>) => (
   <Field {...{ label, name, hint, className }}>
-    {(control) => <Textarea {...control} {...textarea} />}
+    {(control) => <Textarea {...control} {...savedText(textarea)} {...textarea} />}
   </Field>
 );
 
@@ -88,7 +89,7 @@ export const SelectField = ({
 }: FieldOf<typeof Select>) => (
   <Field {...{ label, name, hint, className }}>
     {(control) => (
-      <Select {...control} {...select}>
+      <Select {...control} {...savedText(select)} {...select}>
         {children}
       </Select>
     )}
@@ -122,6 +123,7 @@ export function CheckField({
         type={type}
         className="mt-0.5 size-5 shrink-0 cursor-pointer accent-primary"
         aria-describedby={hint ? `${id}-dica` : undefined}
+        {...savedCheck(input)}
         {...input}
       />
       <span className="min-w-0 wrap-anywhere">

@@ -61,6 +61,7 @@ Limites das telas:
 - **O aviso não toca nem chega ao celular bloqueado.** Ele acende no painel aberto, em até 15 segundos, e no título da aba.
 - **Na página pública, mudar o horário mantém o profissional.** Para trocar de pessoa, o cliente cancela e marca de novo.
 - **Dois cadastros da mesma pessoa** só se juntam sozinhos, pela conversa. A equipe não tem como juntá-los.
+- **Duas pessoas no mesmo campo:** vale quem salvou por último. O mesmo para horários, turnos e lembretes, que se salvam inteiros.
 
 Limites da conversa:
 

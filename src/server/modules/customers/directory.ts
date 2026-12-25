@@ -8,7 +8,7 @@ import {
 } from "@/server/modules/scheduling/agenda-item";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { refuseDuplicate } from "@/server/platform/db/errors";
-import { NotFoundError } from "@/server/platform/errors";
+import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import { optional, text } from "@/server/platform/http/fields";
 import { optIn, optOut } from "./opt-out";
 import { phoneSchema } from "./phone";
@@ -24,12 +24,10 @@ export const directoryQuery = z.strictObject({
   page: z.coerce.number("Página inválida.").int().min(1).max(1_000).default(1),
 });
 
-export const customerBody = z
+/** Só o que mudou: uma tela aberta há tempo não desfaz o que outra salvou. */
+export const customerChanges = z
   .strictObject({ name: optional(text(120)), phone: optional(phoneSchema) })
-  .refine(({ name, phone }) => name !== null || phone !== null, {
-    path: ["name"],
-    error: "Informe nome ou telefone.",
-  });
+  .partial();
 
 export const noticesBody = z.strictObject({ wantsNotices: z.boolean() });
 
@@ -42,6 +40,8 @@ export interface CustomerSummary {
 }
 
 export interface CustomerDetails extends CustomerSummary {
+  /** Pelo telefone ou só pelo WhatsApp de quem não mostra o número. */
+  canBeReached: boolean;
   createdAt: Date;
   /** Os mais recentes, dos dois lados de hoje. */
   appointments: AgendaItem[];
@@ -51,13 +51,17 @@ export interface CustomerDetails extends CustomerSummary {
 
 const MIN_PHONE_DIGITS = 3;
 
-/** Em ordem de nome; sem nome, no fim. "natalia" também acha "Natália". */
+/**
+ * Em ordem de nome; sem nome, no fim. "natalia" também acha "Natália", e "D'Ávila" se procura
+ * como está escrito, com espaço ou sem nada no lugar do apóstrofo.
+ */
 export async function searchCustomers(
   tenantId: string,
   { search, page }: z.infer<typeof directoryQuery>,
 ): Promise<{ customers: CustomerSummary[]; hasMore: boolean }> {
   // Sobram só letras, números e espaço: nada que o LIKE entenda como curinga.
   const words = plain(search).replace(/[^\p{L}\p{N} ]/gu, "");
+  const byName = words === "" ? null : `%${words}%`;
   const digits = search.replace(/\D/g, "");
   const byPhone = digits.length >= MIN_PHONE_DIGITS ? `%${digits}%` : null;
   const found = await withTenant(
@@ -74,7 +78,8 @@ export async function searchCustomers(
         WHERE tenant_id = ${tenantId}::uuid AND anonymized_at IS NULL
       ) AS customer
       WHERE ${search === ""}::boolean
-        OR (${words !== ""}::boolean AND plain_name LIKE ${`%${words}%`})
+        OR regexp_replace(plain_name, '[[:space:][:punct:]’‘´]+', ' ', 'g') LIKE ${byName}
+        OR regexp_replace(plain_name, '[[:punct:]’‘´]', '', 'g') LIKE ${byName}
         OR phone LIKE ${byPhone}
       ORDER BY plain_name NULLS LAST, id
       LIMIT ${PAGE + 1} OFFSET ${(page - 1) * PAGE}`,
@@ -88,10 +93,18 @@ export const getCustomer = (tenantId: string, id: string): Promise<CustomerDetai
 export function updateCustomer(
   tenantId: string,
   id: string,
-  changes: z.infer<typeof customerBody>,
+  changes: z.infer<typeof customerChanges>,
   actor: Actor,
 ): Promise<CustomerDetails> {
   const update = withTenant(tenantId, async (db) => {
+    // Uma tela pode estar apagando o nome, e a outra, o telefone.
+    await db.$executeRaw`
+      SELECT 1 FROM customers
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR NO KEY UPDATE`;
+    const { name, phone } = { ...(await readCustomer(db, tenantId, id)), ...changes };
+    if (name === null && phone === null) {
+      throw new ValidationError({ name: ["Informe nome ou telefone."] });
+    }
     const { count } = await db.customer.updateMany({
       where: { tenantId, id, anonymizedAt: null },
       data: changes,
@@ -132,6 +145,7 @@ async function readCustomer(db: TenantDb, tenantId: string, id: string): Promise
       id: true,
       name: true,
       phone: true,
+      whatsappUserId: true,
       optedOutAt: true,
       createdAt: true,
       appointments: {
@@ -149,9 +163,10 @@ async function readCustomer(db: TenantDb, tenantId: string, id: string): Promise
     },
   });
   if (!customer) throw notFound();
-  const { optedOutAt, appointments, conversations, ...details } = customer;
+  const { whatsappUserId, optedOutAt, appointments, conversations, ...details } = customer;
   return {
     ...details,
+    canBeReached: details.phone !== null || whatsappUserId !== null,
     wantsNotices: optedOutAt === null,
     appointments: appointments.map(toAgendaItem),
     conversationId: conversations[0]?.id ?? null,

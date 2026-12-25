@@ -36,12 +36,13 @@ export const getProfile = (tenantId: string): Promise<Profile> =>
   withTenant(tenantId, (db) => readProfile(db, tenantId));
 
 /**
- * Trocar o fuso muda a hora de verdade em que o negócio abre. O que já está marcado fica no
- * mesmo instante, e o que cair fora do novo expediente volta em `affected`.
+ * O que não veio fica como está. Trocar o fuso muda a hora de verdade em que o negócio abre: o
+ * que já está marcado fica no mesmo instante, e o que cair fora do novo expediente volta em
+ * `affected`.
  */
 export function updateProfile(
   tenantId: string,
-  profile: Profile,
+  changes: Partial<Profile>,
   actor: Actor,
   now = new Date(),
 ): Promise<{ profile: Profile; affected: AgendaItem[] }> {
@@ -49,7 +50,8 @@ export function updateProfile(
     const team = await listProfessionalIds(db, tenantId);
     await lockAgendas(db, team);
     const { timezone } = await readProfile(db, tenantId);
-    await db.tenant.update({ where: { id: tenantId }, data: profile, select: { id: true } });
+    await db.tenant.update({ where: { id: tenantId }, data: changes, select: { id: true } });
+    const profile = await readProfile(db, tenantId);
     await recordAudit(db, tenantId, actor, {
       entityType: "business",
       entityId: tenantId,

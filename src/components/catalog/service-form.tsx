@@ -8,6 +8,7 @@ import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { DurationField } from "@/components/form/duration-field";
+import { changesIn, checksIn } from "@/components/form/edits";
 import { CheckField, FieldGroup, TextAreaField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { durationOf, textOf, wholeOf } from "@/components/form/read";
@@ -43,43 +44,47 @@ export function ServiceForm({ service, professionals, setup }: ServiceFormProps)
   const announce = useAnnounce();
   const request = useRequest();
   const [left, setLeft] = useState<{ reason: string; appointments: AgendaItem[] } | null>(null);
-  // O Next guarda a página ao sair dela: sem isto, "Novo serviço" abriria com o anterior.
-  const [round, setRound] = useState(0);
 
-  const save = (form: FormData) =>
+  const save = (data: FormData, form: HTMLFormElement) => {
+    const typed = {
+      name: textOf(data, "name"),
+      description: textOf(data, "description"),
+      durationMinutes: durationOf(data, "durationMinutes"),
+      priceCents: parsePrice(textOf(data, "priceCents")),
+      bufferBeforeMinutes: wholeOf(data, "bufferBeforeMinutes"),
+      bufferAfterMinutes: wholeOf(data, "bufferAfterMinutes"),
+      minAdvanceMinutes: durationOf(data, "minAdvanceMinutes"),
+      maxAdvanceDays: wholeOf(data, "maxAdvanceDays"),
+      active: !service || data.has("active"),
+    };
     request.send({
-      method: service ? "PUT" : "POST",
-      url: service ? `/api/services/${service.id}` : "/api/services",
-      body: {
-        name: textOf(form, "name"),
-        description: textOf(form, "description"),
-        durationMinutes: durationOf(form, "durationMinutes"),
-        priceCents: parsePrice(textOf(form, "priceCents")),
-        bufferBeforeMinutes: wholeOf(form, "bufferBeforeMinutes"),
-        bufferAfterMinutes: wholeOf(form, "bufferAfterMinutes"),
-        minAdvanceMinutes: durationOf(form, "minAdvanceMinutes"),
-        maxAdvanceDays: wholeOf(form, "maxAdvanceDays"),
-        active: !service || form.has("active"),
-        professionalIds: form.getAll("professionalIds"),
-      },
+      ...(service
+        ? {
+            method: "PATCH",
+            url: `/api/services/${service.id}`,
+            body: { ...changesIn(form, typed), professionals: checksIn(form, "professionalIds") },
+          }
+        : {
+            method: "POST",
+            url: "/api/services",
+            body: { ...typed, professionalIds: data.getAll("professionalIds") },
+          }),
       schema: saved,
       onDone: ({ affected: appointments = [] }) => {
         announce(service ? "Serviço salvo." : "Serviço criado.");
-        if (!service) {
-          setRound((last) => last + 1);
-          return router.push("/painel/servicos");
-        }
-        const reason = form.has("active")
+        if (!service) return router.push("/painel/servicos");
+        const reason = typed.active
           ? "Há horários marcados com quem não faz mais este serviço."
           : "Há horários marcados deste serviço, que saiu de uso.";
         setLeft(appointments.length > 0 ? { reason, appointments } : null);
       },
     });
+  };
 
   return (
     <div className="grid max-w-2xl gap-6">
       {left && setup && <AffectedList {...left} setup={setup} />}
-      <Form key={round} request={request} onSubmit={save}>
+      <Form request={request} onSubmit={save}>
         <TextField
           label="Nome"
           name="name"

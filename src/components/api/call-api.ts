@@ -22,7 +22,8 @@ export interface Failure {
 export type Answer<Data> = { data: Data; failure?: never } | { data?: never; failure: Failure };
 
 export interface ApiRequest {
-  method?: "GET" | "POST" | "PUT" | "DELETE";
+  /** `PATCH` leva só o que mudou em um cadastro; `PUT`, uma lista ou um valor inteiro. */
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   url: string;
   body?: unknown;
   /** A mesma ao tentar de novo o mesmo pedido: o servidor não o atende duas vezes. */

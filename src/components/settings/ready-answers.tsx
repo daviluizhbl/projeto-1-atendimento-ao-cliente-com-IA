@@ -3,12 +3,13 @@
 import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useRequest } from "@/components/api/use-request";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { changesIn } from "@/components/form/edits";
 import { TextAreaField, TextField } from "@/components/form/fields";
-import { FailureNotice, Form, SubmitRow } from "@/components/form/form";
+import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
 import { useAnnounce } from "@/components/notices";
 import { EmptyState } from "@/components/panel/page";
-import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 
@@ -73,23 +74,26 @@ function AnswerDialog({ answer, onClose }: AnswerDialogProps) {
   const request = useRequest();
   const url = answer ? `/api/business/answers/${answer.id}` : "/api/business/answers";
 
-  const save = (form: FormData) =>
+  const save = (data: FormData, form: HTMLFormElement) => {
+    const typed = {
+      title: textOf(data, "title"),
+      keywords: textOf(data, "keywords")
+        .split(/[,;\n]/)
+        .map((word) => word.trim())
+        .filter(Boolean),
+      answer: textOf(data, "answer"),
+    };
     request.send({
-      method: answer ? "PUT" : "POST",
       url,
-      body: {
-        title: textOf(form, "title"),
-        keywords: textOf(form, "keywords")
-          .split(/[,;\n]/)
-          .map((word) => word.trim())
-          .filter(Boolean),
-        answer: textOf(form, "answer"),
-      },
+      ...(answer
+        ? { method: "PATCH", body: changesIn(form, typed) }
+        : { method: "POST", body: typed }),
       onDone: () => {
         announce("Resposta salva.");
         onClose();
       },
     });
+  };
 
   return (
     <Dialog title={answer ? "Editar resposta" : "Nova resposta"} onClose={onClose}>
@@ -108,7 +112,7 @@ function AnswerDialog({ answer, onClose }: AnswerDialogProps) {
           name="keywords"
           hint="Separadas por vírgula. Acento, maiúscula e plural não fazem diferença."
           autoComplete="off"
-          placeholder="estacionamento, estacionar, vaga"
+          placeholder="estacionamento, estacionar, vaga de carro"
           defaultValue={answer?.keywords.join(", ")}
         />
         <TextAreaField
@@ -127,29 +131,38 @@ function AnswerDialog({ answer, onClose }: AnswerDialogProps) {
 
 function DeleteAnswer({ url, onDone }: { url: string; onDone: () => void }) {
   const announce = useAnnounce();
-  const { send, isPending, problem } = useRequest();
+  const request = useRequest();
+  const [isAsking, setIsAsking] = useState(false);
+  const remove = () =>
+    request.send({
+      method: "DELETE",
+      url,
+      onDone: () => {
+        announce("Resposta apagada.");
+        onDone();
+      },
+    });
   return (
     <div className="mt-5 border-t pt-4">
-      <PendingButton
+      <Button
         variant="ghost"
         size="sm"
         className="-ml-3 px-3 text-destructive"
-        pending={isPending}
-        pendingLabel="Apagando…"
-        onClick={() =>
-          send({
-            method: "DELETE",
-            url,
-            onDone: () => {
-              announce("Resposta apagada.");
-              onDone();
-            },
-          })
-        }
+        onClick={() => setIsAsking(true)}
       >
         Apagar esta resposta
-      </PendingButton>
-      <FailureNotice problem={problem} className="mt-2" />
+      </Button>
+      {isAsking && (
+        <ConfirmDialog
+          title="Apagar esta resposta?"
+          detail="O robô deixa de responder sobre este assunto, e o texto não volta."
+          confirmLabel="Apagar"
+          pendingLabel="Apagando…"
+          request={request}
+          onConfirm={remove}
+          onClose={() => setIsAsking(false)}
+        />
+      )}
     </div>
   );
 }

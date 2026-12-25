@@ -6,7 +6,7 @@ import { withTenant, type TenantDb } from "@/server/platform/db";
 import { refuseDuplicate } from "@/server/platform/db/errors";
 import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import { LastOwnerError, OwnAccessError } from "./errors";
-import type { memberBody } from "./input";
+import type { memberChanges } from "./input";
 import { permissionsOf } from "./permissions";
 import { actorOf, requireTeamChange, type Principal } from "./principal";
 
@@ -42,34 +42,40 @@ export const listTeam = (tenantId: string): Promise<Member[]> =>
     return members.map(toMember).sort((a, b) => Number(b.active) - Number(a.active));
   });
 
-/** Vale na hora: as permissões são lidas a cada requisição, e desativar encerra as sessões. */
+/**
+ * O que não veio fica como está. Vale na hora: as permissões são lidas a cada requisição, e
+ * desativar encerra as sessões.
+ */
 export function updateMember(
   principal: Principal,
   id: string,
-  { active, professionalId, ...access }: z.infer<typeof memberBody>,
+  { active, ...access }: z.infer<typeof memberChanges>,
   now = new Date(),
 ): Promise<Member> {
   const { tenantId } = principal;
   const update = withTenant(tenantId, async (db) => {
     const before = await lockMember(db, tenantId, id);
-    requireTeamChange(principal, before.role, access.role);
-    const keepsAccess = active && access.role === before.role;
-    if (id === principal.membershipId && !keepsAccess) throw new OwnAccessError();
-    if (professionalId !== before.professional?.id) {
+    const { role = before.role, professionalId } = access;
+    requireTeamChange(principal, before.role, role);
+    const losesAccess = active === false || role !== before.role;
+    if (id === principal.membershipId && losesAccess) throw new OwnAccessError();
+    if (professionalId && professionalId !== before.professional?.id) {
       await requireFreeProfessional(db, tenantId, professionalId);
     }
 
-    const disabledAt = active ? null : (before.disabledAt ?? now);
     await db.membership.update({
       where: { tenantId_id: { tenantId, id } },
-      data: { ...access, professionalId, disabledAt },
+      data: {
+        ...access,
+        ...(active !== undefined && { disabledAt: active ? null : (before.disabledAt ?? now) }),
+      },
       select: { id: true },
     });
     await requireAnOwner(db, tenantId);
     const after = await findMember(db, tenantId, id);
     // Sem o acesso, ou em um papel que não atende, não há como responder: as conversas dele
     // voltam a esperar pela equipe.
-    if (!active || !permissionsOf(after).has("inbox.manage")) {
+    if (after.disabledAt || !permissionsOf(after).has("inbox.manage")) {
       await leaveConversations(db, { tenantId, memberId: id, actor: actorOf(principal) });
     }
     await recordAudit(db, tenantId, actorOf(principal), {

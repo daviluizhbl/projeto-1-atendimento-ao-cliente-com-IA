@@ -52,7 +52,6 @@ export function SlugForm({ slug, baseUrl }: SlugFormProps) {
         }
       >
         <TextField
-          key={slug}
           label="Final do link"
           name="slug"
           hint="Letras sem acento, números e hífen."

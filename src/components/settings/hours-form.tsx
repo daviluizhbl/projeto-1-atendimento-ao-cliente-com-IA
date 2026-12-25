@@ -33,6 +33,7 @@ export function HoursForm({ hours, setup }: { hours: WeekInterval[]; setup: Agen
       schema: saved,
       onDone: ({ affected: appointments }) => {
         announce("Funcionamento salvo.");
+        week.forget();
         setLeft(appointments);
       },
     });

@@ -35,14 +35,37 @@ export const factsOf = (
     : []),
 ];
 
+/** Os plurais que não são só um "s": cartões, animais, viagens, infantis. */
+const PLURALS: readonly [RegExp, string][] = [
+  [/(?:oes|aes|aos)$/, "ao"],
+  [/([aeou])is$/, "$1l"],
+  [/ns$/, "m"],
+  [/il$/, "i"],
+];
+/** "Mês" e "gás" não estão no plural, e sem o fim virariam outra palavra. */
+const SHORT = 3;
+
+/**
+ * O mesmo texto para o singular e para o plural, sem dicionário. Não é uma palavra que alguém
+ * leia: "livre" e "livres" viram "livr", como "cor" e "cores" viram "cor".
+ */
+function withoutPlural(word: string): string {
+  if (word.length <= SHORT) return word;
+  const [ending, singular] = PLURALS.find(([plural]) => plural.test(word)) ?? [/[es]$/, ""];
+  const shorter = word.replace(ending, singular);
+  return shorter === word ? word : withoutPlural(shorter);
+}
+
+const comparable = (text: string): string => text.split(" ").map(withoutPlural).join(" ");
+
 /** Inteira, no singular ou no plural. "Wi-Fi" foi guardada como "wi fi" e acha "wifi". */
 const patternOf = ({ keywords }: Fact): RegExp =>
   new RegExp(
-    `(?<= )(?:${keywords.map((word) => word.replaceAll(" ", " ?")).join("|")})s?(?= )`,
+    `(?<= )(?:${keywords.map((word) => comparable(word).replaceAll(" ", " ?")).join("|")})(?= )`,
     "g",
   );
 
-const spaced = (text: string): string => ` ${plain(text)} `;
+const spaced = (text: string): string => ` ${comparable(plain(text))} `;
 
 /** O que a mensagem cita, no meio de qualquer frase. */
 export const findFacts = (facts: readonly Fact[], text: string): Fact[] => {
@@ -51,14 +74,16 @@ export const findFacts = (facts: readonly Fact[], text: string): Fact[] => {
 };
 
 /** Palavras de quem só está perguntando. */
-const ASKING: ReadonlySet<string> = new Set([
-  ...FILLERS,
-  ...["e", "os", "um", "uma", "com", "ai", "la", "me", "eu", "sao", "sobre", "saber", "quais"],
-  ...["voce", "voces", "vc", "vcs", "qual", "como", "onde", "quando", "forma", "formas", "local"],
-  ...["ha", "existe", "possui", "possuem", "aceita", "aceitam", "faz", "fazem", "fica", "ficam"],
-  ...["funciona", "gostaria", "poderia", "posso", "passa", "passar", "manda", "mandar", "dizer"],
-  ...["oi", "ola", "bom", "boa", "algum", "alguma", "seu", "sua", "voces"],
-]);
+const ASKING: ReadonlySet<string> = new Set(
+  [
+    ...FILLERS,
+    ...["e", "os", "um", "uma", "com", "ai", "la", "me", "eu", "sao", "sobre", "saber"],
+    ...["voce", "vc", "vcs", "qual", "quais", "como", "onde", "quando", "forma", "local"],
+    ...["ha", "existe", "possui", "possuem", "aceita", "aceitam", "faz", "fazem", "fica", "ficam"],
+    ...["funciona", "gostaria", "poderia", "posso", "passa", "passar", "manda", "mandar", "dizer"],
+    ...["oi", "ola", "bom", "boa", "algum", "alguma", "seu", "sua"],
+  ].map(withoutPlural),
+);
 
 /** O que a linha pergunta, se ela não diz mais nada: "vocês têm estacionamento?". */
 export function readFacts(facts: readonly Fact[], line: string): Fact[] {

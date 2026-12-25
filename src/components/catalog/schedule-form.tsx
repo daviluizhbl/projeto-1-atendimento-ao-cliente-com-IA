@@ -42,6 +42,8 @@ export function ScheduleForm({ professionalId, schedule, setup }: ScheduleFormPr
       schema: saved,
       onDone: ({ affected: appointments }) => {
         announce("Horário de trabalho salvo.");
+        shifts.forget();
+        breaks.forget();
         setLeft(appointments);
       },
     });

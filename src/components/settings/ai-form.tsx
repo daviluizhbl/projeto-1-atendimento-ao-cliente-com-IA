@@ -1,6 +1,7 @@
 "use client";
 
 import { useRequest } from "@/components/api/use-request";
+import { changesIn } from "@/components/form/edits";
 import { CheckField, FieldGroup, TextAreaField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf, wholeOf } from "@/components/form/read";
@@ -42,8 +43,8 @@ export function AiForm({ settings, defaults, platform }: AiFormProps) {
   const announce = useAnnounce();
   const request = useRequest();
 
-  const save = (form: FormData) => {
-    const percents = CONFIDENCE.map((name) => [name, wholeOf(form, name)] as const);
+  const save = (data: FormData, form: HTMLFormElement) => {
+    const percents = CONFIDENCE.map((name) => [name, wholeOf(data, name)] as const);
     const wrong = percents.filter(([, percent]) => percent === null || percent > 100);
     if (wrong.length > 0) {
       return request.refuse(
@@ -51,18 +52,18 @@ export function AiForm({ settings, defaults, platform }: AiFormProps) {
       );
     }
     request.send({
-      method: "PUT",
+      method: "PATCH",
       url: "/api/business/ai",
-      body: {
-        enabled: form.has("enabled"),
-        assistantName: textOf(form, "assistantName"),
-        tone: textOf(form, "tone"),
+      body: changesIn(form, {
+        enabled: data.has("enabled"),
+        assistantName: textOf(data, "assistantName"),
+        tone: textOf(data, "tone"),
         ...Object.fromEntries(percents.map(([name, percent]) => [name, (percent ?? 0) / 100])),
-        automatedCategories: form.getAll("automatedCategories"),
-        greetingMessage: textOf(form, "greetingMessage"),
-        handoffMessage: textOf(form, "handoffMessage"),
-        fallbackMessage: textOf(form, "fallbackMessage"),
-      },
+        automatedCategories: data.getAll("automatedCategories"),
+        greetingMessage: textOf(data, "greetingMessage"),
+        handoffMessage: textOf(data, "handoffMessage"),
+        fallbackMessage: textOf(data, "fallbackMessage"),
+      }),
       onDone: () => announce("Robô salvo. Vale a partir da próxima mensagem."),
     });
   };

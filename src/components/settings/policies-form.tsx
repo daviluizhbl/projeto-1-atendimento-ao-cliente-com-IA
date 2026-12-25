@@ -2,6 +2,7 @@
 
 import { useRequest } from "@/components/api/use-request";
 import { DurationField } from "@/components/form/duration-field";
+import { changesIn } from "@/components/form/edits";
 import { CheckField, FieldGroup, SelectField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { durationOf, textOf } from "@/components/form/read";
@@ -26,17 +27,16 @@ export function PoliciesForm({ policies }: { policies: Policies }) {
   const { slotStepMinutes } = policies;
   const steps = [...new Set([...STEPS, slotStepMinutes])].sort((a, b) => a - b);
 
-  const save = (form: FormData) =>
+  const save = (data: FormData, form: HTMLFormElement) =>
     request.send({
-      method: "PUT",
+      method: "PATCH",
       url: "/api/business/policies",
-      body: {
-        ...policies,
-        slotStepMinutes: Number(textOf(form, "slotStepMinutes")),
-        cancelMinNoticeMinutes: durationOf(form, "cancelMinNoticeMinutes"),
-        rescheduleMinNoticeMinutes: durationOf(form, "rescheduleMinNoticeMinutes"),
-        waitlistOfferMinutes: durationOf(form, "waitlistOfferMinutes"),
-      },
+      body: changesIn(form, {
+        slotStepMinutes: Number(textOf(data, "slotStepMinutes")),
+        cancelMinNoticeMinutes: durationOf(data, "cancelMinNoticeMinutes"),
+        rescheduleMinNoticeMinutes: durationOf(data, "rescheduleMinNoticeMinutes"),
+        waitlistOfferMinutes: durationOf(data, "waitlistOfferMinutes"),
+      }),
       onDone: () => announce("Regras salvas."),
     });
 
@@ -89,9 +89,9 @@ export function QuietHoursForm({ policies }: { policies: Policies }) {
     const from = form.has("isQuiet") ? parseMinute(textOf(form, "quietFromMinute")) : 0;
     const until = form.has("isQuiet") ? parseMinute(textOf(form, "quietUntilMinute")) : 0;
     request.send({
-      method: "PUT",
+      method: "PATCH",
       url: "/api/business/policies",
-      body: { ...policies, quietFromMinute: from, quietUntilMinute: until },
+      body: { quietFromMinute: from, quietUntilMinute: until },
       onDone: () => announce("Silêncio salvo."),
     });
   };

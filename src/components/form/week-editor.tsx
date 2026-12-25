@@ -4,6 +4,7 @@ import { Copy, Plus, X } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useOnLeave } from "@/components/use-on-leave";
 import { formatMinute } from "@/lib/format";
 import { parseInterval } from "@/lib/parse";
 import { FieldProblem } from "./form";
@@ -58,9 +59,14 @@ const toRow = (
   label: label ?? "",
 });
 
-/** Uma lista de intervalos da semana, em edição. */
+/** Uma lista de intervalos da semana, em edição. Até alguém mexer, ela é a que está salva. */
 export function useWeekRows(saved: WeekInterval[]) {
-  const [rows, setRows] = useState(() => saved.map(toRow));
+  const [edited, setEdited] = useState<WeekRow[] | null>(null);
+  const rows = edited ?? saved.map(toRow);
+  const setRows = (change: (rows: WeekRow[]) => WeekRow[]) =>
+    setEdited((last) => change(last ?? saved.map(toRow)));
+  const forget = () => setEdited(null);
+  useOnLeave(forget);
   /** Nulo se faltar preencher algum. */
   const read = () => {
     const intervals = rows.map(({ weekday, start, end, label }) => {
@@ -69,7 +75,7 @@ export function useWeekRows(saved: WeekInterval[]) {
     });
     return intervals.every((interval) => interval !== null) ? intervals : null;
   };
-  return { rows, setRows, read };
+  return { rows, setRows, read, forget };
 }
 
 interface WeekList {

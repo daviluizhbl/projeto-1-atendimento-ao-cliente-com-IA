@@ -7,11 +7,13 @@ import { TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
 import { Button } from "@/components/ui/button";
+import { useOnLeave } from "@/components/use-on-leave";
 
 /** A resposta é a mesma com ou sem conta: a tela não conta quem é cliente do sistema. */
 export function ResetRequestForm() {
   const request = useRequest({ refreshes: false });
   const [sentTo, setSentTo] = useState<string | null>(null);
+  useOnLeave(() => setSentTo(null));
 
   if (sentTo !== null) {
     return (

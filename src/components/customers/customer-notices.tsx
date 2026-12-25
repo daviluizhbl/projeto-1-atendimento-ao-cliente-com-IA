@@ -9,15 +9,15 @@ interface CustomerNoticesProps {
   id: string;
   /** Falso para quem pediu PARAR. */
   wantsNotices: boolean;
-  hasPhone: boolean;
+  canBeReached: boolean;
 }
 
 /** O mesmo que a pessoa faz escrevendo PARAR ou RECEBER, para quem pede no balcão. */
-export function CustomerNotices({ id, wantsNotices, hasPhone }: CustomerNoticesProps) {
+export function CustomerNotices({ id, wantsNotices, canBeReached }: CustomerNoticesProps) {
   const announce = useAnnounce();
   const { send, isPending, problem } = useRequest();
 
-  if (!hasPhone) {
+  if (!canBeReached) {
     return (
       <p className="text-pretty text-muted-foreground">
         Sem telefone no cadastro, nenhum aviso sai.

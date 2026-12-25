@@ -4,6 +4,7 @@ import { PanelPageSkeleton, Section } from "@/components/panel/page";
 import { StatusList, type StatusItem } from "@/components/settings/status-list";
 import { StuckEvents } from "@/components/settings/stuck-events";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getAiSettings } from "@/server/modules/ai/settings";
 import { checkHealth } from "@/server/modules/health/check-health";
 import { describeServices } from "@/server/modules/health/services";
 import { listChannels } from "@/server/modules/messaging/channels";
@@ -57,6 +58,7 @@ const SERVICE_TEXT = {
 async function Services({ tenantId }: { tenantId: string }) {
   const { checks } = await checkHealth();
   const { ai, whatsapp, email } = describeServices();
+  const { enabled: isAiWanted } = await getAiSettings(tenantId);
   const channel = (await listChannels(tenantId)).find(({ active }) => active);
   const isDemo = channel?.provider === "fake";
   const isWhatsappOn = channel !== undefined && !isDemo && whatsapp === "real";
@@ -77,7 +79,14 @@ async function Services({ tenantId }: { tenantId: string }) {
           ? "Demonstração: nenhuma mensagem sai"
           : "Desligado: nada chega nem sai",
     },
-    { name: "Inteligência artificial", state: stateOf(ai), text: SERVICE_TEXT.ai[ai] },
+    {
+      name: "Inteligência artificial",
+      state: isAiWanted ? stateOf(ai) : "off",
+      text:
+        isAiWanted || ai === "off"
+          ? SERVICE_TEXT.ai[ai]
+          : "Desligada por este negócio: o robô atende pelo menu",
+    },
     { name: "E-mail", state: stateOf(email), text: SERVICE_TEXT.email[email] },
     {
       name: "Banco de dados",

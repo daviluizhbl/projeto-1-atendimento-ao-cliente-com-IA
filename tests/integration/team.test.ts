@@ -3,7 +3,7 @@ import { POST as accept } from "@/app/api/auth/invite/accept/route";
 import { POST as preview } from "@/app/api/auth/invite/route";
 import { GET as me } from "@/app/api/auth/me/route";
 import { POST as switchTo } from "@/app/api/auth/switch/route";
-import { PUT as saveMember } from "@/app/api/team/[id]/route";
+import { PATCH as saveMember } from "@/app/api/team/[id]/route";
 import { DELETE as revoke } from "@/app/api/team/invites/[id]/route";
 import { POST as resend } from "@/app/api/team/invites/[id]/resend/route";
 import { POST as invite } from "@/app/api/team/invites/route";
@@ -252,11 +252,7 @@ describe("convite", () => {
 
 describe("equipe", () => {
   const change = (id: string, body: object, session = cookie) =>
-    call(saveMember, "PUT", {
-      cookie: session,
-      params: { id },
-      body: { ...access(), active: true, ...body },
-    });
+    call(saveMember, "PATCH", { cookie: session, params: { id }, body });
 
   it("muda papel e profissional, e vale na hora", async () => {
     const { user, membership } = await createMember(business.tenantId, { role: "staff" });
@@ -274,6 +270,24 @@ describe("equipe", () => {
     const { body } = await call(me, "GET", { cookie: session });
     expect(body).toMatchObject({ role: "admin", professionalId });
     expect(body.permissions).toContain("team.manage");
+  });
+
+  it("uma tela aberta há tempo não devolve o acesso que outra tirou", async () => {
+    const { membership } = await createMember(business.tenantId, { role: "admin" });
+    await change(membership.id, { active: false });
+    const professionalId = business.professional.id;
+    expect((await change(membership.id, { professionalId })).body.member).toMatchObject({
+      role: "admin",
+      professional: { id: professionalId },
+      active: false,
+    });
+    await change(membership.id, { role: "staff" });
+    expect((await change(membership.id, { canViewAllSchedules: true })).body.member).toMatchObject({
+      role: "staff",
+      professional: { id: professionalId },
+      canViewAllSchedules: true,
+      active: false,
+    });
   });
 
   /** Alguém que atende, com uma conversa assumida. */
@@ -297,19 +311,19 @@ describe("equipe", () => {
   it("desativar encerra as sessões, e as conversas dela voltam a esperar por alguém", async () => {
     const { user, membership, conversation } = await attendant();
     const session = await sessionCookieFor(user.email);
-    const { body } = await change(membership.id, { role: "admin", active: false });
+    const { body } = await change(membership.id, { active: false });
     expect(body.member.active).toBe(false);
     expect((await call(me, "GET", { cookie: session })).status).toBe(401);
     expect(await conversation()).toMatchObject({ status: "waiting_human", assignedToId: null });
 
-    await change(membership.id, { role: "staff" });
+    await change(membership.id, { role: "staff", active: true });
     expect((await attemptLogin(user.email, PASSWORD)).status).toBe(204);
     expect(await listTeam(business.tenantId)).toMatchObject([{ role: "owner" }, { role: "staff" }]);
   });
 
   it("passar para um papel que não atende também solta as conversas; outra mudança, não", async () => {
     const { membership, conversation } = await attendant();
-    await change(membership.id, { role: "admin", canViewAllSchedules: true });
+    await change(membership.id, { canViewAllSchedules: true });
     expect(await conversation()).toMatchObject({
       status: "human",
       assignedToId: membership.id,
@@ -324,7 +338,7 @@ describe("equipe", () => {
     const { leaving } = await adminDb.$transaction(async (tx) => {
       // A resposta já segura a conversa…
       await tx.$executeRaw`SELECT 1 FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
-      const leaving = change(membership.id, { role: "admin", active: false });
+      const leaving = change(membership.id, { active: false });
       await untilBlocking(tx, 1);
       // …e só agora grava a mensagem, em nome de quem está sendo desativado.
       await tx.message.create({
@@ -341,11 +355,11 @@ describe("equipe", () => {
 
   it("ninguém muda o próprio papel nem se desativa, mas pode se ligar a um profissional", async () => {
     const { id } = owner.membership;
-    for (const body of [{ role: "admin" }, { role: "owner", active: false }]) {
+    for (const body of [{ role: "admin" }, { active: false }]) {
       expect((await change(id, body)).body.error.code).toBe("own_access");
     }
     const professionalId = business.professional.id;
-    expect((await change(id, { role: "owner", professionalId })).status).toBe(200);
+    expect((await change(id, { professionalId })).status).toBe(200);
   });
 
   /** Os dois pedidos já foram aceitos na porta quando o primeiro deles grava. */

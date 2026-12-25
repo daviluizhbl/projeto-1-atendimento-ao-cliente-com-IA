@@ -6,6 +6,7 @@ import { AffectedList } from "@/components/agenda/affected-list";
 import type { AgendaSetup } from "@/components/agenda/setup";
 import { affected, type AgendaItem } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
+import { changesIn } from "@/components/form/edits";
 import { SelectField, TextAreaField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
@@ -40,17 +41,17 @@ export function ProfileForm({ profile, setup }: ProfileFormProps) {
   const [left, setLeft] = useState<AgendaItem[]>([]);
   const zones = { ...TIMEZONES, [timezone]: TIMEZONES[timezone] ?? timezone };
 
-  const save = (form: FormData) =>
+  const save = (data: FormData, form: HTMLFormElement) =>
     request.send({
-      method: "PUT",
+      method: "PATCH",
       url: "/api/business/profile",
-      body: {
-        name: textOf(form, "name"),
-        phone: textOf(form, "phone"),
-        address: textOf(form, "address"),
-        paymentMethods: textOf(form, "paymentMethods"),
-        timezone: textOf(form, "timezone"),
-      },
+      body: changesIn(form, {
+        name: textOf(data, "name"),
+        phone: textOf(data, "phone"),
+        address: textOf(data, "address"),
+        paymentMethods: textOf(data, "paymentMethods"),
+        timezone: textOf(data, "timezone"),
+      }),
       schema: saved,
       onDone: ({ affected: appointments }) => {
         announce("Dados do negócio salvos.");
