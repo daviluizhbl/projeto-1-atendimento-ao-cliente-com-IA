@@ -9,6 +9,7 @@ const ADMIN = [
   "catalog.manage",
   "business.manage",
   "team.manage",
+  "customers.manage",
   "inbox.manage",
   "ai.manage",
 ] as const;

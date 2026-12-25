@@ -13,6 +13,7 @@ describe("parseEnv", () => {
     expect(parseEnv(valid)).toMatchObject({
       LOG_LEVEL: "info",
       TRUSTED_PROXY_COUNT: 1,
+      EMAIL_PROVIDER: "off",
       AI_PROVIDER: "off",
       AI_PROMPT_VERSION: "v1",
       WHATSAPP_API_VERSION: "v27.0",
@@ -21,6 +22,7 @@ describe("parseEnv", () => {
 
   it("variável em branco vale como não definida", () => {
     const blank = {
+      EMAIL_PROVIDER: "",
       AI_PROVIDER: "",
       AI_MODEL: "",
       AI_INPUT_PRICE_PER_MTOK: "",

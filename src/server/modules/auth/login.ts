@@ -1,22 +1,10 @@
-import { z } from "zod";
+import type { z } from "zod";
 import { withSystem } from "@/server/platform/db";
 import { AccessDisabledError, InvalidCredentialsError } from "./errors";
+import type { loginSchema } from "./input";
 import { countLoginAttempt, forgiveLoginAttempt } from "./login-throttle";
 import { passwordMatches } from "./passwords";
 import { openSession } from "./sessions";
-
-export const loginSchema = z.strictObject({
-  email: z
-    .string("Informe seu e-mail.")
-    .trim()
-    .toLowerCase()
-    .max(254, "E-mail longo demais.")
-    .pipe(z.email("Informe um e-mail válido.")),
-  password: z
-    .string("Informe sua senha.")
-    .min(1, "Informe sua senha.")
-    .max(200, "Senha longa demais."),
-});
 
 type LoginInput = z.infer<typeof loginSchema>;
 

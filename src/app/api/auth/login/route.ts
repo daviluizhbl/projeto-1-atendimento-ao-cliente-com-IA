@@ -1,4 +1,5 @@
-import { login, loginSchema } from "@/server/modules/auth/login";
+import { loginSchema } from "@/server/modules/auth/input";
+import { login } from "@/server/modules/auth/login";
 import { readSessionToken, sessionCookie } from "@/server/modules/auth/session-cookie";
 import { closeSession } from "@/server/modules/auth/sessions";
 import { route } from "@/server/platform/http/route";

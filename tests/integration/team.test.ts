@@ -1,0 +1,396 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as accept } from "@/app/api/auth/invite/accept/route";
+import { POST as preview } from "@/app/api/auth/invite/route";
+import { GET as me } from "@/app/api/auth/me/route";
+import { POST as switchTo } from "@/app/api/auth/switch/route";
+import { PUT as saveMember } from "@/app/api/team/[id]/route";
+import { DELETE as revoke } from "@/app/api/team/invites/[id]/route";
+import { POST as resend } from "@/app/api/team/invites/[id]/resend/route";
+import { POST as invite } from "@/app/api/team/invites/route";
+import { listBusinesses } from "@/server/modules/auth/businesses";
+import { acceptInvite, listInvites } from "@/server/modules/auth/invites";
+import { listTeam } from "@/server/modules/auth/team";
+import { fakeEmailProvider } from "@/server/modules/email/fake-provider";
+import type { OutboundEmail } from "@/server/modules/email/provider";
+import { signIn } from "../support/api";
+import {
+  adminDb,
+  createMember,
+  createOpenBusiness,
+  PASSWORD,
+  type OpenBusinessFixture,
+} from "../support/fixtures";
+import { attemptLogin, call, sessionCookieFor, uniqueIp } from "../support/http";
+
+let business: OpenBusinessFixture;
+let owner: Awaited<ReturnType<typeof createMember>>;
+let cookie: string;
+const sent: OutboundEmail[] = [];
+
+beforeEach(async () => {
+  sent.length = 0;
+  vi.spyOn(fakeEmailProvider, "send").mockImplementation((email) => {
+    sent.push(email);
+    return Promise.resolve();
+  });
+  business = await createOpenBusiness();
+  owner = await createMember(business.tenantId);
+  cookie = await sessionCookieFor(owner.user.email);
+});
+afterEach(() => vi.restoreAllMocks());
+
+const newEmail = () => `convidada-${crypto.randomUUID().slice(0, 8)}@exemplo.test`;
+
+const access = (extra: object = {}) => ({
+  role: "staff",
+  professionalId: null,
+  canViewAllSchedules: false,
+  ...extra,
+});
+
+const inviteTo = (email: string, extra: object = {}, options: object = {}) =>
+  call(invite, "POST", { cookie, body: { email, ...access(extra) }, ...options });
+
+/** O segredo do último e-mail. */
+const lastToken = (): string => {
+  const { content } = sent.at(-1) ?? {};
+  return content ? (content.url.split("#")[1] ?? "") : "";
+};
+
+const acceptWith = (token: string, extra: object = {}) =>
+  call(accept, "POST", { body: { token, ...extra } });
+const PERSON = { name: "Bia Lima", password: "uma-senha-bem-longa" };
+
+describe("convite", () => {
+  it("quem não tinha conta escolhe nome e senha e já entra, com o papel combinado", async () => {
+    const email = newEmail();
+    const { status, body } = await inviteTo(` ${email.toUpperCase()} `, {
+      professionalId: business.professional.id,
+    });
+    expect(status).toBe(201);
+    expect(body.invite).toMatchObject({
+      email,
+      role: "staff",
+      professional: { name: "Rita" },
+      emailSent: true,
+    });
+    // O segredo vai só para o e-mail convidado, e depois do #, que não chega aos logs.
+    const token = lastToken();
+    expect(sent).toMatchObject([{ to: email, content: { businessName: "Negócio de teste" } }]);
+    expect(sent[0]?.content.url).toBe(`http://localhost:3000/convite#${token}`);
+    expect(JSON.stringify(body)).not.toContain(token);
+    expect(JSON.stringify(await adminDb.memberInvite.findMany())).not.toContain(token);
+
+    expect(await call(preview, "POST", { body: { token } })).toMatchObject({
+      status: 200,
+      body: { invite: { businessName: "Negócio de teste", email, hasAccount: false } },
+    });
+    const joined = await acceptWith(token, PERSON);
+    expect(joined).toMatchObject({ status: 201, body: { signedIn: true } });
+    const session = joined.headers.get("set-cookie")?.split(";")[0] ?? "";
+    expect((await call(me, "GET", { cookie: session })).body).toMatchObject({
+      user: { name: "Bia Lima", email },
+      role: "staff",
+      professionalId: business.professional.id,
+    });
+    expect((await attemptLogin(email, PERSON.password)).status).toBe(204);
+    expect(await listInvites(business.tenantId)).toEqual([]);
+  });
+
+  it("quem já tinha conta só ganha o vínculo: não troca senha nem entra sozinho", async () => {
+    const other = await createOpenBusiness();
+    const { user } = await createMember(other.tenantId);
+    await inviteTo(user.email, { role: "admin" });
+    const token = lastToken();
+    expect((await call(preview, "POST", { body: { token } })).body.invite.hasAccount).toBe(true);
+
+    const joined = await acceptWith(token, { name: "Outro nome", password: "senha-de-invasor" });
+    expect(joined).toMatchObject({ status: 201, body: { signedIn: false } });
+    expect(joined.headers.get("set-cookie")).toBeNull();
+    expect((await attemptLogin(user.email, "senha-de-invasor")).status).toBe(401);
+    expect((await attemptLogin(user.email, PASSWORD)).status).toBe(204);
+    expect(await listBusinesses(user.id)).toHaveLength(2);
+    expect(await adminDb.user.findUniqueOrThrow({ where: { id: user.id } })).toMatchObject({
+      name: "Pessoa",
+    });
+  });
+
+  it("conta nova sem nome ou com senha curta: erro no campo, e o link continua valendo", async () => {
+    await inviteTo(newEmail());
+    const token = lastToken();
+    expect((await acceptWith(token)).body.error.fields).toEqual({
+      name: ["Informe seu nome."],
+      password: ["Escolha uma senha."],
+    });
+    expect(
+      Object.keys((await acceptWith(token, { ...PERSON, password: "curta" })).body.error.fields),
+    ).toEqual(["password"]);
+    expect((await acceptWith(token, PERSON)).status).toBe(201);
+  });
+
+  it("vale uma vez, mesmo com dois cliques juntos", async () => {
+    await inviteTo(newEmail());
+    const token = lastToken();
+    const answers = await Promise.all([acceptWith(token, PERSON), acceptWith(token, PERSON)]);
+    expect(answers.map(({ status }) => status).sort()).toEqual([201, 410]);
+    expect((await acceptWith(token, PERSON)).body.error.code).toBe("invalid_invite");
+  });
+
+  it("vencido, cancelado, de negócio suspenso ou inventado dá o mesmo erro", async () => {
+    await inviteTo(newEmail());
+    const token = lastToken();
+    const inEightDays = new Date(Date.now() + 8 * 24 * 60 * 60 * 1000);
+    await expect(acceptInvite({ token, ...PERSON }, uniqueIp(), inEightDays)).rejects.toMatchObject(
+      { code: "invalid_invite" },
+    );
+    await adminDb.tenant.update({
+      where: { id: business.tenantId },
+      data: { status: "suspended" },
+    });
+    expect((await acceptWith(token, PERSON)).status).toBe(410);
+    await adminDb.tenant.update({ where: { id: business.tenantId }, data: { status: "active" } });
+
+    const [open] = await listInvites(business.tenantId);
+    const params = { id: open?.id ?? "" };
+    expect((await call(revoke, "DELETE", { cookie, params })).status).toBe(204);
+    expect((await acceptWith(token, PERSON)).status).toBe(410);
+    expect((await acceptWith("inventado", PERSON)).status).toBe(410);
+    expect((await call(revoke, "DELETE", { cookie, params })).status).toBe(404);
+  });
+
+  it("reenviar troca o link; convidar de novo atualiza o convite que já havia", async () => {
+    const email = newEmail();
+    const { id } = (await inviteTo(email)).body.invite;
+    const first = lastToken();
+    expect((await call(resend, "POST", { cookie, params: { id } })).status).toBe(200);
+    const second = lastToken();
+    expect((await acceptWith(first, PERSON)).status).toBe(410);
+
+    expect((await inviteTo(email, { role: "admin" })).body.invite).toMatchObject({
+      id,
+      role: "admin",
+    });
+    expect((await acceptWith(second, PERSON)).status).toBe(410);
+    expect((await acceptWith(lastToken(), PERSON)).status).toBe(201);
+  });
+
+  it("clique duplo manda um e-mail só, e o link dele funciona", async () => {
+    const [email, key] = [newEmail(), "clique-duplo"];
+    const answers = await Promise.all([inviteTo(email, {}, { key }), inviteTo(email, {}, { key })]);
+    expect(answers.map(({ status }) => status)).toEqual([201, 201]);
+    expect(sent).toHaveLength(1);
+    expect((await acceptWith(lastToken(), PERSON)).status).toBe(201);
+  });
+
+  it("e-mail que não saiu aparece para reenviar, e o link perdido não vale", async () => {
+    vi.mocked(fakeEmailProvider.send).mockImplementationOnce((email) => {
+      sent.push(email);
+      return Promise.reject(new Error("fora do ar"));
+    });
+    const { status, body } = await inviteTo(newEmail());
+    expect(status).toBe(201);
+    expect(body.invite.emailSent).toBe(false);
+    expect((await acceptWith(lastToken(), PERSON)).status).toBe(410);
+    const { id } = body.invite;
+    const again = await call(resend, "POST", { cookie, params: { id } });
+    expect(again.body.invite.emailSent).toBe(true);
+    expect((await acceptWith(lastToken(), PERSON)).status).toBe(201);
+  });
+
+  it("não convida quem já está, nem dá um profissional que já tem dono", async () => {
+    const { user, membership } = await createMember(business.tenantId, {
+      role: "staff",
+      professionalId: business.professional.id,
+    });
+    expect((await inviteTo(user.email)).body.error.fields).toEqual({
+      email: ["Esta pessoa já faz parte da equipe."],
+    });
+    await adminDb.membership.update({
+      where: { id: membership.id },
+      data: { disabledAt: new Date() },
+    });
+    expect((await inviteTo(user.email)).body.error.fields.email[0]).toContain("Reative");
+    const { body } = await inviteTo(newEmail(), { professionalId: business.professional.id });
+    expect(Object.keys(body.error.fields)).toEqual(["professionalId"]);
+    expect(sent).toEqual([]);
+  });
+
+  it("se o profissional ganhou outro login no meio-tempo, a pessoa entra sem ele", async () => {
+    await inviteTo(newEmail(), { professionalId: business.professional.id });
+    await createMember(business.tenantId, {
+      role: "staff",
+      professionalId: business.professional.id,
+    });
+    const joined = await acceptWith(lastToken(), PERSON);
+    const session = joined.headers.get("set-cookie")?.split(";")[0];
+    expect((await call(me, "GET", { cookie: session })).body.professionalId).toBeNull();
+  });
+
+  it("administrador convida a equipe, mas não faz donos nem mexe em convite de dono", async () => {
+    const admin = await signIn(business.tenantId, { role: "admin" });
+    const asAdmin = { cookie: admin };
+    expect((await inviteTo(newEmail(), { role: "admin" }, asAdmin)).status).toBe(201);
+    expect((await inviteTo(newEmail(), { role: "owner" }, asAdmin)).status).toBe(403);
+
+    const email = newEmail();
+    const { id } = (await inviteTo(email, { role: "owner" })).body.invite;
+    const params = { id };
+    expect((await inviteTo(email, { role: "staff" }, asAdmin)).status).toBe(403);
+    expect((await call(resend, "POST", { ...asAdmin, params })).status).toBe(403);
+    expect((await call(revoke, "DELETE", { ...asAdmin, params })).status).toBe(403);
+  });
+});
+
+describe("equipe", () => {
+  const change = (id: string, body: object, session = cookie) =>
+    call(saveMember, "PUT", {
+      cookie: session,
+      params: { id },
+      body: { ...access(), active: true, ...body },
+    });
+
+  it("muda papel e profissional, e vale na hora", async () => {
+    const { user, membership } = await createMember(business.tenantId, { role: "staff" });
+    const session = await sessionCookieFor(user.email);
+    const professionalId = business.professional.id;
+    expect((await change(membership.id, { role: "admin", professionalId })).body.member).toEqual({
+      id: membership.id,
+      name: "Pessoa",
+      email: user.email,
+      role: "admin",
+      professional: { id: professionalId, name: "Rita" },
+      canViewAllSchedules: false,
+      active: true,
+    });
+    const { body } = await call(me, "GET", { cookie: session });
+    expect(body).toMatchObject({ role: "admin", professionalId });
+    expect(body.permissions).toContain("team.manage");
+  });
+
+  it("desativar encerra as sessões, e as conversas dela voltam a esperar por alguém", async () => {
+    const { tenantId, channel, customer } = business;
+    const { user, membership } = await createMember(tenantId, { role: "admin" });
+    const session = await sessionCookieFor(user.email);
+    const conversation = await adminDb.conversation.create({
+      data: {
+        tenantId,
+        channelId: channel.id,
+        customerId: customer.id,
+        status: "human",
+        assignedToId: membership.id,
+      },
+    });
+    const { body } = await change(membership.id, { role: "admin", active: false });
+    expect(body.member.active).toBe(false);
+    expect((await call(me, "GET", { cookie: session })).status).toBe(401);
+    expect(
+      await adminDb.conversation.findUniqueOrThrow({ where: { id: conversation.id } }),
+    ).toMatchObject({ status: "waiting_human", assignedToId: null });
+
+    await change(membership.id, { role: "staff" });
+    expect((await attemptLogin(user.email, PASSWORD)).status).toBe(204);
+    expect(await listTeam(tenantId)).toMatchObject([{ role: "owner" }, { role: "staff" }]);
+  });
+
+  it("ninguém muda o próprio papel nem se desativa, mas pode se ligar a um profissional", async () => {
+    const { id } = owner.membership;
+    for (const body of [{ role: "admin" }, { role: "owner", active: false }]) {
+      expect((await change(id, body)).body.error.code).toBe("own_access");
+    }
+    const professionalId = business.professional.id;
+    expect((await change(id, { role: "owner", professionalId })).status).toBe(200);
+  });
+
+  it("dois donos que se rebaixam ao mesmo tempo: sempre sobra um", async () => {
+    const other = await createMember(business.tenantId);
+    const session = await sessionCookieFor(other.user.email);
+    const answers = await Promise.all([
+      change(other.membership.id, { role: "staff" }),
+      change(owner.membership.id, { role: "staff" }, session),
+    ]);
+    // Quem perdeu a corrida ou já não é dono, ou seria o último.
+    expect(answers.filter(({ status }) => status === 200)).toHaveLength(1);
+    const owners = { tenantId: business.tenantId, role: "owner" as const, disabledAt: null };
+    expect(await adminDb.membership.count({ where: owners })).toBe(1);
+  });
+
+  it("dono com a conta bloqueada pela plataforma não conta como dono ativo", async () => {
+    const blocked = await createMember(business.tenantId);
+    const other = await createMember(business.tenantId);
+    await adminDb.user.update({
+      where: { id: blocked.user.id },
+      data: { disabledAt: new Date() },
+    });
+    const session = await sessionCookieFor(other.user.email);
+    expect((await change(owner.membership.id, { role: "staff" }, session)).status).toBe(200);
+    // Agora só resta `other` de pé: ninguém mais consegue tirá-lo.
+    const admin = await signIn(business.tenantId, { role: "admin" });
+    expect((await change(other.membership.id, { role: "staff" }, admin)).status).toBe(403);
+  });
+
+  it("administrador não mexe em dono nem promove ninguém a dono", async () => {
+    const admin = await signIn(business.tenantId, { role: "admin" });
+    const { membership } = await createMember(business.tenantId, { role: "staff" });
+    expect((await change(owner.membership.id, { role: "staff" }, admin)).status).toBe(403);
+    expect((await change(membership.id, { role: "owner" }, admin)).status).toBe(403);
+    expect((await change(membership.id, { role: "admin" }, admin)).status).toBe(200);
+  });
+
+  it("um profissional tem um login só, também na corrida", async () => {
+    const professionalId = business.professional.id;
+    const people = await Promise.all(
+      [1, 2].map(() => createMember(business.tenantId, { role: "staff" })),
+    );
+    const answers = await Promise.all(
+      people.map(({ membership }) => change(membership.id, { professionalId })),
+    );
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 422]);
+    const refused = answers.find(({ status }) => status === 422);
+    expect(refused?.body.error.fields).toEqual({
+      professionalId: ["Este profissional já tem um acesso ao painel."],
+    });
+  });
+});
+
+describe("mais de um negócio", () => {
+  it("troca de negócio sem sair, e o cookie antigo morre", async () => {
+    const other = await createOpenBusiness();
+    await createMember(other.tenantId, { userId: owner.user.id, role: "staff" });
+    const { status, headers } = await call(switchTo, "POST", {
+      cookie,
+      body: { tenantId: other.tenantId },
+    });
+    expect(status).toBe(204);
+    const session = headers.get("set-cookie")?.split(";")[0];
+    expect((await call(me, "GET", { cookie: session })).body).toMatchObject({
+      tenant: { slug: other.tenant.slug },
+      role: "staff",
+    });
+    expect((await call(me, "GET", { cookie })).status).toBe(401);
+    expect(await adminDb.session.count({ where: { userId: owner.user.id } })).toBe(1);
+  });
+
+  it("só entra onde tem vínculo ativo, e a lista mostra só esses", async () => {
+    const [stranger, left, closed] = [
+      await createOpenBusiness(),
+      await createOpenBusiness(),
+      await createOpenBusiness(),
+    ];
+    const { membership } = await createMember(left.tenantId, { userId: owner.user.id });
+    await adminDb.membership.update({
+      where: { id: membership.id },
+      data: { disabledAt: new Date() },
+    });
+    await createMember(closed.tenantId, { userId: owner.user.id });
+    await adminDb.tenant.update({
+      where: { id: closed.tenantId },
+      data: { status: "suspended" },
+    });
+    for (const { tenantId } of [stranger, left, closed]) {
+      const { status } = await call(switchTo, "POST", { cookie, body: { tenantId } });
+      expect(status).toBe(404);
+    }
+    expect((await call(me, "GET", { cookie })).status).toBe(200);
+    expect(await listBusinesses(owner.user.id)).toMatchObject([{ tenantId: business.tenantId }]);
+  });
+});
