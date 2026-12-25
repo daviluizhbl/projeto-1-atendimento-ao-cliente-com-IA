@@ -2,7 +2,7 @@ import { actorOf } from "@/server/modules/auth/principal";
 import { protectedRoute } from "@/server/modules/auth/protected-route";
 import { seenBody } from "@/server/modules/conversations/input";
 import { releaseConversation } from "@/server/modules/conversations/staff-actions";
-import { idParams } from "@/server/modules/scheduling/input";
+import { idParams } from "@/server/platform/http/fields";
 
 /** Devolve a conversa ao robô. */
 export const POST = protectedRoute(

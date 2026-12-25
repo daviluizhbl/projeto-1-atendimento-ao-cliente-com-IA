@@ -2,7 +2,7 @@ import { actorOf } from "@/server/modules/auth/principal";
 import { protectedRoute } from "@/server/modules/auth/protected-route";
 import { requireAgenda } from "@/server/modules/scheduling/access";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
-import { idParams } from "@/server/modules/scheduling/input";
+import { idParams } from "@/server/platform/http/fields";
 
 export const POST = protectedRoute(
   { permission: "schedule.write.own", params: idParams },

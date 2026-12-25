@@ -1,8 +1,9 @@
 import { actorOf } from "@/server/modules/auth/principal";
 import { protectedRoute } from "@/server/modules/auth/protected-route";
 import { reachableAgenda, requireAgenda } from "@/server/modules/scheduling/access";
-import { idParams, rescheduleBody } from "@/server/modules/scheduling/input";
+import { rescheduleBody } from "@/server/modules/scheduling/input";
 import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
+import { idParams } from "@/server/platform/http/fields";
 import { requestKey } from "@/server/platform/idempotency";
 
 /** Devolve o agendamento novo, que ocupa o lugar do antigo. */

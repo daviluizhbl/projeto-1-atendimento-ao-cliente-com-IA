@@ -1,7 +1,7 @@
 import { visitorRoute } from "@/server/modules/public-page/public-route";
 import { actorOf, mustOwn } from "@/server/modules/public-page/visitor";
-import { idParams } from "@/server/modules/scheduling/input";
 import { leaveWaitlist } from "@/server/modules/scheduling/waitlist/leave";
+import { idParams } from "@/server/platform/http/fields";
 
 export const DELETE = visitorRoute({ params: idParams }, async ({ business, visitor, params }) => {
   await leaveWaitlist({
