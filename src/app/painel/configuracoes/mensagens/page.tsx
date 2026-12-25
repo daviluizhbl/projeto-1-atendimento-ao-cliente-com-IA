@@ -28,7 +28,7 @@ async function Messages() {
     <SettingsPage title="WhatsApp e lembretes">
       <Section
         title="Número do WhatsApp"
-        detail="Desligado, nada chega nem sai por ele: nem robô, nem lembretes. O painel e a página pública continuam."
+        detail="Desligado, nada chega nem sai por ele: param o robô, os lembretes e o código que o cliente recebe para marcar pela página pública. O painel continua."
       >
         <Channels channels={channels} />
       </Section>

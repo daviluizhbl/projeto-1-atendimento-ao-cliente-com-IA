@@ -25,7 +25,8 @@ const readChannels = (db: TenantDb, tenantId: string): Promise<Channel[]> =>
 
 /**
  * Liga ou desliga um número. Lembretes e avisos saem por um só: ligar um desliga os outros.
- * Desligado, nada chega nem sai por ele, e o painel e a página pública continuam.
+ * Desligado, nada chega nem sai por ele. O painel continua; a página pública mostra os horários,
+ * mas não marca, porque o código que confirma o telefone não tem por onde sair.
  */
 export const setChannelActive = (
   tenantId: string,
