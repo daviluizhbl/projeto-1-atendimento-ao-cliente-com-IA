@@ -441,7 +441,7 @@ Substitui essa parte da decisão 52. Em Configurações, Situação, dono e admi
 
 ### 63. Formulário manda só o que mudou
 
-Corrigir um cadastro é `PATCH`, com os campos em que a pessoa mexeu. O que não foi salvo some quando ela sai da página.
+Corrigir um cadastro é `PATCH`, com os campos em que a pessoa mexeu. De uma lista de marcar, vai o que entrou e o que saiu. O que não foi salvo some quando ela sai da página.
 
 **Por quê:** mandar o formulário inteiro devolveria ao valor de antes o que outra pessoa mudou nesse meio-tempo, sem avisar ninguém.
 **Descartado:** conferir a versão do cadastro e recusar. Barraria até quem mexeu em outro campo, e a pessoa teria de digitar tudo de novo.

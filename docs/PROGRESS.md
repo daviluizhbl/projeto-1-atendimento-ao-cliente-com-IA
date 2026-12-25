@@ -38,19 +38,21 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 
 | O quê | Resultado |
 | --- | --- |
-| Testes unitários e de integração, com Postgres e Redis reais | 1.600 passam, em 77 arquivos |
-| Testes contra o build de produção, na tela do computador e na do celular | 202 passam |
-| Toda página, achada pelo próprio teste | abre, cabe na tela até com nomes compridos, avisa que está carregando e responde 404 a quem não é do papel |
-| Auditoria automática de acessibilidade, em toda página e nas etapas principais | nenhuma barreira de contraste, nome, papel ou título |
+| Testes unitários e de integração, com Postgres e Redis reais | 1.651 passam, em 78 arquivos |
+| Testes contra o build de produção, na tela do computador e na do celular | 250 passam |
+| Toda página, achada pelo próprio teste | abre, cabe na tela até com nomes compridos e avisa que está carregando; a que não é do papel da pessoa diz que não existe |
+| Auditoria automática de acessibilidade, em toda página e em cada diálogo e etapa | nenhuma barreira de contraste, nome, papel ou título |
 | Negócio que acabou de começar | cada tela vazia diz o que falta |
+| Página que quebra, uma no painel e uma na pública | diz o que houve, e "Tentar de novo" a traz de volta |
 | Do link ao agendamento | escolhe, confirma o celular, lê o resumo, marca, muda e cancela |
 | A resposta do "Marcar horário" se perde no caminho | tentar de novo não marca duas vezes, nem com outro nome, nem com a confirmação do celular já vencida |
 | O preço muda, ou alguém marca antes | nada é gravado; a pessoa vê o preço novo ou outros horários |
 | Fechar um dia, trocar um turno ou mudar um serviço enquanto alguém marca | o horário novo é recusado ou aparece entre os atingidos |
-| Quem ficou de fora de uma mudança | aparece na hora, e a equipe resolve um por um na própria tela |
+| Quem ficou de fora de uma mudança | aparece na hora, e a equipe resolve um por um na própria tela; quem já foi para outra é avisado |
 | O robô chama a equipe, com o worker de verdade | o aviso acende no painel já aberto, e dali se responde |
 | Mensagem que chega enquanto alguém responde | ninguém responde, devolve ao robô nem encerra sem vê-la |
 | Internet que cai, versão nova no ar, sessão que vence | o que estava digitado fica, e a tela volta a andar sozinha |
+| Internet lenta no painel | as outras telas abrem na hora; se algo não foi salvo, um aviso diz o quê e espera alguém fechar |
 | Quem trabalha em dois negócios, com uma aba em cada | a aba que ficou para trás não lê nem grava no outro |
 | Duas telas abertas no mesmo cadastro | uma não desfaz o que a outra salvou |
 | Convite e senha nova, com cliques e pedidos ao mesmo tempo | o link vale uma vez, e quem entra com a senha antiga no instante da troca fica de fora |
@@ -61,7 +63,13 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 | Navegador de 2023, imitado | marca horário |
 | 112 regras quebradas de propósito, uma por vez, antes da revisão (fora da suíte) | todas acusadas por algum teste |
 
-**Revisão independente.** O agente `revisor-qa-seguranca`, que só lê, passou pelas telas e pelo servidor em separado e apontou 60 pontos: 3 graves, 14 médios e 43 leves. Os graves eram a internet que caía e apagava o que a pessoa digitava, a gravação no negócio errado por quem tem dois abertos e a página pública que não mostrava horário nenhum em navegador de 2023, como o de um iPhone parado no iOS 16. Foram resolvidos 59, cada defeito com um teste que falhava antes, e um ficou por escolha: painel aberto mantém a pessoa dentro ([decisão 66](DECISIONS.md#66-painel-aberto-conta-como-uso)).
+**Revisão independente, duas vezes.** O agente `revisor-qa-seguranca`, que só lê, passou pelas telas e pelo servidor em separado.
+
+- **Na primeira,** apontou 60 pontos: 3 graves, 14 médios e 43 leves. Os graves eram a internet que caía e apagava o que a pessoa digitava, a gravação no negócio errado por quem tem dois abertos e a página pública que não mostrava horário nenhum em navegador de 2023, como o de um iPhone parado no iOS 16.
+- **Na segunda,** conferiu as correções. Nove estavam pela metade, e apareceram mais 25 pontos, nenhum grave: 2 médios, 21 leves e 2 suspeitas. Os médios eram o cancelamento que não se avisava a quem tinha outro horário na mesma hora e os atingidos por uma mudança, que apareciam fora da vista de quem salvou.
+- **Os testes novos mostraram mais dois defeitos:** um pedido lento segurava todos os links da tela, e um diálogo reabria sozinho para quem voltava e avançava depressa.
+
+Está tudo corrigido, cada defeito com um teste que falhava antes. A exceção é por escolha: painel aberto mantém a pessoa dentro ([decisão 66](DECISIONS.md#66-painel-aberto-conta-como-uso)).
 
 A verificação das fases anteriores está nos PRs delas.
 
