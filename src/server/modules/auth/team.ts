@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { MemberRole } from "@/generated/prisma/enums";
+import { MemberRole } from "@/generated/prisma/enums";
 import { recordAudit } from "@/server/modules/audit/record-audit";
 import { leaveConversations } from "@/server/modules/conversations/staff-actions";
 import { withTenant, type TenantDb } from "@/server/platform/db";
@@ -7,7 +7,7 @@ import { refuseDuplicate } from "@/server/platform/db/errors";
 import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import { LastOwnerError, OwnAccessError } from "./errors";
 import type { memberChanges } from "./input";
-import { permissionsOf } from "./permissions";
+import { permissionsOf, permissionToGrant } from "./permissions";
 import { actorOf, requireTeamChange, type Principal } from "./principal";
 
 export interface Member {
@@ -78,6 +78,7 @@ export function updateMember(
     if (after.disabledAt || !permissionsOf(after).has("inbox.manage")) {
       await leaveConversations(db, { tenantId, memberId: id, actor: actorOf(principal) });
     }
+    await expireInvites(db, tenantId, after, now);
     await recordAudit(db, tenantId, actorOf(principal), {
       entityType: "membership",
       entityId: id,
@@ -116,6 +117,29 @@ async function lockMember(db: TenantDb, tenantId: string, id: string) {
     WHERE tenant_id = ${tenantId}::uuid AND (role = 'owner' OR id = ${id}::uuid)
     ORDER BY id FOR NO KEY UPDATE`;
   return findMember(db, tenantId, id);
+}
+
+/**
+ * Convite é um acesso dado em nome de quem convidou. Quem não pode mais dar aquele papel não o
+ * deixa valendo, nem para voltar por ele. Vence em vez de sumir: outra pessoa pode reenviá-lo.
+ */
+async function expireInvites(
+  db: TenantDb,
+  tenantId: string,
+  member: StoredMember,
+  now: Date,
+): Promise<void> {
+  const permissions = permissionsOf(member);
+  const beyond = Object.values(MemberRole).filter(
+    (role) => member.disabledAt || !permissions.has(permissionToGrant(role)),
+  );
+  await db.memberInvite.updateMany({
+    where: {
+      ...{ tenantId, invitedById: member.id, role: { in: beyond } },
+      ...{ acceptedAt: null, revokedAt: null, expiresAt: { gt: now } },
+    },
+    data: { expiresAt: now },
+  });
 }
 
 async function requireAnOwner(db: TenantDb, tenantId: string): Promise<void> {

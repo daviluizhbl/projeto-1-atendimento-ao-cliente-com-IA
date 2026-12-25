@@ -10,7 +10,7 @@ import {
   withDatabase,
   type BookableBusiness,
 } from "./fixtures";
-import { newAddress } from "./network";
+import { loseAnswer, newAddress } from "./network";
 
 // O cliente final, do link ao horário marcado, sem cadastro e sem falar com ninguém.
 
@@ -127,15 +127,7 @@ test("a resposta se perdeu no caminho: tentar de novo não marca duas vezes", as
   await reachSummary(page, "14:00");
   await page.getByLabel("Seu nome").fill("Eva");
 
-  // O servidor marca, mas a internet cai antes de o navegador saber.
-  await page.route(
-    "**/appointments",
-    async (route) => {
-      await route.fetch();
-      await route.abort();
-    },
-    { times: 1 },
-  );
+  await loseAnswer(page, "**/appointments");
   const confirm = page.getByRole("button", { name: "Marcar horário" });
   await confirm.click();
   await expect(page.getByText(/^Não conseguimos conectar\./)).toBeVisible();

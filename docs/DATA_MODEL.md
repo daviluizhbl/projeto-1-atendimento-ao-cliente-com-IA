@@ -25,8 +25,9 @@ erDiagram
     tenants ||--o{ services : oferece
     tenants ||--o{ memberships : "dá acesso"
     users ||--o{ memberships : possui
-    users ||--o{ password_resets : "pede senha nova"
+    users ||--o| password_resets : "pede senha nova"
     professionals |o--o{ member_invites : "entra como"
+    memberships |o--o{ member_invites : manda
     memberships ||--o{ sessions : abre
     professionals |o--o| memberships : "é o login de"
     professionals ||--o{ professional_shifts : "trabalha em"
@@ -52,8 +53,8 @@ erDiagram
 | `users` | Login do painel. É global: a mesma pessoa pode atuar em vários negócios |
 | `memberships` | Papel do usuário em um negócio e o profissional que ele é |
 | `sessions` | SHA-256 do token do cookie |
-| `member_invites` | Convite para a equipe: e-mail, papel e SHA-256 do segredo do link. Um em aberto por e-mail em cada negócio. Sem o hash, o e-mail não saiu |
-| `password_resets` | Pedido de senha nova: SHA-256 do segredo do link, prazo e quando foi usado |
+| `member_invites` | Convite para a equipe: e-mail, papel, quem mandou por último e SHA-256 do segredo do link. Um em aberto por e-mail em cada negócio. Sem o hash, o e-mail não saiu |
+| `password_resets` | Pedido de senha nova: SHA-256 do segredo do link, prazo e quando foi usado. Um por pessoa: outro pedido troca o link |
 
 ## Agenda
 
@@ -182,7 +183,7 @@ Privilégios de `agendaia_tenant` que fogem do "ler, inserir, alterar e apagar o
 | `audit_logs` | Ler e inserir | Auditoria não se reescreve |
 | `professionals`, `services`, `customers`, `appointments`, `waitlist_*`, `reminders`, `outbox_events` | Sem apagar | Desativa, cancela ou anonimiza |
 
-`agendaia_system` lê `tenants`, `tenant_slugs`, `users` e `memberships`, e controla `sessions` e `password_resets`. Lê os convites e anota o aceite. Uma política do banco só o deixa criar conta e vínculo com um convite em aberto para aquele e-mail e aquele papel, e só o deixa trocar uma senha com um pedido em aberto da própria pessoa. De `outbox_events` lê só `id`, `tenant_id`, `status`, `available_at`, `ordering_key` e `sequence`, o bastante para a varredura saber qual evento pegar. De `messaging_channels`, só de quem é o número e se está ligado, para o webhook descobrir o negócio. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
+`agendaia_system` lê `tenants`, `tenant_slugs`, `users` e `memberships`, e controla `sessions` e `password_resets`. Lê os convites e anota o aceite. Uma política do banco só o deixa criar conta e vínculo com um convite em aberto e no prazo para aquele e-mail e aquele papel, e só o deixa trocar uma senha com um pedido em aberto e no prazo da própria pessoa. De `outbox_events` lê só `id`, `tenant_id`, `status`, `available_at`, `ordering_key` e `sequence`, o bastante para a varredura saber qual evento pegar. De `messaging_channels`, só de quem é o número e se está ligado, para o webhook descobrir o negócio. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
 
 Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a política e concede os privilégios. Um teste percorre o catálogo do Postgres e falha se alguma ficar de fora, ou se surgir outra política, view, função com os privilégios do dono ou privilégio que contorne o isolamento.
 

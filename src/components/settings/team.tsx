@@ -308,7 +308,7 @@ function MemberDialog({ member, onClose, ...rules }: DialogProps & { member: Mem
         <CheckField
           name="active"
           label="Pode entrar no painel"
-          hint="Desmarcado, a pessoa sai na hora de onde estiver conectada."
+          hint="Desmarcado, a pessoa sai na hora de onde estiver conectada, e os convites que ela mandou deixam de valer."
           defaultChecked={member.active}
         />
         <SubmitRow request={request} label="Salvar acesso" />

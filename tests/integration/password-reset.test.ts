@@ -37,7 +37,8 @@ afterEach(() => {
 const askFor = (address: string, ip?: string) =>
   call(ask, "POST", { body: { email: address }, ip });
 const emailed = () => vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
-const lastToken = (): string => sent.at(-1)?.content.url.split("#")[1] ?? "";
+const tokenIn = (url = ""): string => url.split("#")[1] ?? "";
+const lastToken = (): string => tokenIn(sent.at(-1)?.content.url);
 const confirmWith = (token: string, password = NEW_PASSWORD) =>
   call(confirm, "POST", { body: { token, password } });
 
@@ -76,6 +77,49 @@ describe("senha esquecida", () => {
     });
     expect((await clicks).map(({ status }) => status).sort()).toEqual([204, 410]);
     expect((await confirmWith(token)).body.error.code).toBe("invalid_reset");
+  });
+
+  it("o segundo clique que chega logo depois do primeiro ouve o mesmo", async () => {
+    await sendResetLink(email);
+    // Um clique já viu o pedido em aberto e está para gravar…
+    const { click } = await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE`;
+      const click = confirmWith(lastToken());
+      await untilBlocking(tx, 1, 'UPDATE "public"."users" SET "password_hash"%');
+      // …quando o outro termina.
+      await tx.passwordReset.updateMany({ where: { userId }, data: { usedAt: new Date() } });
+      return { click };
+    });
+    expect(await click).toMatchObject({ status: 410, body: { error: { code: "invalid_reset" } } });
+    expect((await attemptLogin(email, PASSWORD)).status).toBe(204);
+  });
+
+  it("dois pedidos juntos: chegam dois e-mails, e só um dos links vale", async () => {
+    const { requests } = await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const requests = Promise.all([sendResetLink(email), sendResetLink(email)]);
+      await untilBlocking(tx, 2);
+      return { requests };
+    });
+    await requests;
+    expect(sent).toHaveLength(2);
+    const answers = [];
+    for (const { content } of sent) answers.push(await confirmWith(tokenIn(content.url)));
+    expect(answers.map(({ status }) => status).sort()).toEqual([204, 410]);
+  });
+
+  it("quem entra com a senha antiga no instante da troca fica de fora", async () => {
+    await sendResetLink(email);
+    const { entering } = await adminDb.$transaction(async (tx) => {
+      // A troca já gravou a senha e encerrou as sessões, mas ainda não terminou.
+      await tx.user.update({ where: { id: userId }, data: { passwordHash: "a nova" } });
+      await tx.passwordReset.updateMany({ where: { userId }, data: { usedAt: new Date() } });
+      const entering = attemptLogin(email, PASSWORD);
+      await Promise.race([entering, untilBlocking(tx)]);
+      return { entering };
+    });
+    expect((await entering).status).toBe(401);
+    expect(await adminDb.session.count({ where: { userId } })).toBe(0);
   });
 
   it("vence em uma hora, e pedir outro mata o anterior", async () => {

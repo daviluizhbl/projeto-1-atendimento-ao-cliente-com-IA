@@ -262,7 +262,8 @@ describe("acesso fora do combinado", () => {
 });
 
 describe("quem entra na equipe e quem troca a senha, do lado do banco", () => {
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const [yesterday, tomorrow] = [new Date(Date.now() - DAY_MS), new Date(Date.now() + DAY_MS)];
   const newEmail = () => `porta-${randomUUID()}@exemplo.test`;
   const inviteTo = (email: string) =>
     adminDb.memberInvite.create({
@@ -282,7 +283,12 @@ describe("quem entra na equipe e quem troca a senha, do lado do banco", () => {
     const { id } = await inviteTo(email);
     await adminDb.memberInvite.update({ where: { id }, data: { revokedAt: new Date() } });
     await expectDatabaseError(create(), PG.permissionDenied);
-    await adminDb.memberInvite.update({ where: { id }, data: { revokedAt: null } });
+    await adminDb.memberInvite.update({
+      where: { id },
+      data: { revokedAt: null, expiresAt: yesterday },
+    });
+    await expectDatabaseError(create(), PG.permissionDenied);
+    await adminDb.memberInvite.update({ where: { id }, data: { expiresAt: tomorrow } });
     expect((await create()).id).toEqual(expect.any(String));
   });
 
@@ -290,7 +296,7 @@ describe("quem entra na equipe e quem troca a senha, do lado do banco", () => {
     const { id: userId, email } = await adminDb.user.create({
       data: { email: newEmail(), name: "Convidada", passwordHash: "x" },
     });
-    await inviteTo(email);
+    const { id } = await inviteTo(email);
     const { id: colleague } = await adminDb.professional.create({
       data: { tenantId: mine.tenantId, name: "Colega" },
     });
@@ -310,6 +316,9 @@ describe("quem entra na equipe e quem troca a senha, do lado do banco", () => {
     ]) {
       await expectDatabaseError(join(extra), PG.permissionDenied);
     }
+    await adminDb.memberInvite.update({ where: { id }, data: { expiresAt: yesterday } });
+    await expectDatabaseError(join(), PG.permissionDenied);
+    await adminDb.memberInvite.update({ where: { id }, data: { expiresAt: tomorrow } });
     expect((await join()).id).toEqual(expect.any(String));
   });
 
@@ -328,6 +337,9 @@ describe("quem entra na equipe e quem troca a senha, do lado do banco", () => {
         )
       ).count;
     expect(await change(silent)).toBe(0);
+    await adminDb.passwordReset.update({ where: { id }, data: { expiresAt: yesterday } });
+    expect(await change(asked)).toBe(0);
+    await adminDb.passwordReset.update({ where: { id }, data: { expiresAt: tomorrow } });
     expect(await change(asked)).toBe(1);
     await adminDb.passwordReset.update({ where: { id }, data: { usedAt: new Date() } });
     expect(await change(asked)).toBe(0);

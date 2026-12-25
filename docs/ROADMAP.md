@@ -50,7 +50,7 @@ Falta um provedor de e-mail de verdade, para o convite e a senha nova chegarem a
 - Teto diário de mensagens pagas por negócio. Os códigos por telefone têm limite por pessoa e por IP, mas nada segura um ataque vindo de muitos endereços.
 - Avisos de vulnerabilidade nas dependências (Dependabot). Os lembretes do próprio Next ficam desligados porque criam arquivo no repositório.
 - Revisão de segurança: política de conteúdo (CSP) com nonce e aviso quando uma conta sofre tentativas de muitos endereços.
-- LGPD: exportação, anonimização e retenção de cada coluna listada em [DATA_MODEL](DATA_MODEL.md#dados-pessoais-lgpd); limpeza de sessões, códigos, convites, pedidos de senha e chaves de idempotência vencidos, de eventos concluídos do outbox e de logins sem nenhum vínculo.
+- LGPD: exportação, anonimização e retenção de cada coluna listada em [DATA_MODEL](DATA_MODEL.md#dados-pessoais-lgpd); limpeza de sessões, códigos, convites e chaves de idempotência vencidos, de eventos concluídos do outbox e de logins sem nenhum vínculo.
 
 ## Fase 6: Entrega
 

@@ -24,6 +24,10 @@ const BY_ROLE: Record<MemberRole, readonly Permission[]> = {
   staff: STAFF,
 };
 
+/** O que é preciso para dar este papel a alguém, ou para mexer em quem o tem. */
+export const permissionToGrant = (role: MemberRole): Permission =>
+  role === "owner" ? "owners.manage" : "team.manage";
+
 export function permissionsOf(member: {
   role: MemberRole;
   canViewAllSchedules: boolean;

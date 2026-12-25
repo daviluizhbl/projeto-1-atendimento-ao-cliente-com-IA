@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import * as z from "zod/mini";
+import type { Failure } from "@/components/api/call-api";
 import { tellOtherTabs } from "@/components/api/session";
 import { useRequest } from "@/components/api/use-request";
 import { TextField } from "@/components/form/fields";
@@ -51,17 +52,18 @@ function OpenInvite({ token }: { token: string }) {
 
   if (found) return <Accept token={token} invite={found} />;
   if (!problem) return <Loading />;
+  if (isOver(problem.failure)) return <Over />;
   return (
     <Closed>
       {problem.failure.message}
-      {problem.failure.code !== "invalid_invite" && (
-        <span className="mt-5 block">
-          <Button onClick={() => window.location.reload()}>Tentar de novo</Button>
-        </span>
-      )}
+      <span className="mt-5 block">
+        <Button onClick={() => window.location.reload()}>Tentar de novo</Button>
+      </span>
     </Closed>
   );
 }
+
+const isOver = ({ code }: Failure) => code === "invalid_invite";
 
 interface AcceptProps {
   token: string;
@@ -70,7 +72,7 @@ interface AcceptProps {
 
 function Accept({ token, invite: { businessName, email, hasAccount } }: AcceptProps) {
   const request = useRequest({ refreshes: false });
-  const [hasJoined, setHasJoined] = useState(false);
+  const [outcome, setOutcome] = useState<"joined" | "over" | null>(null);
 
   const accept = (form: FormData) =>
     request.send({
@@ -81,14 +83,20 @@ function Accept({ token, invite: { businessName, email, hasAccount } }: AcceptPr
         : { token, name: textOf(form, "name"), password: form.get("password") },
       schema: accepted,
       onDone: ({ signedIn }) => {
-        if (!signedIn) return setHasJoined(true);
+        if (!signedIn) return setOutcome("joined");
         tellOtherTabs();
         // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa: nada que a aba guardou de outra sessão é reaproveitado
         window.location.assign("/painel");
       },
+      onFailure: (failure) => {
+        if (!isOver(failure)) return false;
+        setOutcome("over");
+        return true;
+      },
     });
 
-  if (hasJoined) {
+  if (outcome === "over") return <Over />;
+  if (outcome === "joined") {
     return (
       <div role="status">
         <h1 className="text-2xl font-bold">Convite aceito</h1>
@@ -125,6 +133,20 @@ function Accept({ token, invite: { businessName, email, hasAccount } }: AcceptPr
     </>
   );
 }
+
+/** Inclui quem aceitou e não recebeu a resposta: a conta já existe, e é só entrar. */
+const Over = () => (
+  <div role="alert">
+    <h1 className="text-2xl font-bold">Este convite não vale mais</h1>
+    <p className="mt-2 mb-6">
+      Ele venceu, foi cancelado ou já foi usado. Se foi você quem aceitou, entre com o seu e-mail e
+      a sua senha. Se não, peça outro a quem convidou você.
+    </p>
+    <Button asChild>
+      <Link href="/login">Entrar</Link>
+    </Button>
+  </div>
+);
 
 const Closed = ({ children }: { children: React.ReactNode }) => (
   <div role="alert">

@@ -31,7 +31,7 @@ export async function requestPasswordReset(email: string, ip: string): Promise<v
   );
 }
 
-/** Um link por vez: pedir outro mata o anterior. */
+/** Um link por vez, que o banco cobra: pedir outro troca o que estava lá. */
 export async function sendResetLink(email: string, now = new Date()): Promise<void> {
   const token = createToken();
   const isKnown = await withSystem(async (db) => {
@@ -40,14 +40,16 @@ export async function sendResetLink(email: string, now = new Date()): Promise<vo
       select: { id: true },
     });
     if (!user) return false;
-    await db.passwordReset.deleteMany({ where: { userId: user.id } });
-    await db.passwordReset.create({
-      data: {
-        userId: user.id,
-        tokenHash: sha256(token),
-        createdAt: now,
-        expiresAt: addMinutes(now, VALID_MINUTES),
-      },
+    const link = {
+      tokenHash: sha256(token),
+      createdAt: now,
+      expiresAt: addMinutes(now, VALID_MINUTES),
+      usedAt: null,
+    };
+    await db.passwordReset.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, ...link },
+      update: link,
       select: { id: true },
     });
     return true;
@@ -70,15 +72,15 @@ export async function resetPassword(
   const passwordHash = await hashPassword(password);
 
   const email = await withSystem(async (db) => {
-    const { id, user } = await findReset(db, token, now);
+    const { user } = await findReset(db, token, now);
     // Nesta ordem: o banco só deixa trocar a senha enquanto o pedido está em aberto.
-    await db.user.update({ where: { id: user.id }, data: { passwordHash }, select: { id: true } });
-    const { count } = await db.passwordReset.updateMany({
-      where: { id, usedAt: null },
+    const changed = await db.user.updateMany({ where: { id: user.id }, data: { passwordHash } });
+    const used = await db.passwordReset.updateMany({
+      where: { tokenHash: sha256(token), usedAt: null },
       data: { usedAt: now },
     });
-    // Dois cliques ao mesmo tempo: o link só vale uma vez.
-    if (count === 0) throw new InvalidResetError();
+    // Neste meio-tempo, outro clique o usou ou outro pedido o trocou.
+    if (changed.count === 0 || used.count === 0) throw new InvalidResetError();
     return user.email;
   });
   // Quem esqueceu a senha costuma chegar aqui já barrado por errar demais.
@@ -88,7 +90,7 @@ export async function resetPassword(
 async function findReset(db: SystemDb, token: string, now: Date) {
   const reset = await db.passwordReset.findUnique({
     where: { tokenHash: sha256(token), usedAt: null, expiresAt: { gt: now } },
-    select: { id: true, user: { select: { id: true, email: true, disabledAt: true } } },
+    select: { user: { select: { id: true, email: true, disabledAt: true } } },
   });
   if (!reset || reset.user.disabledAt) throw new InvalidResetError();
   return reset;

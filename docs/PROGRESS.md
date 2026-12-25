@@ -79,7 +79,7 @@ Limites da fila e do servidor:
 - **Prazo de oferta abandonado pela fila** deixa aquela espera parada até alguém tentar de novo, em Configurações, Situação.
 - **Fila de espera enorme.** Com cerca de 600 pessoas esperando o mesmo profissional e um mês inteiro abrindo de uma vez, distribuir as ofertas passa do tempo de uma transação, e ninguém é avisado.
 - **Enxurrada de pedidos.** 200 conexões insistindo sem parar deixam o painel segundos mais lento, até em uma rota que não existe. No webhook, avisos falsos que chegam juntos são lidos por inteiro, até 4 MB cada, antes de o limite por IP agir. Essa barreira é do proxy (Fase 6).
-- **O que venceu se acumula** no banco até a limpeza automática da Fase 5: eventos concluídos, chaves, códigos, convites e pedidos de senha.
+- **O que venceu se acumula** no banco até a limpeza automática da Fase 5: eventos concluídos, chaves, códigos e convites.
 
 ## Bloqueios
 

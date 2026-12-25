@@ -7,7 +7,7 @@ import { getEnv } from "@/server/platform/config/env";
 import { createToken, sha256 } from "@/server/platform/crypto";
 import { withSystem, withTenant, type SystemDb, type TenantDb } from "@/server/platform/db";
 import { isDuplicate, refuseDuplicate } from "@/server/platform/db/errors";
-import { NotFoundError, ValidationError } from "@/server/platform/errors";
+import { ForbiddenError, NotFoundError, ValidationError } from "@/server/platform/errors";
 import { countUse } from "@/server/platform/http/rate-limit";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { getLogger } from "@/server/platform/logging/logger";
@@ -19,6 +19,8 @@ import { openSession } from "./sessions";
 import { requireFreeProfessional } from "./team";
 
 const VALID_DAYS = 7;
+/** Cada um é um e-mail na caixa de alguém que pode não esperar por ele. */
+export const INVITES_PER_BUSINESS = { name: "invite:business", points: 30, seconds: 60 * 60 };
 /** O segredo do link não se adivinha: isto poupa a conta da senha, que é cara de propósito. */
 const PER_IP = { name: "invite:ip", points: 30, seconds: 15 * 60 };
 
@@ -63,18 +65,20 @@ export async function inviteMember(
   now = new Date(),
 ): Promise<Invite> {
   requireEmail();
-  const { tenantId } = principal;
+  const { tenantId, membershipId: invitedById } = principal;
+  await countUse(INVITES_PER_BUSINESS, tenantId);
   const { email, role, professionalId } = input;
   const token = createToken();
   let isNew = false;
   const creation = withTenant(tenantId, (db) =>
     runOnce(db, { tenantId, ...key, request: input }, now, async () => {
+      await lockInviter(db, principal);
+      const open = await lockOpen(db, tenantId, email);
       await requireOutsider(db, tenantId, email);
       await requireFreeProfessional(db, tenantId, professionalId);
-      const open = await db.memberInvite.findFirst({ where: { tenantId, email, ...OPEN } });
       requireTeamChange(principal, role, ...(open ? [open.role] : []));
 
-      const data = { ...input, tokenHash: sha256(token), expiresAt: addDays(now, VALID_DAYS) };
+      const data = { ...input, invitedById, ...linkTo(token, now) };
       const { id } = open
         ? await db.memberInvite.update({ where: { id: open.id }, data, select: { id: true } })
         : await db.memberInvite.create({ data: { tenantId, ...data }, select: { id: true } });
@@ -96,14 +100,16 @@ export async function resendInvite(
   now = new Date(),
 ): Promise<Invite> {
   requireEmail();
-  const { tenantId } = principal;
+  const { tenantId, membershipId: invitedById } = principal;
+  await countUse(INVITES_PER_BUSINESS, tenantId);
   const token = createToken();
   const { email } = await withTenant(tenantId, async (db) => {
+    await lockInviter(db, principal);
     const { role } = await findOpen(db, tenantId, id);
     requireTeamChange(principal, role);
     const { count } = await db.memberInvite.updateMany({
       where: { tenantId, id, ...OPEN },
-      data: { tokenHash: sha256(token), expiresAt: addDays(now, VALID_DAYS) },
+      data: { invitedById, ...linkTo(token, now) },
     });
     if (count === 0) throw notFound();
     await audit(db, principal, id, "resent");
@@ -124,6 +130,11 @@ export const revokeInvite = (principal: Principal, id: string, now = new Date())
     });
     if (count > 0) await audit(db, principal, id, "revoked");
   });
+
+const linkTo = (token: string, now: Date) => ({
+  tokenHash: sha256(token),
+  expiresAt: addDays(now, VALID_DAYS),
+});
 
 /** Quem falhou aparece na lista como não enviado, e a equipe reenvia. */
 async function deliver(
@@ -148,6 +159,35 @@ async function deliver(
       }),
     );
   }
+}
+
+/**
+ * Espera quem estiver mudando o acesso de quem convida. Sem isto, o convite gravado no mesmo
+ * instante escaparia de vencer com os outros (`expireInvites`, em `team.ts`).
+ */
+async function lockInviter(
+  db: TenantDb,
+  { tenantId, membershipId, role }: Principal,
+): Promise<void> {
+  const unchanged = await db.$queryRaw<unknown[]>`
+    SELECT 1 FROM memberships
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${membershipId}::uuid
+      AND role = ${role}::member_role AND disabled_at IS NULL
+    FOR SHARE`;
+  if (unchanged.length === 0) throw new ForbiddenError();
+}
+
+/** O convite no ar para este e-mail. Se alguém o está aceitando agora, espera: ele já não está. */
+async function lockOpen(db: TenantDb, tenantId: string, email: string) {
+  await db.$executeRaw`
+    SELECT 1 FROM member_invites
+    WHERE tenant_id = ${tenantId}::uuid AND email = ${email}
+      AND accepted_at IS NULL AND revoked_at IS NULL
+    FOR UPDATE`;
+  return db.memberInvite.findFirst({
+    where: { tenantId, email, ...OPEN },
+    select: { id: true, role: true },
+  });
 }
 
 async function requireOutsider(db: TenantDb, tenantId: string, email: string): Promise<void> {

@@ -119,11 +119,11 @@ Quatro camadas. Esquecer um filtro, ou o próprio `withTenant`, não vaza dado:
 - E-mail e senha, com Argon2id. Sem serviço externo.
 - Sessão é um token aleatório de 256 bits em cookie `HttpOnly`, `SameSite=Lax` e `Secure` em produção. O banco guarda só o SHA-256 dele, então vazar a tabela não permite entrar.
 - Expira com 7 dias sem uso ou 30 dias no total. Suspender o negócio barra o acesso na requisição seguinte.
-- Desativar a pessoa ou o vínculo, ou trocar a senha, encerra as sessões no banco. Reativar depois não devolve o acesso a um aparelho perdido.
+- Desativar a pessoa ou o vínculo, ou trocar a senha, encerra as sessões no banco. Reativar depois não devolve o acesso a um aparelho perdido. Quem estava entrando com a senha antiga no instante da troca fica de fora: o login reconfere a senha na transação que abre a sessão.
 - Login limitado por e-mail + IP e por IP. Senha errada e e-mail inexistente recebem a mesma resposta, e os dois pagam o custo de conferir uma senha: nem o texto nem o tempo revelam quem tem conta.
 - Requisição que altera dados com `Origin` de outro site é recusada (CSRF).
 - Uma pessoa pode ter vínculo com mais de um negócio, com papel diferente em cada um. Trocar de negócio leva a sessão para o outro, com token novo e o prazo que ela já tinha.
-- **Entrar na equipe é por convite,** e a senha esquecida se troca por link ([decisão 53](DECISIONS.md#53-convite-e-senha-nova-vão-por-um-link-de-uso-único)). Os dois valem uma vez.
+- **Entrar na equipe é por convite,** e a senha esquecida se troca por link ([decisão 53](DECISIONS.md#53-convite-e-senha-nova-vão-por-um-link-de-uso-único)). Os dois valem uma vez. Quem perde o direito de convidar faz vencer os convites que mandou.
 - **Sempre sobra um dono ativo.** Quem muda papel ou desativa alguém trava antes todos os donos do negócio, sempre na mesma ordem: dois que se rebaixassem ao mesmo tempo o deixariam sem nenhum. Ninguém muda o próprio papel nem se desativa.
 - Quem perde o acesso deixa as conversas que atendia, e elas voltam a esperar pela equipe.
 
@@ -380,6 +380,7 @@ Marcar, remarcar, bloquear, entrar na espera, aceitar oferta, responder a um cli
 | Pedidos de senha nova | IP | 20 por hora |
 | Trocar a senha pelo link | IP | 30 a cada 15 minutos |
 | Abrir ou aceitar convite | IP | 30 a cada 15 minutos |
+| Convites enviados, contando os reenvios | negócio | 30 por hora |
 | Esperas abertas, para quem entra pelo link | cliente | 5 |
 | Horários futuros, para quem marca pelo link ou pela conversa | cliente | 10 |
 | Avisos do WhatsApp com assinatura errada | IP | 30 por minuto |

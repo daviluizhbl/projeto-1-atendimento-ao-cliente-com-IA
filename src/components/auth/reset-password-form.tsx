@@ -11,11 +11,19 @@ import { useLinkToken } from "./use-link-token";
 
 export function ResetPasswordForm() {
   const token = useLinkToken();
-  const request = useRequest({ refreshes: false });
-  const [isDone, setIsDone] = useState(false);
-
   if (token === null) return <Skeleton className="h-36" />;
-  if (isDone) {
+  return token ? (
+    <NewPassword key={token} token={token} />
+  ) : (
+    <NoWay>Este link está incompleto. Abra o e-mail de novo e toque no link inteiro.</NoWay>
+  );
+}
+
+function NewPassword({ token }: { token: string }) {
+  const request = useRequest({ refreshes: false });
+  const [outcome, setOutcome] = useState<"changed" | "over" | null>(null);
+
+  if (outcome === "changed") {
     return (
       <div role="status" className="grid gap-5">
         <p>Senha trocada. Onde a sua conta estava aberta, ela foi desconectada.</p>
@@ -27,20 +35,11 @@ export function ResetPasswordForm() {
       </div>
     );
   }
-  if (!token || request.problem?.failure.code === "invalid_reset") {
+  if (outcome === "over") {
     return (
-      <div role="alert" className="grid gap-5">
-        <p>
-          {token
-            ? "Este link venceu ou já foi usado."
-            : "Este link está incompleto. Abra o e-mail de novo e toque no link inteiro."}
-        </p>
-        <div>
-          <Button asChild>
-            <Link href="/esqueci-a-senha">Pedir outro link</Link>
-          </Button>
-        </div>
-      </div>
+      <NoWay>
+        Este link venceu ou já foi usado. Se você já trocou a senha por ele, entre com a nova.
+      </NoWay>
     );
   }
   return (
@@ -51,7 +50,12 @@ export function ResetPasswordForm() {
           method: "POST",
           url: "/api/auth/password-reset/confirm",
           body: { token, password: form.get("password") },
-          onDone: () => setIsDone(true),
+          onDone: () => setOutcome("changed"),
+          onFailure: ({ code }) => {
+            if (code !== "invalid_reset") return false;
+            setOutcome("over");
+            return true;
+          },
         })
       }
     >
@@ -60,3 +64,17 @@ export function ResetPasswordForm() {
     </Form>
   );
 }
+
+const NoWay = ({ children }: { children: React.ReactNode }) => (
+  <div role="alert" className="grid gap-5">
+    <p>{children}</p>
+    <div className="flex flex-wrap gap-3">
+      <Button asChild>
+        <Link href="/esqueci-a-senha">Pedir outro link</Link>
+      </Button>
+      <Button asChild variant="ghost">
+        <Link href="/login">Entrar</Link>
+      </Button>
+    </div>
+  </div>
+);

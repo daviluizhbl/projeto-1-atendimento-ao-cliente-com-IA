@@ -1,6 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { createBookableBusiness, linkFromEmail } from "./fixtures";
-import { newAddress } from "./network";
+import { loseAnswer, newAddress } from "./network";
 import { signIn } from "./sign-in";
 
 // Quem entra na equipe, e quem esqueceu a senha: ninguém além da própria pessoa a conhece.
@@ -53,9 +53,7 @@ test("convite: a pessoa escolhe a própria senha e entra só no que é dela", as
 
   // O link fica no histórico do navegador, mas só serve uma vez.
   await guest.goto(link);
-  await expect(
-    guest.getByRole("heading", { name: "Não dá para abrir este convite" }),
-  ).toBeVisible();
+  await expect(guest.getByRole("heading", { name: "Este convite não vale mais" })).toBeVisible();
   await context.close();
 
   // Sem acesso: sai de onde estiver.
@@ -146,5 +144,57 @@ test("senha esquecida: o link do e-mail troca, e a antiga deixa de valer", async
   await signIn(page, owner);
   await expect(page.getByText("E-mail ou senha incorretos.")).toBeVisible();
   await signIn(page, owner, PASSWORD);
+  await expect(page).toHaveURL("/painel");
+});
+
+test("a resposta se perdeu no caminho: a tela diz que é só entrar com a senha escolhida", async ({
+  page,
+  context,
+}) => {
+  const business = await createBookableBusiness();
+  const email = `convidada-${business.slug}@agendaia.test`;
+  await signIn(page, business.owner);
+  await expect(page).toHaveURL("/painel");
+  await page.goto("/painel/configuracoes/equipe");
+  await page.getByRole("button", { name: "Convidar" }).click();
+  await page.getByRole("dialog").getByLabel("E-mail").fill(email);
+  await page.getByRole("dialog").getByRole("button", { name: "Enviar convite" }).click();
+  await expect(page.getByText("Convite enviado.")).toBeVisible();
+  await context.clearCookies();
+
+  await page.goto(await linkFromEmail("convite", email));
+  await page.getByLabel("Seu nome").fill("Bia Lima");
+  await page.getByLabel("Senha", { exact: true }).fill(PASSWORD);
+  await loseAnswer(page, "**/api/auth/invite/accept");
+  const accept = page.getByRole("button", { name: "Aceitar convite" });
+  await accept.click();
+  await expect(page.getByText(/^Não conseguimos conectar\./)).toBeVisible();
+  // O teste guardaria o cookie da resposta que o navegador não viu.
+  await context.clearCookies();
+  await accept.click();
+  await expect(page.getByRole("heading", { name: "Este convite não vale mais" })).toBeVisible();
+  await page.getByRole("link", { name: "Entrar" }).click();
+  await expect(page).toHaveURL("/login");
+  await signIn(page, email, PASSWORD);
+  await expect(page).toHaveURL("/painel");
+
+  // Com a senha nova é igual: ela já foi trocada.
+  await context.clearCookies();
+  await page.goto("/esqueci-a-senha");
+  await page.getByRole("textbox", { name: "E-mail" }).fill(email);
+  await page.getByRole("button", { name: "Enviar link" }).click();
+  await expect(page.getByRole("status").filter({ hasText: email })).toBeVisible();
+  await page.goto(await linkFromEmail("redefinir-senha", email));
+  const another = `${PASSWORD} de novo`;
+  await page.getByLabel("Senha nova").fill(another);
+  await loseAnswer(page, "**/api/auth/password-reset/confirm");
+  const change = page.getByRole("button", { name: "Trocar senha" });
+  await change.click();
+  await expect(page.getByText(/^Não conseguimos conectar\./)).toBeVisible();
+  await change.click();
+  await expect(page.getByText(/Se você já trocou a senha por ele/)).toBeVisible();
+  await page.getByRole("link", { name: "Entrar" }).click();
+  await expect(page).toHaveURL("/login");
+  await signIn(page, email, another);
   await expect(page).toHaveURL("/painel");
 });

@@ -360,10 +360,11 @@ Encerrar ou devolver ao robô exige ter visto a última mensagem do cliente.
 
 ### 53. Convite e senha nova vão por um link de uso único
 
-Completa a decisão 26. O link do convite vale 7 dias; o de senha, uma hora. Pedir outro mata o anterior. Quem ainda não tem conta escolhe nome e senha ali; quem já tem só ganha o vínculo e entra com a senha de sempre.
+Completa a decisão 26. O link do convite vale 7 dias; o de senha, uma hora. Pedir outro mata o anterior, também quando os dois pedidos chegam juntos. Quem ainda não tem conta escolhe nome e senha ali; quem já tem só ganha o vínculo e entra com a senha de sempre.
 
 **O segredo vai depois do `#`,** trecho que o navegador não manda ao servidor: não cai no log de ninguém. O banco guarda só o SHA-256 dele.
-**O banco também cobra:** o papel do app só cria conta e vínculo com um convite em aberto para aquele e-mail e aquele papel, e só troca uma senha com um pedido em aberto da própria pessoa.
+**O convite vale enquanto quem o mandou puder dá-lo.** Quem perde o acesso, ou deixa de ser dono, faz vencer os que mandou. Senão, um dono de saída convidaria o próprio segundo e-mail e voltaria por ele. Vence em vez de sumir: outra pessoa reenvia pela lista da equipe e passa a responder por ele.
+**O banco também cobra:** o papel do app só cria conta e vínculo com um convite em aberto e no prazo para aquele e-mail e aquele papel, e só troca uma senha com um pedido em aberto e no prazo da própria pessoa.
 **Nada revela quem tem conta:** pedir senha nova responde igual, e no mesmo tempo, para qualquer e-mail.
 
 ### 54. Link antigo fica reservado para sempre

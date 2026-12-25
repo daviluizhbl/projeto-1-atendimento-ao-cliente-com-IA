@@ -6,8 +6,15 @@ import { adminDb } from "./fixtures";
 
 const GIVE_UP_MS = 4_000;
 
-/** Espera alguém ficar parado por causa desta transação, ou atrás de quem já está. */
-export async function untilBlocking(holder: Prisma.TransactionClient, count = 1): Promise<void> {
+/**
+ * Espera alguém ficar parado por causa desta transação, ou atrás de quem já está. Com `command`,
+ * só conta quem parou nele: é para quando a trava alcança também outros testes.
+ */
+export async function untilBlocking(
+  holder: Prisma.TransactionClient,
+  count = 1,
+  command = "%",
+): Promise<void> {
   const [backend] = await holder.$queryRaw<{ pid: number }[]>`SELECT pg_backend_pid() AS pid`;
   await until(
     () => adminDb.$queryRaw`
@@ -17,7 +24,9 @@ export async function untilBlocking(holder: Prisma.TransactionClient, count = 1)
         SELECT waiting.pid FROM pg_stat_activity waiting
         JOIN blocked ON blocked.pid = ANY (pg_blocking_pids(waiting.pid))
       )
-      SELECT 1 FROM blocked HAVING count(*) > ${count}::int`,
+      SELECT 1 FROM blocked JOIN pg_stat_activity USING (pid)
+      WHERE pid <> ${backend?.pid}::int AND query LIKE ${command}
+      HAVING count(*) >= ${count}::int`,
   );
 }
 
