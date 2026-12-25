@@ -136,7 +136,8 @@ No painel, Configurações, Situação mostra o que o sistema desistiu de enviar
 | --- | --- |
 | `messaging_unavailable` | Falta o `WHATSAPP_ACCESS_TOKEN` no processo do worker |
 | `meta_190` | O token venceu ou foi revogado |
-| `meta_131026` | Esse número não tem WhatsApp |
+| `meta_130403` | O negócio bloqueou essa pessoa no WhatsApp. Desbloqueada, ela volta a receber |
+| `meta_131026` | O WhatsApp não entrega nesse número: não tem conta, não aceitou os termos novos ou usa uma versão antiga do aplicativo |
 | `meta_131030` | Número de teste: cadastre antes o telefone de quem vai receber |
 | `meta_131047` | Passaram 24 horas da última mensagem do cliente |
 | `meta_132001` | O modelo não existe nesta conta, com este nome e idioma, ou não foi aprovado |

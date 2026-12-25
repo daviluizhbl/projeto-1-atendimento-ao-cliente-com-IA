@@ -274,6 +274,21 @@ describe("tentar de novo um aviso", () => {
     expect(await processEvents(tenantId, addMinutes(NOW, 2))).toEqual([]);
   });
 
+  it("outro horário dela na mesma hora não cala o cancelamento", async () => {
+    const duo = await createOpenBusiness({ professionals: 2 });
+    const { tenantId, professional, team } = duo;
+    const [, colleague] = team;
+    await bookFor(duo, { professionalId: colleague?.id });
+    const { id: appointmentId } = await bookFor(duo, { professionalId: professional.id });
+    await cancelAppointment(
+      { tenantId, appointmentId, actor: staffActor(), authorize: allowed },
+      NOW,
+    );
+    expect(await processEvents(tenantId)).toMatchObject([
+      { content: { change: "cancelled", professionalName: "Rita" } },
+    ]);
+  });
+
   it("o horário já passou: não sai nada", async () => {
     const { tenantId } = business;
     const { id } = await bookFor(business);
@@ -374,6 +389,34 @@ describe("a Meta aceitou e depois avisou que não entregou", () => {
     }
     await retry([key], chat.now());
     expect(await chat.receive()).toHaveLength(1);
+  });
+
+  it.each([
+    ["o aviso de que saiu chega atrasado", "sent"],
+    ["a Meta repete a falha com o reenvio já na fila", "failed"],
+  ])("%s: tentar de novo ainda manda", async (_, status) => {
+    const { tenantId } = business;
+    await bookFor(business, { actor: staffActor() });
+    const [notice] = await processEvents(tenantId);
+    const key = notice?.idempotencyKey ?? "";
+    await fail(key, addMinutes(NOW, 1));
+    await processEvents(tenantId, addMinutes(NOW, 1));
+
+    const report = {
+      id: `wamid.${key}`,
+      key,
+      status,
+      ...(status === "failed" && { code: 131026 }),
+    };
+    const at = status === "sent" ? NOW : addMinutes(NOW, 1);
+    const arrive = () => deliver(statusWebhook(business.channel.externalId, { ...report, at }));
+    if (status === "sent") await arrive();
+    await retry([key], addMinutes(NOW, 2));
+    if (status === "failed") await arrive();
+    expect(await processEvents(tenantId, addMinutes(NOW, 2))).toHaveLength(1);
+    expect(await historyNow()).toMatchObject([
+      { status: "sent", errorCode: null, sentAt: addMinutes(NOW, 2) },
+    ]);
   });
 
   it("desistiu, mas tinha saído: tentar de novo só acerta o registro", async () => {

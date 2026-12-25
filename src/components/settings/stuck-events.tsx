@@ -45,8 +45,8 @@ const labelOf = ({ type, change }: StuckEvent): string =>
 
 /** Só o que a equipe pode resolver. As chaves são as de `messaging/whatsapp/error-codes.ts`. */
 const REASONS: Record<string, string> = {
-  meta_131026: "Este número não tem WhatsApp. Confira o telefone no cadastro.",
-  meta_130403: "A pessoa bloqueou o WhatsApp do negócio.",
+  meta_131026: "O WhatsApp não entrega neste número. Confira o telefone no cadastro.",
+  meta_130403: "O negócio bloqueou esta pessoa no WhatsApp. Desbloqueie para voltar a enviar.",
   meta_131047: "Passaram mais de 24 horas da última mensagem do cliente.",
 };
 

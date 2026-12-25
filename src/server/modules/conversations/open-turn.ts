@@ -99,6 +99,8 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     /** Sem os cumprimentos e agradecimentos. */
     spoken: lines.filter(({ text }) => readCourtesy(text) === null),
     writtenAt,
+    /** O que ela acabou de ler. Quem volta em outra hora não está insistindo. */
+    justRead: (!isStale && lastRead?.body) || "",
     today: localDate(writtenAt, catalog.business.timezone),
     /** Como estava, mesmo que já tenha vencido. */
     state,

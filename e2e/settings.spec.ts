@@ -369,7 +369,7 @@ test("cancelamento que não chegou: diz de quem é, por quê, e dá para tentar 
   await expect(stuck).toContainText("Aviso de horário cancelado");
   await expect(stuck).toContainText(/João Batista · horário de .*10:00/);
   await expect(stuck).toContainText(
-    "Este número não tem WhatsApp. Confira o telefone no cadastro.",
+    "O WhatsApp não entrega neste número. Confira o telefone no cadastro.",
   );
   await button(page, "Tentar de novo: Aviso de horário cancelado").click();
   await expect(page.getByText(/^De volta à fila\./)).toBeVisible();

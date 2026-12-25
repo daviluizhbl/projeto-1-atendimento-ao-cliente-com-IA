@@ -183,6 +183,12 @@ it.each([
   ["dá para passar o cartão duas vezes?", null],
   ["paguei 50 da última vez, ainda é esse o preço?", null],
   ["já passou da hora?", null],
+  ["descontaram 20 reais a mais", "financeiro"],
+  ["semana passada passaram meu cartão 2x", "financeiro"],
+  // O passado é o da semana, e "a mais" é a filha.
+  ["semana passada levei a mais velha, agora quero marcar para a mais nova", null],
+  ["mês passado fui aí duas vezes, quero marcar de novo", null],
+  ["da última vez paguei em 2x, pode ser de novo?", null],
   ["vou reclamar no Procon", "reclamacoes"],
   ["quero marcar um corte", null],
 ])("assunto delicado: %s é %s", (text, category) => {

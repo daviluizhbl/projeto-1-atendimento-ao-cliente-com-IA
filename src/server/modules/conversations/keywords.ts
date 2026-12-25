@@ -139,7 +139,9 @@ export function guessTopic(text: string): Topic | null {
 const HEALTH =
   /\b(?:emergencia|passando mal|desmai\w+|sangr\w+|infecc?\w+|alergi\w+|queimadura|gravida|gestante)\b/;
 const BILLING = /\b(?:estorn\w+|reembols\w+|cobran\w+|cobrad\w+|cobraram)\b/;
-const TWICE = "(?:duas vezes|2 vezes|2x|em dobro|a mais)";
+/** "Em duas vezes" é parcelar, e "a mais nova" é a filha. */
+const TWICE =
+  "(?:(?<!em )(?:duas vezes|2 vezes|2x)|em dobro|a mais(?! (?:nov|velh|barat|proxim|simpl|rapid)))";
 const LOST = "nao (?:\\w+ )?(?:apareceu|aparece|caiu|consta|entrou|chegou|confirmou)";
 /**
  * Dinheiro que já saiu e deu errado: "fiz o pix e não apareceu", "passaram meu cartão duas
@@ -148,7 +150,8 @@ const LOST = "nao (?:\\w+ )?(?:apareceu|aparece|caiu|consta|entrou|chegou|confir
 const PAID_WRONG = new RegExp(
   [
     `\\b(?:paguei|pagamos|(?:fiz|mandei|enviei) (?:(?:o|um) )?(?:pix|pagamento|deposito|comprovante))\\b.{0,80}\\b(?:${TWICE}|${LOST})\\b`,
-    `\\b(?:pass(?:ou|aram|ad[oa])|debit(?:ou|aram|ad[oa])|descont(?:ou|aram|ad[oa]))\\b.{0,80}\\b${TWICE}\\b`,
+    // "Passado" sozinho é o do mês passado.
+    `\\b(?:pass(?:ou|aram)|(?:cartao|foi|sido|ser) passad[oa]|debit(?:ou|aram|ad[oa])|descont(?:ou|aram|ad[oa]))\\b.{0,80}\\b${TWICE}\\b`,
   ].join("|"),
 );
 const COMPLAINT = /\b(?:reclam\w+|procon|advogad\w+|processar|indeniza\w+)\b/;

@@ -19,7 +19,7 @@ import {
   type Tell,
 } from "./answers";
 import { defaultMessages } from "./default-messages";
-import { findFacts, readFacts, tell, type Fact } from "./facts";
+import { asksBeside, findFacts, readFacts, tell, type Fact } from "./facts";
 import { advance, isRefusal, menu, type Desk, type Reply } from "./flow";
 import type { Handoff } from "./handoff";
 import {
@@ -302,13 +302,14 @@ const resume = async (turn: Turn, intro: string): Promise<Reply> =>
 const isAutomated = ({ settings }: Turn, category: ConversationCategory): boolean =>
   settings.automatedCategories.includes(category);
 
-async function miss(turn: Turn, intro?: string, insight?: Partial<Handoff>): Promise<Outcome> {
-  if (turn.conversation.consecutiveMisses + 1 >= MAX_MISSES) {
-    return handOff(turn, { ...insight, reason: "not_understood" });
-  }
-  const sorry = intro ?? messageOf(turn, "fallbackMessage");
-  return { ...(await resume(turn, sorry)), missed: true };
-}
+const miss = async (turn: Turn, intro?: string, insight?: Partial<Handoff>): Promise<Outcome> =>
+  missWith(turn, await resume(turn, intro ?? messageOf(turn, "fallbackMessage")), insight);
+
+/** Não entendemos, mas ainda há isto a dizer. Na segunda vez seguida, é com gente. */
+const missWith = (turn: Turn, outcome: Outcome, insight?: Partial<Handoff>): Outcome =>
+  turn.conversation.consecutiveMisses + 1 >= MAX_MISSES
+    ? handOff(turn, { ...insight, reason: "not_understood" })
+    : { ...outcome, missed: true };
 
 const handOff = (turn: Turn, handoff: Handoff): Outcome => ({
   text: `${messageOf(turn, "handoffMessage")}\n\nPara voltar ao atendimento automático, responda MENU.`,
@@ -322,21 +323,22 @@ const withFacts = (facts: readonly Fact[], outcome: Outcome): Outcome =>
     ? outcome
     : { ...outcome, text: [tell(facts), outcome.text].filter(Boolean).join("\n\n") };
 
-/** O que cada linha diz sem precisar da IA. Nulo na que diz mais do que se reconhece. */
-function readLines({ spoken, facts, ...turn }: Turn): {
-  meanings: (Meaning | null)[];
-  asked: Fact[];
-} {
+/** O que cada linha diz sem precisar da IA. */
+function readLines({ spoken, facts, ...turn }: Turn) {
   let setting: Setting = turn;
+  const meanings: Meaning[] = [];
   const asked: Fact[] = [];
-  const meanings = spoken.flatMap(({ text }) => {
+  /** As que dizem mais do que se reconhece. */
+  const unclear: string[] = [];
+  for (const { text } of spoken) {
     const meaning = readLine(setting, text);
-    if (meaning?.kind === "plan") setting = { ...setting, plan: meaning.plan };
     const cited = meaning ? [] : readFacts(facts, text);
+    if (meaning) meanings.push(meaning);
+    if (meaning?.kind === "plan") setting = { ...setting, plan: meaning.plan };
+    if (!meaning && cited.length === 0) unclear.push(text);
     asked.push(...cited);
-    return cited.length > 0 ? [] : [meaning];
-  });
-  return { meanings, asked };
+  }
+  return { meanings, asked, unclear };
 }
 
 /** O que ela quer: pelas palavras-chave e, se elas não bastarem, pela IA. */
@@ -345,15 +347,16 @@ async function followMessage(
   said: string,
   interpret: Interpret | null,
 ): Promise<Outcome> {
-  const { meanings, asked } = readLines(turn);
-  const wantsPerson = meanings.find((meaning) => meaning?.kind === "human");
+  const { meanings, asked, unclear } = readLines(turn);
+  const wantsPerson = meanings.find(({ kind }) => kind === "human");
   if (wantsPerson) return act(turn, wantsPerson);
-  if (asked.length > 0 && !isAutomated(turn, "suporte")) {
+  const asksTeam = asked.length > 0 || unclear.some((line) => asksBeside(turn.facts, line));
+  if (asksTeam && !isAutomated(turn, "suporte")) {
     return handOff(turn, { category: "suporte", reason: "not_automated" });
   }
-  const known = meanings.findLast((meaning) => meaning !== null) ?? null;
-  if (meanings.includes(null)) return interpretMessage(turn, said, known, interpret);
-  return known ? withFacts(asked, await act(turn, known)) : resume(turn, tell(asked));
+  const known = meanings.at(-1) ?? null;
+  if (unclear.length > 0) return interpretMessage(turn, said, known, interpret);
+  return serve(turn, known, asked);
 }
 
 /** Ela disse mais do que as palavras-chave reconhecem. `known` é o que deu para reconhecer. */
@@ -363,7 +366,7 @@ async function interpretMessage(
   known: Meaning | null,
   interpret: Interpret | null,
 ): Promise<Outcome> {
-  const { desk, conversation, settings, last, lastRead } = turn;
+  const { desk, conversation, settings, last } = turn;
   const facts = isAutomated(turn, "suporte") ? findFacts(turn.facts, said) : [];
   const answer = facts.length > 0 ? tell(facts) : undefined;
   const topic = guessTopic(said);
@@ -383,7 +386,7 @@ async function interpretMessage(
       return handOff(turn, { reason: "invalid_output" });
     case "unavailable": {
       const guess = known ?? (topic && meaningOf(topic, turn.plan));
-      return guess ? withFacts(facts, await act(turn, guess)) : miss(turn, answer);
+      return guess ? serve(turn, guess, facts) : miss(turn, answer);
     }
     case "understood": {
       const { category, priority, draft_reply: draft } = asked.interpretation;
@@ -392,14 +395,31 @@ async function interpretMessage(
       if (verdict.kind === "human") return handOff(turn, { ...insight, reason: verdict.reason });
       // Conta o que sabe, e conta como não entendido: se não era isso e ela insistir, é com gente.
       if (verdict.kind === "unsure") return miss(turn, answer, insight);
-      if (verdict.meaning.kind !== "info" || topic === "info") {
-        return withFacts(facts, await act(turn, verdict.meaning, insight));
+      const isAboutHours = verdict.meaning.kind === "info" && topic === "info";
+      if (isAboutHours || verdict.meaning.kind !== "info") {
+        return serve(turn, verdict.meaning, facts, insight);
       }
-      // É dúvida sobre o negócio. Repetir a resposta que ela acabou de ler não ajuda.
-      if (answer && !lastRead?.body?.includes(answer)) return resume(turn, answer);
-      return miss(turn, answer ?? (await hoursOf(turn)), insight);
+      // É dúvida sobre o negócio: o que a equipe escreveu ou, sem nada escrito, o horário.
+      if (facts.length > 0) return serve(turn, null, facts, insight);
+      return miss(turn, await hoursOf(turn), insight);
     }
   }
+}
+
+/** Faz o que ela quer, se quer algo mais que a resposta às dúvidas sobre o negócio. */
+async function serve(
+  turn: Turn,
+  meaning: Meaning | null,
+  facts: readonly Fact[],
+  insight?: Partial<Handoff>,
+): Promise<Outcome> {
+  const outcome: Outcome = meaning
+    ? withFacts(facts, await act(turn, meaning, insight))
+    : await resume(turn, tell(facts));
+  const onlyInforms = !meaning || meaning.kind === "prices" || meaning.kind === "info";
+  // Ouvir de novo o que acabou de ler não ajuda: não era isso que ela perguntou.
+  const isRepeated = onlyInforms && !!outcome.text && turn.justRead.includes(outcome.text);
+  return isRepeated && !outcome.handoff ? missWith(turn, outcome, insight) : outcome;
 }
 
 /** O horário de funcionamento, se é o robô quem fala dele. */

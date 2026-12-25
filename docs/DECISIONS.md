@@ -389,7 +389,7 @@ Todo endereço que o negócio já usou fica em `tenant_slugs` e leva ao de hoje.
 Endereço, formas de pagamento e até 50 respostas prontas, cada uma com as palavras que a chamam. Quem liga a pergunta à resposta é código, antes da IA.
 
 **Por quê:** é a decisão 41 de novo: sai na hora, sem custo e sempre igual, até com a IA fora do ar. E o robô nunca inventa um endereço.
-**Palavra no meio de uma frase maior também responde,** mas conta como não entendida, a não ser que a IA confirme que era uma dúvida sobre o negócio. "Posso levar meu cachorro no estacionamento?" pode não ser sobre a vaga, e quem insiste chega à equipe.
+**Palavra no meio de uma frase maior também responde,** mas conta como não entendida, a não ser que a IA confirme que era uma dúvida sobre o negócio. "Posso levar meu cachorro no estacionamento?" pode não ser sobre a vaga, e quem insiste chega à equipe. Quem repete a mesma pergunta também, até a que o robô entende: na terceira vez, o que faltava não estava na resposta.
 **O prompt não mudou:** a IA não conhece essas respostas. Ensiná-las a ela pede a avaliação da Fase 5.
 **Custo aceito:** a resposta só sai se o cliente usar uma das palavras cadastradas.
 

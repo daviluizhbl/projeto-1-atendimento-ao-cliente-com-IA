@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { plain } from "@/lib/plain-text";
-import { factsOf, findFacts, readFacts, tell, type Fact } from "./facts";
+import { asksBeside, factsOf, findFacts, readFacts, tell, type Fact } from "./facts";
 
 const business = {
   name: "Barbearia do Largo",
@@ -53,6 +53,30 @@ describe("o que a linha inteira pergunta", () => {
   });
 });
 
+describe("uma pergunta ao lado de outra coisa", () => {
+  it.each([
+    "aceitam pix? queria marcar amanhã",
+    "queria marcar amanhã, vocês aceitam pix",
+    "queria marcar amanhã e vocês aceitam pix?",
+    "Oi! Tem wi-fi aí? Preciso trabalhar enquanto espero",
+    "corte amanhã às 15h. onde fica?",
+    "posso marcar e pagar no cartão?",
+  ])("pergunta: %s", (line) => {
+    expect(readFacts(facts, line)).toEqual([]);
+    expect(asksBeside(facts, line)).toBe(true);
+  });
+
+  it.each([
+    "queria marcar amanhã, vou pagar no pix",
+    "quero marcar para quinta, no pix",
+    "quero marcar e pagar no pix",
+    "já sei onde fica o endereço, quero marcar",
+    "corte amanhã às 15h?",
+  ])("só cita, ou nem isso: %s", (line) => {
+    expect(asksBeside(facts, line)).toBe(false);
+  });
+});
+
 describe("o que a frase cita", () => {
   it("acha a palavra no meio de outro pedido", () => {
     const said = "quero marcar um corte, e vocês têm estacionamento?";
@@ -84,12 +108,24 @@ describe("o que a frase cita", () => {
     ["viagens", "e se eu estiver em viagem?"],
     ["corte infantil", "fazem cortes infantis?"],
     ["dias livres", "tem algum dia livre?"],
+    ["pé", "quanto fica para fazer os pés?"],
+    ["dia útil", "atendem em dias úteis?"],
+    ["dia das mães", "tem algo para o dia da mãe?"],
+    ["cor", "que cores vocês têm?"],
+    ["luzes", "fazem luz no cabelo?"],
+    ["horários", "que horário é melhor?"],
   ])("singular ou plural, nos dois lados: %s acha %s", (keyword, said) => {
     expect(answered(findFacts(knowing(keyword), said))).toEqual(["Sim."]);
   });
 
-  it("palavra curta não perde o fim: 'mês' não é 'me'", () => {
-    expect(findFacts(knowing("mês"), "me diz o horário")).toEqual([]);
+  it.each([
+    ["mês", "me diz o horário"],
+    ["mão", "tem promoção para o dia das mães?"],
+    ["dose", "queria marcar para um dos meus filhos"],
+    ["doses", "queria marcar para um dos meus filhos"],
+    ["pelos", "atendem pelo telefone?"],
+  ])("palavra parecida não é plural: %s não acha %s", (keyword, said) => {
+    expect(findFacts(knowing(keyword), said)).toEqual([]);
   });
 
   it("não responde sobre pagamento a quem quer o dinheiro de volta", () => {

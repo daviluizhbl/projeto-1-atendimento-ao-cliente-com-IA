@@ -26,11 +26,15 @@ export async function publishChange(
 }
 
 /** Cancelado por engano e marcado de novo: quem lesse só do cancelamento não viria. */
-const isExpectedAt = async (
+const isBookedAgain = async (
   db: TenantDb,
-  where: { tenantId: string; customerId: string; startsAt: Date },
-): Promise<boolean> =>
-  (await db.appointment.count({ where: { ...where, status: { in: ACTIVE } } })) > 0;
+  slot: { tenantId: string; customerId: string; startsAt: Date },
+  cancelledAt: Date,
+): Promise<boolean> => {
+  // O que ela já tinha nessa hora, com outro profissional, não está no lugar do cancelado.
+  const where = { ...slot, status: { in: ACTIVE }, createdAt: { gt: cancelledAt } };
+  return (await db.appointment.count({ where })) > 0;
+};
 
 /** O aviso como mensagem, ou nulo se o horário já passou ou mudou de novo. */
 export async function composeChangeNotice(
@@ -38,6 +42,7 @@ export async function composeChangeNotice(
   {
     tenantId,
     payload,
+    createdAt,
     now,
   }: ReceivedEvent<{ appointmentId: string; change: AppointmentChangeKind }>,
 ): Promise<Draft | null> {
@@ -49,9 +54,8 @@ export async function composeChangeNotice(
   const isStillTrue = change === "cancelled" ? status === "cancelled" : isActive(status);
   const { startsAt } = appointment;
   if (!isStillTrue || startsAt <= now) return null;
-  if (change === "cancelled" && (await isExpectedAt(db, { tenantId, customerId, startsAt }))) {
-    return null;
-  }
+  const slot = { tenantId, customerId, startsAt };
+  if (change === "cancelled" && (await isBookedAgain(db, slot, createdAt))) return null;
   if (appointment.tenant.status !== "active") return null;
   // Quem pediu silêncio ainda precisa saber que o horário que ele tinha mudou.
   if (change === "booked" && customer.optedOutAt) return null;

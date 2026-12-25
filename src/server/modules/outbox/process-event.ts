@@ -16,6 +16,8 @@ export const MAX_RETRY_MS = 10 * 60_000;
 
 export interface ReceivedEvent<Payload> extends EventRef {
   payload: Payload;
+  /** Quando aconteceu o que ele conta. */
+  createdAt: Date;
   now: Date;
 }
 
@@ -257,13 +259,16 @@ async function settle(
 const isKnown = (type: string): type is EventType => type in EVENTS;
 
 /** Quem cuida do evento e o conteúdo dele já validado, ou nulo se não der para ler. */
-function open({ id, tenantId, now, type, ...event }: TakenEvent, handlers: EventHandlers) {
+function open(
+  { id, tenantId, createdAt, now, type, ...event }: TakenEvent,
+  handlers: EventHandlers,
+) {
   if (!isKnown(type)) return null;
   const { success, data: payload } = EVENTS[type].safeParse(event.payload);
   if (!success) return null;
   // O tipo e o conteúdo andam juntos, mas o TypeScript não tem como seguir essa ligação.
   const handler = handlers[type] as EventHandler<unknown>;
-  return { handler, received: { id, tenantId, now, payload } };
+  return { handler, received: { id, tenantId, createdAt, now, payload } };
 }
 
 const describe = ({ id, tenantId, type, attempts }: TakenEvent) => ({

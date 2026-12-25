@@ -36,3 +36,10 @@ export function permissionsOf(member: {
   if (member.canViewAllSchedules) permissions.add("schedule.read.all");
   return permissions;
 }
+
+/** Quem perde isto não tem como responder: não pode ficar com uma conversa. */
+export const canAttend = ({
+  disabledAt,
+  ...member
+}: Parameters<typeof permissionsOf>[0] & { disabledAt: Date | null }): boolean =>
+  disabledAt === null && permissionsOf(member).has("inbox.manage");

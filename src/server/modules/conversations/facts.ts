@@ -35,37 +35,53 @@ export const factsOf = (
     : []),
 ];
 
-/** Os plurais que não são só um "s": cartões, animais, viagens, infantis. */
-const PLURALS: readonly [RegExp, string][] = [
-  [/(?:oes|aes|aos)$/, "ao"],
-  [/([aeou])is$/, "$1l"],
-  [/ns$/, "m"],
-  [/il$/, "i"],
+/** Como a palavra termina no singular e no plural: cartão e cartões, útil e úteis. */
+const ENDINGS: readonly [one: string, many: string][] = [
+  ["", "s"],
+  ["ao", "oes"],
+  ["cao", "caes"],
+  ["pao", "paes"],
+  ["m", "ns"],
+  ["al", "ais"],
+  ["el", "eis"],
+  ["ol", "ois"],
+  ["ul", "uis"],
+  ["il", "is"],
+  ["il", "eis"],
+  ["r", "res"],
+  ["z", "zes"],
+  ["es", "eses"],
 ];
-/** "Mês" e "gás" não estão no plural, e sem o fim virariam outra palavra. */
-const SHORT = 3;
+/** "Mês" não é o plural de "me", nem "pelos" o de "pelo telefone". */
+const NOT_SINGULAR: ReadonlySet<string> = new Set(["me", "pelo"]);
+
+const swapEnding = (word: string, from: string, to: string): string[] =>
+  word.endsWith(from) ? [word.slice(0, word.length - from.length) + to] : [];
 
 /**
- * O mesmo texto para o singular e para o plural, sem dicionário. Não é uma palavra que alguém
- * leia: "livre" e "livres" viram "livr", como "cor" e "cores" viram "cor".
+ * A palavra, no singular e no plural, sem dicionário. Entre as formas há as que não existem
+ * ("cors"), e não fazem mal: ninguém as escreve.
  */
-function withoutPlural(word: string): string {
-  if (word.length <= SHORT) return word;
-  const [ending, singular] = PLURALS.find(([plural]) => plural.test(word)) ?? [/[es]$/, ""];
-  const shorter = word.replace(ending, singular);
-  return shorter === word ? word : withoutPlural(shorter);
-}
-
-const comparable = (text: string): string => text.split(" ").map(withoutPlural).join(" ");
+const formsOf = (word: string): string[] => {
+  const others = ENDINGS.flatMap(([one, many]) => [
+    ...swapEnding(word, one, many),
+    ...swapEnding(word, many, one),
+  ]);
+  return [word, ...others.filter((form) => !NOT_SINGULAR.has(form))];
+};
 
 /** Inteira, no singular ou no plural. "Wi-Fi" foi guardada como "wi fi" e acha "wifi". */
-const patternOf = ({ keywords }: Fact): RegExp =>
-  new RegExp(
-    `(?<= )(?:${keywords.map((word) => comparable(word).replaceAll(" ", " ?")).join("|")})(?= )`,
-    "g",
+function patternOf({ keywords }: Fact): RegExp {
+  const phrases = keywords.map((keyword) =>
+    keyword
+      .split(" ")
+      .map((word) => `(?:${formsOf(word).join("|")})`)
+      .join(" ?"),
   );
+  return new RegExp(`(?<= )(?:${phrases.join("|")})(?= )`, "g");
+}
 
-const spaced = (text: string): string => ` ${comparable(plain(text))} `;
+const spaced = (text: string): string => ` ${plain(text)} `;
 
 /** O que a mensagem cita, no meio de qualquer frase. */
 export const findFacts = (facts: readonly Fact[], text: string): Fact[] => {
@@ -74,25 +90,36 @@ export const findFacts = (facts: readonly Fact[], text: string): Fact[] => {
 };
 
 /** Palavras de quem só está perguntando. */
-const ASKING: ReadonlySet<string> = new Set(
-  [
-    ...FILLERS,
-    ...["e", "os", "um", "uma", "com", "ai", "la", "me", "eu", "sao", "sobre", "saber"],
-    ...["voce", "vc", "vcs", "qual", "quais", "como", "onde", "quando", "forma", "local"],
-    ...["ha", "existe", "possui", "possuem", "aceita", "aceitam", "faz", "fazem", "fica", "ficam"],
-    ...["funciona", "gostaria", "poderia", "posso", "passa", "passar", "manda", "mandar", "dizer"],
-    ...["oi", "ola", "bom", "boa", "algum", "alguma", "seu", "sua"],
-  ].map(withoutPlural),
-);
+const ASKING: ReadonlySet<string> = new Set([
+  ...FILLERS,
+  ...["e", "um", "uma", "com", "ai", "la", "me", "eu", "sao", "sobre", "saber"],
+  ...["voce", "vc", "qual", "quais", "como", "onde", "quando", "forma", "local"],
+  ...["ha", "existe", "possui", "possuem", "aceita", "aceitam", "faz", "fazem", "fica", "ficam"],
+  ...["funciona", "gostaria", "poderia", "posso", "passa", "passar", "manda", "mandar", "dizer"],
+  ...["oi", "ola", "bom", "boa", "algum", "alguma", "seu", "sua"],
+]);
+const isAsking = (word: string): boolean => formsOf(word).some((form) => ASKING.has(form));
 
 /** O que a linha pergunta, se ela não diz mais nada: "vocês têm estacionamento?". */
 export function readFacts(facts: readonly Fact[], line: string): Fact[] {
   const cited = findFacts(facts, line);
   if (cited.length === 0) return [];
   const rest = cited.reduce((said, fact) => said.replace(patternOf(fact), ""), spaced(line));
-  const isOnlyAsking = rest.split(" ").every((word) => word === "" || ASKING.has(word));
+  const isOnlyAsking = rest.split(" ").every((word) => word === "" || isAsking(word));
   return isOnlyAsking ? cited : [];
 }
+
+const CLAUSES = /[^?!.,;]+\??/g;
+/** Quem só cita não pergunta: "quero marcar, no pix". */
+const QUESTION = /\b(?:aceitam?|tem|onde|qual|quais|como|existe|ha)\b/;
+const isQuestion = (clause: string): boolean =>
+  clause.endsWith("?") || QUESTION.test(plain(clause));
+
+/** Uma pergunta inteira ao lado de outra coisa: "queria marcar amanhã, vocês aceitam pix?". */
+export const asksBeside = (facts: readonly Fact[], line: string): boolean =>
+  (line.match(CLAUSES) ?? [])
+    .flatMap((clause) => clause.split(/ e /i))
+    .some((clause) => isQuestion(clause) && readFacts(facts, clause).length > 0);
 
 export const tell = (facts: readonly Fact[]): string =>
   [...new Set(facts.map(({ answer }) => answer))].slice(0, MAX_ANSWERS).join("\n\n");

@@ -105,15 +105,15 @@ export async function resendInvite(
   const token = createToken();
   const { email } = await withTenant(tenantId, async (db) => {
     await lockInviter(db, principal);
-    const { role } = await findOpen(db, tenantId, id);
-    requireTeamChange(principal, role);
-    const { count } = await db.memberInvite.updateMany({
-      where: { tenantId, id, ...OPEN },
+    const invite = await lockInvite(db, tenantId, id);
+    requireTeamChange(principal, invite.role);
+    await db.memberInvite.update({
+      where: { id },
       data: { invitedById, ...linkTo(token, now) },
+      select: { id: true },
     });
-    if (count === 0) throw notFound();
     await audit(db, principal, id, "resent");
-    return findOpen(db, tenantId, id);
+    return invite;
   });
   await deliver(principal, id, email, token);
   return withTenant(tenantId, async (db) => toInvite(await findOpen(db, tenantId, id)));
@@ -121,14 +121,14 @@ export async function resendInvite(
 
 export const revokeInvite = (principal: Principal, id: string, now = new Date()): Promise<void> =>
   withTenant(principal.tenantId, async (db) => {
-    const { tenantId } = principal;
-    const { role } = await findOpen(db, tenantId, id);
+    const { role } = await lockInvite(db, principal.tenantId, id);
     requireTeamChange(principal, role);
-    const { count } = await db.memberInvite.updateMany({
-      where: { tenantId, id, ...OPEN },
+    await db.memberInvite.update({
+      where: { id },
       data: { revokedAt: now, tokenHash: null },
+      select: { id: true },
     });
-    if (count > 0) await audit(db, principal, id, "revoked");
+    await audit(db, principal, id, "revoked");
   });
 
 const linkTo = (token: string, now: Date) => ({
@@ -203,6 +203,14 @@ async function requireOutsider(db: TenantDb, tenantId: string, email: string): P
         : "Esta pessoa já faz parte da equipe.",
     ],
   });
+}
+
+/** Trava antes de ler: o papel conferido precisa ser o que o convite vai ter. */
+async function lockInvite(db: TenantDb, tenantId: string, id: string) {
+  await db.$executeRaw`
+    SELECT 1 FROM member_invites
+    WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid FOR UPDATE`;
+  return findOpen(db, tenantId, id);
 }
 
 async function findOpen(db: TenantDb, tenantId: string, id: string) {
@@ -280,8 +288,12 @@ export async function acceptInvite(
   const passwordHash = hasAccount ? "" : await hashPassword(password ?? "");
 
   const joining = withSystem(async (db) => {
-    await db.$queryRaw`
-      SELECT 1 FROM member_invites WHERE token_hash = ${sha256(token)} FOR UPDATE`;
+    // Pode ter vencido enquanto a senha era calculada. No relógio do banco: é por ele que se
+    // cria a conta e o vínculo.
+    const valid = await db.$queryRaw<unknown[]>`
+      SELECT 1 FROM member_invites
+      WHERE token_hash = ${sha256(token)} AND expires_at > now() FOR UPDATE`;
+    if (valid.length === 0) throw new InvalidInviteError();
     const invite = await findByToken(db, token, now);
     const { id, tenantId, email, role, canViewAllSchedules } = invite;
     const known = await db.user.findUnique({

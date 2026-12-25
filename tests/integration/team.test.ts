@@ -10,8 +10,10 @@ import { POST as invite } from "@/app/api/team/invites/route";
 import { listBusinesses } from "@/server/modules/auth/businesses";
 import { acceptInvite, INVITES_PER_BUSINESS, listInvites } from "@/server/modules/auth/invites";
 import { listTeam } from "@/server/modules/auth/team";
+import { replyToCustomer } from "@/server/modules/conversations/staff-actions";
 import { fakeEmailProvider } from "@/server/modules/email/fake-provider";
 import type { OutboundEmail } from "@/server/modules/email/provider";
+import { AppError } from "@/server/platform/errors";
 import { signIn } from "../support/api";
 import {
   adminDb,
@@ -22,6 +24,7 @@ import {
 } from "../support/fixtures";
 import { attemptLogin, call, sessionCookieFor, uniqueIp } from "../support/http";
 import { untilBlocking } from "../support/locks";
+import { newRequest, staffActor } from "../support/scheduling";
 
 let business: OpenBusinessFixture;
 let owner: Awaited<ReturnType<typeof createMember>>;
@@ -183,6 +186,17 @@ describe("convite", () => {
     await expect(acceptInvite({ token, ...PERSON }, uniqueIp(), inEightDays)).rejects.toMatchObject(
       { code: "invalid_invite" },
     );
+    // Ainda valia quando a pessoa tocou no botão, e venceu enquanto a senha era calculada.
+    const { expiresAt } = await adminDb.memberInvite.findFirstOrThrow({
+      where: { tenantId: business.tenantId },
+    });
+    const invites = { where: { tenantId: business.tenantId } };
+    await adminDb.memberInvite.updateMany({ ...invites, data: { expiresAt: new Date() } });
+    const aMinuteAgo = new Date(Date.now() - 60_000);
+    await expect(acceptInvite({ token, ...PERSON }, uniqueIp(), aMinuteAgo)).rejects.toMatchObject({
+      code: "invalid_invite",
+    });
+    await adminDb.memberInvite.updateMany({ ...invites, data: { expiresAt } });
     await adminDb.tenant.update({
       where: { id: business.tenantId },
       data: { status: "suspended" },
@@ -273,6 +287,25 @@ describe("convite", () => {
     const session = joined.headers.get("set-cookie")?.split(";")[0];
     expect((await call(me, "GET", { cookie: session })).body.professionalId).toBeNull();
   });
+
+  it.each([
+    ["reenviar", (options: object) => call(resend, "POST", options)],
+    ["cancelar", (options: object) => call(revoke, "DELETE", options)],
+  ])(
+    "um dono faz do convite um de dono no instante em que o administrador vai %s: 403",
+    async (_, act) => {
+      const admin = await signIn(business.tenantId, { role: "admin" });
+      const { id } = (await inviteTo(newEmail())).body.invite;
+      const { acting } = await adminDb.$transaction(async (tx) => {
+        await tx.memberInvite.update({ where: { id }, data: { role: "owner" } });
+        const acting = act({ cookie: admin, params: { id } });
+        await untilBlocking(tx, 1);
+        return { acting };
+      });
+      expect((await acting).status).toBe(403);
+      expect(await listInvites(business.tenantId)).toMatchObject([{ id, role: "owner" }]);
+    },
+  );
 
   it("administrador convida a equipe, mas não faz donos nem mexe em convite de dono", async () => {
     const admin = await signIn(business.tenantId, { role: "admin" });
@@ -426,25 +459,61 @@ describe("equipe", () => {
     expect(sent).toEqual([]);
   });
 
-  it("desativar alguém no instante em que ele responde: um espera o outro, e ninguém trava", async () => {
-    const { membership, conversationId, conversation } = await attendant();
-    const { tenantId } = business;
-    const { leaving } = await adminDb.$transaction(async (tx) => {
-      // A resposta já segura a conversa…
-      await tx.$executeRaw`SELECT 1 FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
-      const leaving = change(membership.id, { active: false });
-      await untilBlocking(tx, 1);
-      // …e só agora grava a mensagem, em nome de quem está sendo desativado.
-      await tx.message.create({
+  describe("desativar alguém no instante em que ele responde", () => {
+    /** Os dois param na conversa, que outra pessoa segura, e seguem na ordem em que chegaram. */
+    async function race(order: "responde antes" | "sai antes", changes: object) {
+      const { tenantId, professional } = business;
+      const { membership, conversationId, conversation } = await attendant();
+      await adminDb.membership.update({
+        where: { id: membership.id },
+        data: { professionalId: professional.id },
+      });
+      const { id: lastReceivedId } = await adminDb.message.create({
         data: {
-          ...{ tenantId, conversationId, authorId: membership.id, body: "Oi!" },
-          ...{ direction: "outbound", status: "queued", authorType: "user" },
+          ...{ tenantId, conversationId, body: "Oi", direction: "inbound" },
+          ...{ status: "received", authorType: "customer" },
         },
       });
-      return { leaving };
+      const actor = staffActor(membership.id);
+      const target = { tenantId, conversationId, lastReceivedId, actor };
+      const reply = () =>
+        replyToCustomer({ ...target, text: "Oi!" }, newRequest()).then(
+          () => "respondida",
+          (error: unknown) => (error instanceof AppError ? error.code : String(error)),
+        );
+      const leave = async () => (await change(membership.id, { active: false, ...changes })).status;
+
+      const { both } = await adminDb.$transaction(async (tx) => {
+        await tx.$executeRaw`
+          SELECT 1 FROM conversations WHERE id = ${conversationId}::uuid FOR UPDATE`;
+        const first = order === "responde antes" ? reply() : leave();
+        await untilBlocking(tx, 1);
+        const second = order === "responde antes" ? leave() : reply();
+        await untilBlocking(tx, 2);
+        return { both: Promise.all([first, second]) };
+      });
+      return { outcomes: await both, conversation: await conversation() };
+    }
+    const waiting = { status: "waiting_human", assignedToId: null };
+
+    it.each([
+      ["só o acesso", {}],
+      // O profissional está em um índice único: mudá-lo trava o vínculo inteiro.
+      ["também o profissional ligado", { professionalId: null }],
+    ])(
+      "mudando %s: a resposta sai, a conversa volta a esperar, e ninguém trava",
+      async (_, extra) => {
+        const { outcomes, conversation } = await race("responde antes", extra);
+        expect(outcomes).toEqual(["respondida", 200]);
+        expect(conversation).toMatchObject(waiting);
+      },
+    );
+
+    it("se o acesso acabou antes, a resposta não sai nem prende a conversa a quem já saiu", async () => {
+      const { outcomes, conversation } = await race("sai antes", {});
+      expect(outcomes).toEqual([200, "forbidden"]);
+      expect(conversation).toMatchObject(waiting);
     });
-    expect((await leaving).status).toBe(200);
-    expect(await conversation()).toMatchObject({ status: "waiting_human", assignedToId: null });
   });
 
   it("ninguém muda o próprio papel nem se desativa, mas pode se ligar a um profissional", async () => {

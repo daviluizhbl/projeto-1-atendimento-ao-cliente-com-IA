@@ -142,6 +142,30 @@ describe("não era isso que ela perguntou", () => {
     expect(await chat.say("a vaga, tem telhado?")).toContain(CALLING_TEAM);
   });
 
+  it.each<[string, string, Interpret | null]>([
+    ["preço, com a IA fora do ar", "quanto custa o estacionamento?", null],
+    ["horário, com a IA certa", "o estacionamento fica aberto até que horas?", wantsInfo],
+    ["só a palavra, sem IA nenhuma", "tem estacionamento?", null],
+  ])(
+    "a pergunta também fala de %s: a mesma resposta não sai para sempre",
+    async (_, text, interpret) => {
+      const chat = startChat(business, { interpret });
+      expect(await chat.say(text)).toContain(PARKING);
+      expect(await chat.say(text)).toContain(PARKING);
+      expect(await chat.say(text)).toContain(CALLING_TEAM);
+      expect(await handoffOf(chat)).toMatchObject({ reason: "not_understood" });
+    },
+  );
+
+  it("perguntar de novo em outro dia não é insistir", async () => {
+    const chat = startChat(business);
+    for (let day = 0; day < 4; day += 1) {
+      expect(await chat.say("quanto custa o estacionamento?")).toContain(PARKING);
+      chat.wait(24 * 60);
+    }
+    expect(await handoffOf(chat)).toBeNull();
+  });
+
   it("duas dúvidas diferentes não são insistência", async () => {
     const chat = startChat(business, { interpret: wantsInfo });
     expect(await chat.say("será que eu acho vaga por aí?")).toContain(PARKING);
@@ -177,6 +201,25 @@ describe("o negócio deixou o assunto com a equipe", () => {
     expect(await handoffOf(chat)).toMatchObject({ reason: "not_automated", category });
     // Reconhecido pela palavra: não gasta IA para isso.
     expect(asked).toBe(0);
+  });
+
+  it.each(["aceitam pix? queria marcar amanhã", "queria marcar amanhã, vocês aceitam pix?"])(
+    "junto de um pedido, na mesma linha, também vai: %s",
+    async (text) => {
+      await onlySolves("agendamento");
+      const chat = startChat(business, {
+        interpret: thinks({ intent: "book", needs_human: false }),
+      });
+      expect(await chat.say(text)).toContain(CALLING_TEAM);
+      expect(await handoffOf(chat)).toMatchObject({ reason: "not_automated", category: "suporte" });
+    },
+  );
+
+  it("mas citar não é perguntar: o pedido segue", async () => {
+    await onlySolves("agendamento");
+    const chat = startChat(business, { interpret: thinks({ intent: "book", needs_human: false }) });
+    expect(await chat.say("queria marcar amanhã, vou pagar no pix")).not.toContain(CALLING_TEAM);
+    expect(await handoffOf(chat)).toBeNull();
   });
 
   it("um assunto desligado não cala os outros", async () => {

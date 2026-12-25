@@ -200,7 +200,7 @@ O que precisa acontecer depois de uma mudança vira uma linha em `outbox_events`
 - **Falhou?** Tenta de novo em 10 segundos, dobrando a espera até 10 minutos. São 12 tentativas, cerca de uma hora. Depois o evento vira `dead`, com erro no log.
 - **Não adianta insistir?** Número sem WhatsApp, modelo não aprovado ou janela de 24 horas fechada vão direto a `dead` (`messaging/whatsapp/error-codes.ts`).
 - **Não chegou, a equipe vê.** O painel avisa no menu e lista em Configurações, Situação, tanto o que a fila abandonou quanto o que a Meta aceitou e depois não entregou. `npm run outbox:dead` lista o de todos os negócios.
-- **Tentar de novo não manda coisa velha.** Quem processa confere tudo outra vez. Uma resposta de conversa só sai se ainda for a última palavra; a do robô, só por duas horas, o tempo em que ele lembra do que perguntou. O aviso de cancelamento não sai se a pessoa já foi marcada de novo para a mesma hora.
+- **Tentar de novo não manda coisa velha.** Quem processa confere tudo outra vez. Uma resposta de conversa só sai se ainda for a última palavra; a do robô, só por duas horas, o tempo em que ele lembra do que perguntou. O aviso de cancelamento não sai se, depois dele, a pessoa foi marcada de novo para a mesma hora.
 
 A mensagem é montada na hora de enviar, com os dados daquele momento. Lembrete de horário cancelado, oferta já respondida e negócio suspenso não geram envio.
 
@@ -222,8 +222,9 @@ A decisão segue esta ordem e para na primeira que servir:
 
 Não bastou? O robô pede para repetir e mostra o que estava em aberto. Na segunda vez seguida, chama a equipe.
 
-- **Palavra conhecida no meio de uma frase maior** recebe a resposta dela, mas conta como não entendida. Se não era isso que a pessoa perguntou, insistir a leva à equipe, em vez de repetir a mesma resposta para sempre.
-- **Assunto que o negócio deixou com a equipe** vai para ela, seja a palavra ou a IA que o reconheça. Cobrança e reclamação vão sempre, e por isso nem aparecem entre o que o robô pode resolver sozinho.
+- **Palavra conhecida no meio de uma frase maior** recebe a resposta dela, mas conta como não entendida. Se não era isso que a pessoa perguntou, insistir a leva à equipe.
+- **Preço, horário e resposta pronta** que ela acabou de ler saem mais uma vez, e na terceira quem responde é a equipe: a mesma resposta não se repete para sempre.
+- **Assunto que o negócio deixou com a equipe** vai para ela, seja a palavra ou a IA que o reconheça, mesmo que a pergunta venha junto de um pedido ("queria marcar amanhã, vocês aceitam pix?"). Só citar não conta. Cobrança e reclamação vão sempre, e por isso nem aparecem entre o que o robô pode resolver sozinho.
 
 ### O "sim" que autoriza a gravar
 
