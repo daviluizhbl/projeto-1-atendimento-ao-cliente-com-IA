@@ -11,6 +11,7 @@ import {
 import { createToken, sha256 } from "@/server/platform/crypto";
 import { withTenant } from "@/server/platform/db";
 import { countUse, rateLimiter } from "@/server/platform/http/rate-limit";
+import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { InvalidCodeError } from "./errors";
 import type { PublicBusiness } from "./public-business";
 import { VISIT_MS } from "./visitor";
@@ -67,24 +68,22 @@ export async function sendCode(
   return { id, expiresAt };
 }
 
-/** Confere o código e abre a visita. Devolve o token do cookie. */
+/**
+ * Confere o código e abre a visita. Devolve o token do cookie. O código vale uma vez, mas o mesmo
+ * pedido pode chegar de novo: no celular a resposta se perde, e o código certo passaria por errado.
+ */
 export async function confirmCode(
   { tenantId }: PublicBusiness,
-  id: string,
-  code: string,
+  { id, code }: { id: string; code: string },
+  key: RequestKey,
   now = new Date(),
 ): Promise<string> {
+  const where = { tenantId, id };
   // Conta a tentativa antes de conferir: contar só depois deixaria passar todas as que
   // chegassem ao mesmo tempo.
   const [verification] = await withTenant(tenantId, (db) =>
     db.phoneVerification.updateManyAndReturn({
-      where: {
-        tenantId,
-        id,
-        consumedAt: null,
-        expiresAt: { gt: now },
-        attempts: { lt: MAX_ATTEMPTS },
-      },
+      where: { ...where, expiresAt: { gt: now }, attempts: { lt: MAX_ATTEMPTS } },
       data: { attempts: { increment: 1 } },
       select: { codeHash: true },
     }),
@@ -92,17 +91,28 @@ export async function confirmCode(
   if (!(await passwordMatches(code, verification?.codeHash))) throw new InvalidCodeError();
 
   const token = createToken();
-  const { count } = await withTenant(tenantId, (db) =>
-    db.phoneVerification.updateMany({
-      where: { tenantId, id, consumedAt: null },
-      data: {
-        consumedAt: now,
-        sessionTokenHash: sha256(token),
-        sessionExpiresAt: new Date(now.getTime() + VISIT_MS),
-      },
-    }),
-  );
-  // Dois acertos ao mesmo tempo: o código só vale uma vez.
-  if (count === 0) throw new InvalidCodeError();
+  const sessionTokenHash = sha256(token);
+  const sessionExpiresAt = new Date(now.getTime() + VISIT_MS);
+  await withTenant(tenantId, async (db) => {
+    let isRepeated = true;
+    await runOnce(db, { tenantId, ...key, request: { id } }, now, async () => {
+      isRepeated = false;
+      const { count } = await db.phoneVerification.updateMany({
+        where: { ...where, consumedAt: null },
+        data: { consumedAt: now, sessionTokenHash, sessionExpiresAt },
+      });
+      // Dois acertos ao mesmo tempo: o código só vale uma vez.
+      if (count === 0) throw new InvalidCodeError();
+      return id;
+    });
+    if (!isRepeated) return;
+    // O primeiro token ficou no caminho: vale o novo, na mesma visita. A que a pessoa encerrou
+    // não volta.
+    const { count } = await db.phoneVerification.updateMany({
+      where: { ...where, sessionExpiresAt: { gt: now } },
+      data: { sessionTokenHash },
+    });
+    if (count === 0) throw new InvalidCodeError();
+  });
   return token;
 }

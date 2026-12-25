@@ -151,6 +151,16 @@ export async function createBookableBusiness({
   return { slug, owner, priceCents, ...created };
 }
 
+/**
+ * Muda o negócio de lugar. É como o dia vira no meio de um teste: o relógio do servidor não anda,
+ * mas entre Pago Pago e Kiritimati a data é sempre outra.
+ */
+export const moveTo = (
+  { tenantId }: BookableBusiness,
+  timezone: "Pacific/Pago_Pago" | "Pacific/Kiritimati",
+) =>
+  withDatabase((prisma) => prisma.tenant.update({ where: { id: tenantId }, data: { timezone } }));
+
 interface Booked {
   startsAt: Date;
   customer: string;

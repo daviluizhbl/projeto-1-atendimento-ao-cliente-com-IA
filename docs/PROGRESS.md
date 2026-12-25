@@ -36,7 +36,31 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 
 ## Como a Fase 4 foi verificada
 
-_Em revisão: a tabela com o que foi provado entra aqui antes do PR._
+| O quê | Resultado |
+| --- | --- |
+| Testes unitários e de integração, com Postgres e Redis reais | 1.600 passam, em 77 arquivos |
+| Testes contra o build de produção, na tela do computador e na do celular | 202 passam |
+| Toda página, achada pelo próprio teste | abre, cabe na tela até com nomes compridos, avisa que está carregando e responde 404 a quem não é do papel |
+| Negócio que acabou de começar | cada tela vazia diz o que falta |
+| Do link ao agendamento | escolhe, confirma o celular, lê o resumo, marca, muda e cancela |
+| A resposta do "Marcar horário" se perde no caminho | tentar de novo não marca duas vezes, nem com outro nome, nem com a confirmação do celular já vencida |
+| O preço muda, ou alguém marca antes | nada é gravado; a pessoa vê o preço novo ou outros horários |
+| Fechar um dia, trocar um turno ou mudar um serviço enquanto alguém marca | o horário novo é recusado ou aparece entre os atingidos |
+| Quem ficou de fora de uma mudança | aparece na hora, e a equipe resolve um por um na própria tela |
+| O robô chama a equipe, com o worker de verdade | o aviso acende no painel já aberto, e dali se responde |
+| Mensagem que chega enquanto alguém responde | ninguém responde, devolve ao robô nem encerra sem vê-la |
+| Internet que cai, versão nova no ar, sessão que vence | o que estava digitado fica, e a tela volta a andar sozinha |
+| Quem trabalha em dois negócios, com uma aba em cada | a aba que ficou para trás não lê nem grava no outro |
+| Duas telas abertas no mesmo cadastro | uma não desfaz o que a outra salvou |
+| Convite e senha nova, com cliques e pedidos ao mesmo tempo | o link vale uma vez, e quem entra com a senha antiga no instante da troca fica de fora |
+| Dois donos que se rebaixam ao mesmo tempo | sempre sobra um |
+| "Tentar de novo" o que não chegou | não manda aviso que perdeu o sentido nem repete o que já saiu |
+| Aparelho em Tóquio | mostra e grava a hora do negócio |
+| Aparelho emprestado, confirmação vencida, página aberta de um dia para o outro | nada de quem estava antes fica na tela, e "hoje" é hoje |
+| Navegador de 2023, imitado | marca horário |
+| 112 regras quebradas de propósito, uma por vez, antes da revisão (fora da suíte) | todas acusadas por algum teste |
+
+**Revisão independente.** O agente `revisor-qa-seguranca`, que só lê, passou pelas telas e pelo servidor em separado e apontou 60 pontos: 3 graves, 14 médios e 43 leves. Os graves eram a internet que caía e apagava o que a pessoa digitava, a gravação no negócio errado por quem tem dois abertos e a página que não carregava horários em iPhone de 2023. Foram resolvidos 59, cada defeito com um teste que falhava antes, e um ficou por escolha: painel aberto mantém a pessoa dentro ([decisão 66](DECISIONS.md#66-painel-aberto-conta-como-uso)).
 
 A verificação das fases anteriores está nos PRs delas.
 
@@ -60,6 +84,8 @@ Limites das telas:
 - **Lista de espera sem tela,** nem no painel nem na página pública. A API e a distribuição das vagas funcionam.
 - **O aviso não toca nem chega ao celular bloqueado.** Ele acende no painel aberto, em até 15 segundos, e no título da aba.
 - **Na página pública, mudar o horário mantém o profissional.** Para trocar de pessoa, o cliente cancela e marca de novo.
+- **O nome que vale é o primeiro que o cliente deu.** Se ele escrever outro na página pública, o cadastro não muda. A equipe corrige na ficha dele.
+- **Quem sai da página pública no meio da confirmação do celular** pede outro código ao voltar. O número não fica guardado, porque o aparelho pode ser emprestado.
 - **Dois cadastros da mesma pessoa** só se juntam sozinhos, pela conversa. A equipe não tem como juntá-los.
 - **Duas pessoas no mesmo campo:** vale quem salvou por último. O mesmo para horários, turnos e lembretes, que se salvam inteiros.
 

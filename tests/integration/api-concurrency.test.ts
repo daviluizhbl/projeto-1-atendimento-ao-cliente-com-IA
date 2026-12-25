@@ -267,7 +267,11 @@ describe("outras disputas pela mesma agenda", () => {
     });
     const others = await visitors(business, 5);
     const answers = await Promise.all([
-      call(accept, "POST", { ...waiting, params: { ...waiting.params, id: offer.id } }),
+      call(accept, "POST", {
+        ...waiting,
+        params: { ...waiting.params, id: offer.id },
+        body: { expectedPriceCents: service.priceCents },
+      }),
       ...others.map((who) =>
         call(bookByCustomer, "POST", { ...who, body: priced(business, "10:00") }),
       ),

@@ -63,7 +63,7 @@ export function Occupancy({ professionals }: { professionals: Occupied[] }) {
       <h2 id="ocupacao" className="font-semibold">
         Ocupação por profissional
       </h2>
-      <ul role="list" className="mt-3 grid gap-4 sm:max-lg:grid-cols-2">
+      <ul role="list" className="mt-3 grid grid-cols-1 gap-4 sm:max-lg:grid-cols-2">
         {professionals.map((professional) => (
           <OccupancyRow key={professional.id} professional={professional} />
         ))}

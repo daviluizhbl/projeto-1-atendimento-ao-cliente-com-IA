@@ -1,7 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { instantAt, localDate } from "@/lib/time";
 import { DEMO_LOGINS } from "../prisma/seed";
-import { EMPTY_BUSINESS_LOGINS, withDatabase } from "./fixtures";
+import {
+  bookFor,
+  callTeam,
+  createBookableBusiness,
+  EMPTY_BUSINESS_LOGINS,
+  TIMEZONE,
+  withDatabase,
+} from "./fixtures";
 import { signIn } from "./sign-in";
 
 // O que vale para toda tela: diz que está carregando, abre, cabe no aparelho e não dá erro.
@@ -20,9 +29,9 @@ const OUTSIDE = ROUTES.filter((route) => !route.startsWith("/painel"));
 const FOR_THE_WHOLE_TEAM = ["/painel", "/painel/agenda"];
 
 /** Os endereços, com um cadastro de verdade no lugar de cada trecho variável. */
-async function fillIn(routes: string[]): Promise<string[]> {
+async function fillIn(routes: string[], slug = SLUG): Promise<string[]> {
   const ids = await withDatabase(async (prisma): Promise<Record<string, { id: string }>> => {
-    const where = { tenant: { slug: SLUG } };
+    const where = { tenant: { slug } };
     return {
       "/painel/servicos/[id]": await prisma.service.findFirstOrThrow({ where }),
       "/painel/profissionais/[id]": await prisma.professional.findFirstOrThrow({ where }),
@@ -30,7 +39,7 @@ async function fillIn(routes: string[]): Promise<string[]> {
     };
   });
   return routes.map((route) => {
-    const path = route.replace("[slug]", SLUG).replace("[id]", ids[route]?.id ?? "[id]");
+    const path = route.replace("[slug]", slug).replace("[id]", ids[route]?.id ?? "[id]");
     if (path.includes("[")) throw new Error(`Diga aqui que cadastro abrir em ${route}.`);
     return path;
   });
@@ -50,10 +59,17 @@ async function expectToFit(page: Page, path: string): Promise<void> {
   await expect(title).toBeVisible();
   await expect(page.getByText(/^Carregando/)).toHaveCount(0);
   await expect.soft(title, path).not.toHaveText(/^Não (encontramos|foi possível)/);
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  await expectNoSideScroll(page, path);
+}
+
+/** Nem a página nem o diálogo aberto sobre ela rolam de lado. */
+async function expectNoSideScroll(page: Page, what: string): Promise<void> {
+  const overflow = await page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll("dialog[open]")].map(
+      ({ scrollWidth, clientWidth }) => scrollWidth - clientWidth,
+    ),
   );
-  expect.soft(overflow, `${path} rola de lado`).toBeLessThanOrEqual(0);
+  expect.soft(Math.max(...overflow), `${what} rola de lado`).toBeLessThanOrEqual(0);
 }
 
 test("todas as páginas do painel abrem, cabem na tela e avisam que estão carregando", async ({
@@ -79,6 +95,43 @@ test("as páginas de fora do painel também", async ({ page }) => {
     await expectToFit(page, path);
     expect.soft(takeErrors(), `${path} deu erro no navegador`).toEqual([]);
   }
+});
+
+test("nomes compridos, até sem espaço para quebrar, também cabem", async ({ page }) => {
+  test.slow();
+  const takeErrors = watchErrors(page);
+  const { slug, owner, conversationId } = await createWordyBusiness();
+  await signIn(page, owner);
+  await expect(page).toHaveURL("/painel");
+  const others = [
+    "/painel/agenda?visao=semana",
+    `/painel/atendimentos?conversa=${conversationId}`,
+    ...(await fillIn(
+      OUTSIDE.filter((route) => route.includes("[slug]")),
+      slug,
+    )),
+  ];
+  for (const path of [...(await fillIn(PANEL, slug)), ...others]) {
+    await expectToFit(page, path);
+    expect.soft(takeErrors(), `${path} deu erro no navegador`).toEqual([]);
+  }
+
+  // E o que só aparece depois de um toque.
+  const dialog = page.getByRole("dialog");
+  await page.goto("/painel");
+  await page.getByRole("button", { name: LONG_WORD }).click();
+  await expect(dialog.getByRole("button", { name: "Remarcar" })).toBeVisible();
+  await expectNoSideScroll(page, "Agendamento aberto");
+  await dialog.getByRole("button", { name: "Fechar" }).click();
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  await expect(dialog.getByLabel("Serviço")).toBeVisible();
+  await expectNoSideScroll(page, "Marcar horário");
+
+  await page.goto(`/agendar/${slug}`);
+  await page.getByRole("button", { name: /^Barba/ }).click();
+  await page.getByRole("button", { name: /^Nina/ }).click();
+  await expect(page.getByRole("heading", { name: "Que dia e que hora?" })).toBeVisible();
+  await expectNoSideScroll(page, "Ficha preenchida");
 });
 
 test("para quem só atende, página de administração não existe", async ({ page }) => {
@@ -112,3 +165,70 @@ test("negócio que está começando: cada tela vazia diz o que falta", async ({ 
     await expect.soft(page.getByText(text), path).toBeVisible();
   }
 });
+
+/** Nada na tela pode contar com espaço para quebrar a linha: e-mail e link, por exemplo, não têm. */
+const LONG_WORD = "Otorrinolaringologista".repeat(3);
+const LONG_EMAIL = `${LONG_WORD.toLowerCase()}@${randomUUID()}.agendaia.test`;
+
+/** Um negócio em que tudo o que se digita foi digitado no tamanho máximo, e sem espaços. */
+async function createWordyBusiness() {
+  const business = await createBookableBusiness({
+    name: LONG_WORD,
+    team: [`Rita${LONG_WORD}`, `Nina${LONG_WORD}`],
+    services: [`Barba${LONG_WORD}`],
+  });
+  const { tenantId, professionalIds } = business;
+  const today = localDate(new Date(), TIMEZONE);
+  const at = (hour: number) => instantAt(today, hour * 60, TIMEZONE);
+  await bookFor(business, { startsAt: at(10), customer: LONG_WORD });
+  const link = `https://exemplo.test/${LONG_WORD.repeat(3)}`;
+  const conversationId = await callTeam(business, {
+    customer: LONG_EMAIL,
+    text: link,
+    draft: link,
+  });
+  await withDatabase(async (prisma) => {
+    await prisma.tenant.update({
+      where: { id: tenantId },
+      data: { address: LONG_WORD.repeat(3), paymentMethods: LONG_WORD.repeat(3) },
+    });
+    await prisma.service.updateMany({ where: { tenantId }, data: { description: link } });
+    await prisma.timeBlock.createMany({
+      data: professionalIds.map((professionalId) => ({
+        ...{ tenantId, professionalId, startsAt: at(14), endsAt: at(15), reason: link },
+      })),
+    });
+    await prisma.professionalBreak.createMany({
+      data: professionalIds.map((professionalId) => ({
+        ...{ tenantId, professionalId, weekday: 1, startMinute: 720, endMinute: 780 },
+        label: LONG_WORD.slice(0, 60),
+      })),
+    });
+    await prisma.businessClosure.create({
+      data: { tenantId, date: new Date("2099-12-25"), kind: "holiday", name: LONG_WORD },
+    });
+    await prisma.readyAnswer.create({
+      data: { tenantId, title: LONG_WORD, keywords: [LONG_WORD.toLowerCase()], answer: link },
+    });
+    await prisma.memberInvite.create({
+      data: { tenantId, email: LONG_EMAIL, role: "admin", expiresAt: at(24 * 3) },
+    });
+    await prisma.user.create({
+      data: {
+        ...{ email: `x${LONG_EMAIL}`, name: LONG_WORD, passwordHash: "-" },
+        memberships: { create: { tenantId, role: "admin" } },
+      },
+    });
+    const { id: appointmentId } = await prisma.appointment.findFirstOrThrow({
+      where: { tenantId },
+    });
+    await prisma.outboxEvent.create({
+      data: {
+        ...{ tenantId, type: "appointment.changed", dedupeKey: randomUUID(), status: "dead" },
+        payload: { appointmentId, change: "cancelled" },
+        lastError: "meta_131026",
+      },
+    });
+  });
+  return { ...business, conversationId };
+}

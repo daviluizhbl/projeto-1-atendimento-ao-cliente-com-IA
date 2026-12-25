@@ -4,12 +4,16 @@ import { NoticeProvider } from "@/components/notices";
 import { TopBar } from "@/components/top-bar";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PhoneLink } from "./phone-link";
+import { RefreshWhenOld } from "./refresh-when-old";
 import type { PublicProfile } from "./setup";
 
 const WIDTH = "max-w-4xl";
 
 interface PublicFrameProps<Href extends string> {
+  slug: string;
   business: PublicProfile;
+  /** Por quanto tempo o que está na página ainda vale. */
+  freshForMs: number;
   /** A outra página do link. */
   link: { href: Route<Href>; text: string };
   children: React.ReactNode;
@@ -17,7 +21,9 @@ interface PublicFrameProps<Href extends string> {
 
 /** A página é do negócio: o nome dele no topo, e o que o cliente mais pergunta no rodapé. */
 export function PublicFrame<Href extends string>({
+  slug,
   business,
+  freshForMs,
   link,
   children,
 }: PublicFrameProps<Href>) {
@@ -30,6 +36,7 @@ export function PublicFrame<Href extends string>({
 
   return (
     <NoticeProvider>
+      <RefreshWhenOld key={freshForMs} {...{ slug, freshForMs }} />
       <div className="flex min-h-dvh flex-col">
         <TopBar className={WIDTH}>
           <p className="min-w-0 flex-1 py-3 text-xl font-bold text-balance wrap-anywhere">{name}</p>

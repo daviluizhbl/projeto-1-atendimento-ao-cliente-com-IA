@@ -19,6 +19,13 @@ export interface PublicService {
   professionals: { id: string; name: string }[];
 }
 
+/** Um horário que quem está na página já tem. */
+export interface UpcomingSlot {
+  startsAt: Date;
+  serviceId: string;
+  professionalId: string;
+}
+
 /** O que as páginas do link precisam saber. */
 export interface PublicSetup {
   slug: string;

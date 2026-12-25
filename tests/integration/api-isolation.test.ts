@@ -566,7 +566,10 @@ describe("quem confirmou o telefone em um negócio, com os IDs de outro", () => 
         }),
     ],
     ["sair da espera de lá", () => asVisitor(leaveByVisitor, "DELETE", theirs.entry.id)],
-    ["aceitar a oferta de lá", () => asVisitor(accept, "POST", theirs.offer.id)],
+    [
+      "aceitar a oferta de lá",
+      () => asVisitor(accept, "POST", theirs.offer.id, { body: { expectedPriceCents: 0 } }),
+    ],
     ["recusar a oferta de lá", () => asVisitor(decline, "POST", theirs.offer.id)],
   ])("não consegue %s: 404, e nada muda lá", async (_, attempt) => {
     const before = await snapshot(theirs.tenantId);

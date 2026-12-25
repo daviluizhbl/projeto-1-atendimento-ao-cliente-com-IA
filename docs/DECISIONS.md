@@ -238,6 +238,7 @@ Marcar, remarcar, bloquear, entrar na espera e aceitar oferta. Sem o cabeçalho,
 
 **Por quê:** no celular a resposta se perde e a pessoa toca de novo; sem a chave, seriam dois horários. É obrigatória para que uma tela nova não possa esquecê-la.
 **Como:** vale por operação e por pessoa, durante 24 horas. No link, a pessoa é o telefone, não a visita: quem precisou confirmá-lo de novo no meio do pedido não marca duas vezes. Repetir com os mesmos dados devolve o que já foi criado; com outros dados, 422. A chave é gravada na transação do pedido: se ele falhar, ela não fica gasta.
+**Quem pede de novo o horário que já é seu recebe o mesmo,** no link e na conversa, até com outra chave. É o caso de quem perdeu a resposta e corrigiu o nome antes de repetir: "ocupado", por ela mesma, a faria marcar outro. Só vale com o mesmo profissional: na mesma hora, com outro, é para mais alguém. Se ela recomeça e escolhe outra hora, o resumo diz o que já está marcado.
 
 ### 38. Lista de espera: cada horário a uma pessoa por vez, por ordem de chegada
 
@@ -259,6 +260,7 @@ Na página pública, seis dígitos mandados pelo canal do negócio abrem uma vis
 **Por quê:** sem provar que o telefone é seu, qualquer um cancelaria o horário dos outros. E ninguém cria senha para cortar o cabelo.
 **Fora do outbox:** a pessoa está na tela esperando, e o código ficaria gravado no banco.
 **Contra adivinhação:** cinco palpites por código e cinco códigos por hora dão, no máximo, 25 chances em um milhão por hora.
+**Um código, uma visita.** Só o mesmo pedido, repetido com a mesma chave, abre de novo a que ele tinha aberto: a resposta se perde, e o código certo não pode passar por errado.
 **Nada revela quem é cliente:** a resposta é igual para telefone conhecido e desconhecido, e o nome do cadastro não aparece, porque um número pode ter mudado de dono.
 **Um telefone não toma a agenda:** com dez horários futuros, o próximo é com a equipe.
 **Custo aceito:** alguém pode gastar os cinco códigos por hora do telefone de outra pessoa, que nesse tempo só marca pelo estabelecimento. E um negócio sem canal de mensagem ligado mostra os horários, mas não marca pelo link.
@@ -400,11 +402,12 @@ Concluído vira falta, e falta vira concluído. Se a falta tinha liberado o hor�
 
 ### 58. As telas perguntam de tempos em tempos se algo mudou
 
-O aviso de que o robô chamou a equipe, a cada 15 segundos, inclusive com a aba escondida. A conversa aberta, a cada 5; a lista de conversas, a cada 10; o dia e a agenda, a cada 30.
+O aviso de que o robô chamou a equipe, a cada 15 segundos, inclusive com a aba escondida. A conversa aberta, a cada 5; a lista de conversas, a cada 10; o dia, a agenda e a ficha do cliente, a cada 30.
 
 **Por quê:** não exige nada novo no servidor, aguenta internet ruim e continua igual sem Redis e sem worker.
 **Descartado:** WebSocket e SSE. Uma conexão presa por aba pede infraestrutura própria para ganhar poucos segundos.
 **Quando o servidor recusa porque algo mudou (409),** a tela se atualiza junto com o recado.
+**A página pública não pergunta.** Ela sabe até quando vale, e se atualiza quando o dia vira ou quando a confirmação do celular vence. O que era da pessoa sai da tela sozinho.
 **Custo aceito:** o aviso pode atrasar 15 segundos, ou mais se o navegador puser a aba escondida para dormir. Não há som nem notificação do aparelho.
 
 ### 59. Quem espera pela equipe aparece por prioridade
@@ -418,7 +421,8 @@ Primeiro as de prioridade alta e, entre iguais, quem espera há mais tempo. As o
 Completa a decisão 40. Se o preço mudou, nada é marcado, e o resumo volta com o novo. Quem escolhe "tanto faz" também vê no resumo o nome de quem vai atender, e é com essa pessoa que marca.
 
 **Por quê:** o "sim" vale para o que estava na tela, como na conversa (decisão 42).
-**"Não é você?"** encerra a visita no servidor e tira da aba o que a pessoa escolheu e digitou. O navegador guarda escondidas as últimas páginas, e o próximo a usar o aparelho as veria.
+**Aceitar uma oferta pelo link** segue a mesma regra, para quando houver tela.
+**"Não é você?"** encerra a visita no servidor e tira da aba o que é da pessoa: celular, nome e horários. O navegador guarda escondidas as últimas páginas, e o próximo a usar o aparelho as veria. Antes de marcar, o serviço e a hora escolhidos ficam: são de quem está com o aparelho agora. O nome digitado só volta para o celular com que foi digitado.
 
 ### 61. Diálogo e lista de escolha são os do navegador
 

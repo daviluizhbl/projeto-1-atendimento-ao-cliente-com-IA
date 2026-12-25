@@ -4,6 +4,9 @@ import { useRouter } from "next/navigation";
 import type { Failure } from "@/components/api/call-api";
 import { useRequest } from "@/components/api/use-request";
 
+/** Recomeça do zero: as páginas que a aba guarda têm o nome e as escolhas de quem estava antes. */
+export const startOver = (): void => window.location.reload();
+
 /** "Não é você?": encerra a visita. `onDone` tira da tela o que era de quem estava antes. */
 export function useLeave(slug: string, onDone: () => void) {
   const { send, problem } = useRequest();

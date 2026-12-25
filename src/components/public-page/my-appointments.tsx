@@ -15,7 +15,7 @@ import { DayTimePicker } from "./day-time-picker";
 import { PhoneCheck } from "./phone-check";
 import { PhoneLink } from "./phone-link";
 import type { PublicSetup } from "./setup";
-import { useLeave, useVisitCheck } from "./visit";
+import { startOver, useLeave, useVisitCheck } from "./visit";
 
 export interface MyAppointment {
   id: string;
@@ -37,8 +37,7 @@ export function MyAppointments({
   ...setup
 }: PublicSetup & { appointments: MyAppointment[] }) {
   const { slug, business, visitorPhone } = setup;
-  // Recarrega: a página de marcar, que a aba guarda, pode ter o nome e as escolhas da pessoa.
-  const { leave, problem } = useLeave(slug, () => window.location.reload());
+  const { leave, problem } = useLeave(slug, startOver);
   const [open, setOpen] = useState<{ id: string; action: Action } | null>(null);
   const chosen = appointments.find(({ id }) => id === open?.id);
   const close = () => setOpen(null);
@@ -186,6 +185,7 @@ function MoveDialog({ appointment, setup, onClose }: ActionDialogProps) {
           </p>
         )}
         <DayTimePicker
+          key={today}
           openingsUrl={(span) => `${url}/openings?${new URLSearchParams(span)}`}
           timezone={timezone}
           today={today}

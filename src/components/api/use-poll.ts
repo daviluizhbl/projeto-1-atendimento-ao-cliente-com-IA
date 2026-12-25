@@ -6,10 +6,7 @@ const CHECK_MS = 1_000;
 
 interface PollOptions {
   everyMs: number;
-  /**
-   * Continua com a aba escondida ou um diálogo na frente, para o que precisa chamar a pessoa de
-   * volta.
-   */
+  /** Continua com a aba escondida ou um diálogo na frente: para o que não espera a pessoa voltar. */
   inBackground?: boolean;
 }
 

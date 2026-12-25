@@ -3,8 +3,14 @@ import { Suspense } from "react";
 import { PublicFrame, PublicSkeleton } from "@/components/public-page/frame";
 import { MyAppointments } from "@/components/public-page/my-appointments";
 import { localDate } from "@/lib/time";
-import { listUpcomingAppointments } from "@/server/modules/scheduling/appointments";
-import { businessOf, catalogFor, visitorOf, type SlugParams } from "../visit";
+import {
+  businessOf,
+  catalogFor,
+  freshForMs,
+  upcomingOf,
+  visitorOf,
+  type SlugParams,
+} from "../visit";
 
 export const metadata: Metadata = { title: { absolute: "Seus horários" }, robots: "noindex" };
 
@@ -23,16 +29,16 @@ async function Upcoming({ params }: { params: SlugParams }) {
   const business = await businessOf(params, "/horarios");
   const { services, canConfirmPhone, business: profile } = await catalogFor(business);
   const visitor = await visitorOf(business);
-  const appointments = visitor?.customerId
-    ? await listUpcomingAppointments(business.tenantId, visitor.customerId)
-    : [];
+  const appointments = await upcomingOf(business, visitor);
   const now = new Date();
   const hasNotice = (startsAt: Date, minutes: number) =>
     startsAt.getTime() - now.getTime() >= minutes * 60_000;
 
   return (
     <PublicFrame
+      slug={business.slug}
       business={profile}
+      freshForMs={freshForMs(profile.timezone, visitor, now)}
       link={{ href: `/agendar/${business.slug}`, text: "Marcar horário" }}
     >
       <MyAppointments

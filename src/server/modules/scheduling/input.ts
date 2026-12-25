@@ -92,13 +92,18 @@ export const staffWaitBody = z
 /** Na página pública, a pessoa sempre diz o nome. */
 const ownName = text(120, "Informe seu nome.");
 
+/** O preço do resumo a que a pessoa disse sim. */
+const priceSeen = {
+  expectedPriceCents: z.int("Informe o preço mostrado.").min(0, "Informe o preço mostrado."),
+};
+
 /** Na página pública, o telefone é o que a pessoa confirmou: não vem no pedido. */
 export const customerBookingBody = z.strictObject({
   ...slotFields,
+  ...priceSeen,
   customerName: ownName,
-  /** O preço do resumo a que a pessoa disse sim. */
-  expectedPriceCents: z.int("Informe o preço mostrado.").min(0, "Informe o preço mostrado."),
 });
+export const customerAcceptBody = z.strictObject(priceSeen);
 export const customerWaitBody = z.strictObject({ ...waitFields, customerName: ownName });
 
 export const rescheduleBody = z.strictObject({

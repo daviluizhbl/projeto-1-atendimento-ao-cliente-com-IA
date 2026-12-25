@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 import { AgendaActions } from "@/components/agenda/agenda-actions";
+import { RefreshEvery } from "@/components/api/refresh-every";
 import { inboxLink } from "@/components/inbox/inbox-place";
 import { CustomerForm } from "@/components/customers/customer-form";
 import { CustomerNotices } from "@/components/customers/customer-notices";
@@ -37,6 +38,7 @@ async function Customer({ params }: { params: IdParams }) {
 
   return (
     <AgendaActions setup={setup}>
+      <RefreshEvery seconds={30} />
       <PanelPage
         title={name ?? "Cliente sem nome"}
         lead={`No cadastro desde ${formatDate(localDate(createdAt, timezone), "short")}.`}

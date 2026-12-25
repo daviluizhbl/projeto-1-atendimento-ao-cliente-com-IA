@@ -155,6 +155,7 @@ Painel, página pública e conversa usam o mesmo caminho (`scheduling/book.ts`),
 
 A [constraint do banco](DATA_MODEL.md#a-constraint-que-impede-conflito) continua por baixo. Um caminho novo que esqueça a trava ainda não grava dois atendimentos no mesmo horário.
 
+- **Quem pede de novo o horário que já é seu,** com o mesmo profissional, recebe o mesmo agendamento, no link e na conversa, até com outra chave ([decisão 37](DECISIONS.md#37-idempotency-key-obrigatória-em-tudo-o-que-cria)).
 - **Remarcar** segue os mesmos passos com o horário antigo já liberado dentro da transação: dá para empurrar em 15 minutos um atendimento de uma hora. Se o novo não couber, o antigo continua valendo.
 - **Cancelar e remarcar têm prazo** para o cliente (`tenant_settings`, duas horas por padrão). A equipe não tem.
 - **Tudo o que muda quando dá para atender** também trava a agenda e, se puder ter aberto horário, avisa a lista de espera: bloqueio, turno, funcionamento, dia fechado, fuso, regras, serviço e quem o executa (`scheduling/working-time.ts`). O que já estava marcado continua de pé: a resposta lista os atingidos em `affected`, e a equipe resolve um por um na própria tela (`agenda/affected-list.tsx`).
@@ -343,7 +344,7 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `DELETE /visit` | "Não é você?": encerra a visita |
 | `GET` e `POST /appointments`, `GET /appointments/{id}/openings`, `POST /appointments/{id}/reschedule` e `/cancel` | Os próprios horários. Marcar leva o preço que a pessoa viu |
 | `GET` e `POST /waitlist`, `DELETE /waitlist/{id}` | A própria espera |
-| `POST /waitlist/offers/{id}/accept` e `/decline` | Responde a uma oferta |
+| `POST /waitlist/offers/{id}/accept` e `/decline` | Responde a uma oferta. Aceitar também leva o preço |
 
 **Caixa de entrada** (`/api/conversations`), só para dono e administração.
 
@@ -359,12 +360,12 @@ Responder, devolver e encerrar levam `lastReceivedId`, a última mensagem que a 
 
 **WhatsApp** (`/api/webhooks/whatsapp`), só para a Meta: `GET` confirma o endereço, e `POST` recebe os avisos, com assinatura. Sem uma no formato certo, o corpo nem é lido. O que não é de ninguém (número desconhecido ou desligado, negócio suspenso) também recebe 200, para a Meta não insistir. Se algo não pôde ser guardado, a resposta é 500, e ela repete o aviso inteiro por até sete dias: o que já tinha entrado não entra de novo.
 
-Marcar, remarcar, bloquear, entrar na espera, aceitar oferta, responder a um cliente, convidar e criar serviço, profissional, dia fechado ou resposta pronta exigem o cabeçalho `Idempotency-Key`: quem chama gera uma chave por intenção e a repete se precisar tentar de novo. Ela vale 24 horas e, no link, acompanha o telefone: confirmar de novo no meio do pedido não o repete. As outras ações não precisam: repetidas, não mudam mais nada. Algumas respondem como na primeira vez; recusar uma oferta já respondida dá 409, e remover um bloqueio que não existe mais, 404.
+Marcar, remarcar, bloquear, entrar na espera, aceitar oferta, confirmar o código do celular, responder a um cliente, convidar e criar serviço, profissional, dia fechado ou resposta pronta exigem o cabeçalho `Idempotency-Key`: quem chama gera uma chave por intenção e a repete se precisar tentar de novo. Ela vale 24 horas e, no link, acompanha o telefone: confirmar de novo no meio do pedido não o repete. As outras ações não precisam: repetidas, não mudam mais nada. Algumas respondem como na primeira vez; recusar uma oferta já respondida dá 409, e remover um bloqueio que não existe mais, 404.
 
 ### Quem é o cliente na página pública
 
 - Um código de seis dígitos chega ao telefone, vale 10 minutos e aceita cinco palpites. O banco guarda só o hash, e o código não passa pelo outbox.
-- Acertar abre uma visita de uma hora, em cookie `HttpOnly` próprio de cada negócio. O banco guarda só o SHA-256 dele.
+- Acertar abre uma visita de uma hora, em cookie `HttpOnly` próprio de cada negócio. O banco guarda só o SHA-256 dele. O código vale uma vez; o mesmo pedido, repetido, abre a mesma visita.
 - A visita dá acesso ao que é daquele telefone naquele negócio. O que é de outra pessoa responde 404, como se não existisse.
 
 ### Limites

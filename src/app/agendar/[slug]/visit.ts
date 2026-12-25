@@ -3,6 +3,7 @@ import { io } from "next/cache";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
+import { localDayRange } from "@/lib/time";
 import { describeCatalog } from "@/server/modules/catalog/public-catalog";
 import { listChannels } from "@/server/modules/messaging/channels";
 import {
@@ -10,6 +11,7 @@ import {
   type PublicBusiness,
 } from "@/server/modules/public-page/public-business";
 import { findVisitor, type Visitor } from "@/server/modules/public-page/visitor";
+import { listUpcomingAppointments } from "@/server/modules/scheduling/appointments";
 
 export type SlugParams = Promise<{ slug: string }>;
 
@@ -45,3 +47,14 @@ export async function catalogFor({ tenantId }: PublicBusiness) {
 /** Quem já confirmou o telefone neste aparelho. */
 export const visitorOf = async (business: PublicBusiness): Promise<Visitor | null> =>
   findVisitor(business, await headers());
+
+/** O que essa pessoa tem marcado daqui para a frente. */
+export const upcomingOf = async ({ tenantId }: PublicBusiness, visitor: Visitor | null) =>
+  visitor?.customerId ? listUpcomingAppointments(tenantId, visitor.customerId) : [];
+
+/** Até quando a página diz a verdade: o dia vira, e a visita vence. */
+export function freshForMs(timezone: string, visitor: Visitor | null, now: Date): number {
+  const { end: midnight } = localDayRange(now, timezone);
+  const until = Math.min(midnight.getTime(), visitor?.endsAt.getTime() ?? Infinity);
+  return until - now.getTime();
+}

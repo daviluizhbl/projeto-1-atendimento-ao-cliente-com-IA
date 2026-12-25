@@ -20,7 +20,7 @@ interface DayAgendaProps {
 // Compartilhados com o esqueleto: a agenda chega sem nada pular de lugar.
 const ROW =
   "grid grid-cols-[3.75rem_minmax(0,1fr)_auto] items-baseline gap-x-3 border-t py-2 lg:gap-x-5 lg:py-2.5";
-const COLUMNS = "grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_17rem]";
+const COLUMNS = "grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_17rem]";
 
 export function DayAgenda({ scope, today, timezone, items, professionals }: DayAgendaProps) {
   return (

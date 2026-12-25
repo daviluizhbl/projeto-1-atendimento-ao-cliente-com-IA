@@ -1,57 +1,24 @@
-import { randomInt } from "node:crypto";
-import { expect, test as base, type Page } from "@playwright/test";
-import { instantAt } from "@/lib/time";
+import { expect, type Page } from "@playwright/test";
+import { bookFor, createBookableBusiness, withDatabase } from "./fixtures";
+import { loseAnswer } from "./network";
 import {
-  bookFor,
-  createBookableBusiness,
-  DAY,
-  knowCode,
-  TIMEZONE,
-  withDatabase,
-  type BookableBusiness,
-} from "./fixtures";
-import { loseAnswer, newAddress } from "./network";
+  askCode,
+  at,
+  confirm,
+  confirmPhone,
+  dayButton,
+  done,
+  expireVisits,
+  line,
+  openPage,
+  question,
+  reachSummary,
+  shown,
+  test,
+  time,
+} from "./visitor";
 
 // O cliente final, do link ao horário marcado, sem cadastro e sem falar com ninguém.
-
-const test = base.extend({ extraHTTPHeaders: async ({}, provide) => provide(newAddress()) });
-
-const CODE = "123456";
-const at = (hour: number) => instantAt(DAY, hour * 60, TIMEZONE);
-const question = (page: Page, name: string) => page.getByRole("heading", { name });
-const dayButton = (page: Page) =>
-  page.getByRole("group", { name: "Dia", exact: true }).getByRole("button").nth(2);
-const time = (page: Page, clock: string) => page.getByRole("button", { name: clock, exact: true });
-/** O valor de uma linha da ficha. */
-const line = (page: Page, label: string) =>
-  page.locator("dl > div").filter({ hasText: label }).locator("dd").first();
-
-/** Pede o código e o digita, como quem o recebeu no WhatsApp. */
-async function confirmPhone(page: Page): Promise<string> {
-  const phone = `119${randomInt(60_000_000, 99_999_999)}`;
-  await page.getByRole("textbox", { name: "Celular com DDD" }).fill(phone);
-  const sent = page.waitForResponse((response) => response.url().endsWith("/verifications"));
-  await page.getByRole("button", { name: "Receber código" }).click();
-  await knowCode((await (await sent).json()).id, CODE);
-  await page.getByRole("textbox", { name: "Código" }).fill(CODE);
-  await page.getByRole("button", { name: "Confirmar" }).click();
-  return `(11) 9${phone.slice(3, 7)}-${phone.slice(7)}`;
-}
-
-/** Com um serviço e uma profissional só, a primeira pergunta já é o dia. */
-async function openPage(page: Page, { slug }: BookableBusiness): Promise<void> {
-  await page.goto(`/agendar/${slug}`);
-  await expect(question(page, "Que dia e que hora?")).toBeVisible();
-}
-
-async function reachSummary(page: Page, clock: string): Promise<string> {
-  await dayButton(page).click();
-  await time(page, clock).click();
-  await expect(question(page, "Confirme seu celular")).toBeVisible();
-  const phone = await confirmPhone(page);
-  await expect(question(page, "Tudo certo?")).toBeVisible();
-  return phone;
-}
 
 test("do link à confirmação: escolhe, vê o resumo, marca, muda e cancela", async ({ page }) => {
   const business = await createBookableBusiness({ team: ["Rita", "Nina"], services: ["Barba"] });
@@ -74,14 +41,13 @@ test("do link à confirmação: escolhe, vê o resumo, marca, muda e cancela", a
   const host = await line(page, "Com quem").textContent();
   await expect(line(page, "Dia e hora")).toHaveText(/, às 10:00$/);
   await expect(line(page, "Preço")).toHaveText("R$ 50,00");
-  await expect(line(page, "Celular")).toHaveText(phone);
+  await expect(line(page, "Celular")).toHaveText(shown(phone));
 
-  const confirm = page.getByRole("button", { name: "Marcar horário" });
-  await confirm.click();
+  await confirm(page).click();
   await expect(page.getByLabel("Seu nome")).toHaveAccessibleDescription("Informe seu nome.");
   await page.getByLabel("Seu nome").fill("Bia Prado");
-  await confirm.click();
-  await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeFocused();
+  await confirm(page).click();
+  await expect(done(page)).toBeFocused();
   await expect(line(page, "Com quem")).toHaveText(host ?? "");
 
   await page.getByRole("link", { name: "Ver seus horários" }).click();
@@ -109,7 +75,7 @@ test("alguém marcou primeiro: volta para os horários e diz por quê", async ({
   await page.getByLabel("Seu nome").fill("Caio");
 
   await bookFor(business, { startsAt: at(10), customer: "Quem chegou antes" });
-  await page.getByRole("button", { name: "Marcar horário" }).click();
+  await confirm(page).click();
   await expect(question(page, "Que dia e que hora?")).toBeFocused();
   await expect(page.getByRole("alert").filter({ hasText: "não está disponível" })).toBeVisible();
   await expect(time(page, "10:30")).toBeVisible();
@@ -117,25 +83,96 @@ test("alguém marcou primeiro: volta para os horários e diz por quê", async ({
 
   await time(page, "10:30").click();
   await expect(page.getByLabel("Seu nome")).toHaveValue("Caio");
-  await page.getByRole("button", { name: "Marcar horário" }).click();
-  await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeVisible();
+  await confirm(page).click();
+  await expect(done(page)).toBeVisible();
 });
 
-test("a resposta se perdeu no caminho: tentar de novo não marca duas vezes", async ({ page }) => {
-  const business = await createBookableBusiness();
-  await openPage(page, business);
-  await reachSummary(page, "14:00");
-  await page.getByLabel("Seu nome").fill("Eva");
+test.describe("a resposta do pedido se perdeu no caminho", () => {
+  /** Marca às 14h, e a internet cai antes de a página saber que deu certo. */
+  async function bookBlindly(page: Page) {
+    const business = await createBookableBusiness();
+    await openPage(page, business);
+    const phone = await reachSummary(page, "14:00");
+    await page.getByLabel("Seu nome").fill("Eva");
+    await loseAnswer(page, "**/appointments");
+    await confirm(page).click();
+    await expect(page.getByText(/^Não conseguimos conectar\./)).toBeVisible();
+    const { tenantId } = business;
+    const booked = () =>
+      withDatabase((prisma) => prisma.appointment.count({ where: { tenantId } }));
+    expect(await booked()).toBe(1);
+    return { business, phone, booked };
+  }
+  const alreadyBooked = (page: Page) =>
+    page.getByText(/^Você já tem um horário marcado aqui: .*, às 14:00\. Este será mais um\./);
 
-  await loseAnswer(page, "**/appointments");
-  const confirm = page.getByRole("button", { name: "Marcar horário" });
-  await confirm.click();
+  test("tentar de novo não marca duas vezes", async ({ page }) => {
+    const { booked } = await bookBlindly(page);
+    await confirm(page).click();
+    await expect(done(page)).toBeVisible();
+    expect(await booked()).toBe(1);
+  });
+
+  test("nem corrigindo o nome antes de tentar de novo", async ({ page }) => {
+    const { booked } = await bookBlindly(page);
+    await page.getByLabel("Seu nome").fill("Eva Lima");
+    await confirm(page).click();
+    await expect(done(page)).toBeVisible();
+    await expect(line(page, "Dia e hora")).toHaveText(/, às 14:00$/);
+    expect(await booked()).toBe(1);
+  });
+
+  test("nem com a visita vencida entre uma tentativa e outra", async ({ page }) => {
+    const { business, phone, booked } = await bookBlindly(page);
+    await expireVisits(business);
+    await confirm(page).click();
+    await expect(question(page, "Confirme seu celular")).toBeVisible();
+    await confirmPhone(page, phone);
+    await expect(page.getByLabel("Seu nome")).toHaveValue("Eva");
+    await confirm(page).click();
+    await expect(done(page)).toBeVisible();
+    await expect(line(page, "Dia e hora")).toHaveText(/, às 14:00$/);
+    expect(await booked()).toBe(1);
+  });
+
+  test("quem recomeça e escolhe outra hora lê que já tem uma", async ({ page }) => {
+    await bookBlindly(page);
+    await page.reload();
+    await dayButton(page).click();
+    await expect(time(page, "14:30")).toBeVisible();
+    await expect(time(page, "14:00")).toHaveCount(0);
+    await time(page, "14:30").click();
+    await expect(question(page, "Tudo certo?")).toBeVisible();
+    await expect(alreadyBooked(page)).toBeVisible();
+    await page.getByRole("main").getByRole("link", { name: "Ver seus horários" }).click();
+    await expect(page.getByRole("button", { name: /^Cancelar: .*, às 14:00$/ })).toBeVisible();
+  });
+
+  test("e quem troca a hora sem recarregar também", async ({ page }) => {
+    const { booked } = await bookBlindly(page);
+    await page.getByRole("button", { name: "Trocar dia e hora" }).click();
+    await time(page, "14:30").click();
+    await expect(alreadyBooked(page)).toBeVisible();
+    // É um recado, e não uma trava: quem quer os dois marca.
+    await confirm(page).click();
+    await expect(done(page)).toBeVisible();
+    expect(await booked()).toBe(2);
+  });
+});
+
+test("a resposta do código se perdeu: tentar de novo não diz que ele está errado", async ({
+  page,
+}) => {
+  await openPage(page, await createBookableBusiness());
+  await dayButton(page).click();
+  await time(page, "10:00").click();
+  await askCode(page);
+  await loseAnswer(page, "**/confirm");
+  const check = page.getByRole("button", { name: "Confirmar" });
+  await check.click();
   await expect(page.getByText(/^Não conseguimos conectar\./)).toBeVisible();
-  await confirm.click();
-  await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeVisible();
-  const { tenantId } = business;
-  const booked = await withDatabase((prisma) => prisma.appointment.count({ where: { tenantId } }));
-  expect(booked).toBe(1);
+  await check.click();
+  await expect(question(page, "Tudo certo?")).toBeVisible();
 });
 
 test("a visita venceu antes do botão: confirma o celular de novo e não perde o que escolheu", async ({
@@ -143,26 +180,19 @@ test("a visita venceu antes do botão: confirma o celular de novo e não perde o
 }) => {
   const business = await createBookableBusiness();
   await openPage(page, business);
-  await reachSummary(page, "14:00");
+  const phone = await reachSummary(page, "14:00");
   await page.getByLabel("Seu nome").fill("Eva");
 
-  const { tenantId } = business;
-  await withDatabase((prisma) =>
-    prisma.phoneVerification.updateMany({
-      where: { tenantId },
-      data: { sessionExpiresAt: new Date() },
-    }),
-  );
-  const confirm = page.getByRole("button", { name: "Marcar horário" });
-  await confirm.click();
+  await expireVisits(business);
+  await confirm(page).click();
   await expect(question(page, "Confirme seu celular")).toBeVisible();
   await expect(page.getByText("Confirme de novo para marcar.")).toBeVisible();
   await expect(line(page, "Dia e hora")).toHaveText(/, às 14:00$/);
 
-  await confirmPhone(page);
+  await confirmPhone(page, phone);
   await expect(page.getByLabel("Seu nome")).toHaveValue("Eva");
-  await confirm.click();
-  await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeVisible();
+  await confirm(page).click();
+  await expect(done(page)).toBeVisible();
 });
 
 test("o preço mudou no meio do caminho: nada é marcado sem a pessoa ver o novo", async ({
@@ -177,7 +207,7 @@ test("o preço mudou no meio do caminho: nada é marcado sem a pessoa ver o novo
   await withDatabase((prisma) =>
     prisma.service.update({ where: { id }, data: { priceCents: 65_00 } }),
   );
-  await page.getByRole("button", { name: "Marcar horário" }).click();
+  await confirm(page).click();
   await expect(
     page.getByText("O preço deste serviço mudou. Confira antes de marcar."),
   ).toBeVisible();
@@ -185,39 +215,10 @@ test("o preço mudou no meio do caminho: nada é marcado sem a pessoa ver o novo
   const booked = () => withDatabase((prisma) => prisma.appointment.count({ where: { tenantId } }));
   expect(await booked()).toBe(0);
 
-  await page.getByRole("button", { name: "Marcar horário" }).click();
-  await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeVisible();
+  await confirm(page).click();
+  await expect(done(page)).toBeVisible();
   await expect(line(page, "Preço")).toHaveText("R$ 65,00");
   expect(await booked()).toBe(1);
-});
-
-test("'Não é você?' encerra a visita: quem pega o aparelho depois começa do zero", async ({
-  page,
-}) => {
-  const business = await createBookableBusiness();
-  const banner = page.getByRole("banner");
-  await openPage(page, business);
-  const phone = await reachSummary(page, "12:00");
-  await page.getByLabel("Seu nome").fill("Quem estava antes");
-
-  await banner.getByRole("link", { name: "Seus horários" }).click();
-  await expect(page.getByText(`Marcados com o celular ${phone}.`)).toBeVisible();
-  await page.getByRole("button", { name: "Não é você?" }).click();
-  await expect(page.getByRole("textbox", { name: "Celular com DDD" })).toBeVisible();
-  await expect(page.getByText(phone)).toHaveCount(0);
-
-  await banner.getByRole("link", { name: "Marcar horário" }).click();
-  await expect(question(page, "Que dia e que hora?")).toBeVisible();
-  await reachSummary(page, "11:00");
-  await expect(page.getByLabel("Seu nome")).toHaveValue("");
-
-  // Pela ficha, ficam as escolhas de quem está com o aparelho, e sai o que é de outra pessoa.
-  await page.getByLabel("Seu nome").fill("Quem estava antes");
-  await page.getByRole("button", { name: "Não é você?" }).click();
-  await expect(question(page, "Confirme seu celular")).toBeVisible();
-  await expect(line(page, "Dia e hora")).toHaveText(/às 11:00$/);
-  await confirmPhone(page);
-  await expect(page.getByLabel("Seu nome")).toHaveValue("");
 });
 
 test("sem WhatsApp ligado, mostra os horários e o telefone de quem marca", async ({ page }) => {
@@ -254,8 +255,8 @@ test.describe("com o aparelho em outro fuso", () => {
     await reachSummary(page, "10:00");
     await expect(line(page, "Dia e hora")).toHaveText(/, às 10:00$/);
     await page.getByLabel("Seu nome").fill("Ivo");
-    await page.getByRole("button", { name: "Marcar horário" }).click();
-    await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeVisible();
+    await confirm(page).click();
+    await expect(done(page)).toBeVisible();
 
     const { tenantId } = business;
     const booked = await withDatabase((prisma) =>

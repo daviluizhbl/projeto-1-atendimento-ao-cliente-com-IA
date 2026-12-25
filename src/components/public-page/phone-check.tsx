@@ -8,6 +8,7 @@ import { FailureNotice, Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
+import { useOnLeave } from "@/components/use-on-leave";
 import { formatPhone } from "@/lib/format";
 import { PhoneLink } from "./phone-link";
 import type { PublicSetup } from "./setup";
@@ -35,10 +36,18 @@ export function PhoneCheck({
   canConfirmPhone,
   business,
 }: Pick<PublicSetup, "slug" | "canConfirmPhone" | "business">) {
+  // O número de quem pediu o código e desistiu não fica à espera de quem vier depois.
+  const [visit, setVisit] = useState(0);
+  useOnLeave(() => setVisit((last) => last + 1));
+
+  if (!canConfirmPhone) return <CallInstead phone={business.phone} />;
+  return <PhoneSteps key={visit} slug={slug} />;
+}
+
+function PhoneSteps({ slug }: { slug: string }) {
   const [phone, setPhone] = useState("");
   const [sent, setSent] = useState<SentCode | null>(null);
 
-  if (!canConfirmPhone) return <CallInstead phone={business.phone} />;
   if (!sent) return <PhoneForm slug={slug} phone={phone} onSent={setSent} />;
   return (
     <CodeForm

@@ -43,6 +43,16 @@ export async function resolveCustomer(
   return customer.id;
 }
 
+/** Quem é, sem cadastrar ninguém: nulo para quem ainda não passou pelo negócio. */
+export async function findCustomer(
+  db: TenantDb,
+  tenantId: string,
+  choice: CustomerChoice,
+): Promise<string | null> {
+  if ("id" in choice) return choice.id;
+  return choice.phone ? findCustomerByPhone(db, tenantId, choice.phone) : null;
+}
+
 /** O cliente deste telefone, se ele já passou pelo negócio. */
 export async function findCustomerByPhone(
   db: TenantDb,

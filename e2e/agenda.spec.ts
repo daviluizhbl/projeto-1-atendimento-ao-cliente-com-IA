@@ -329,9 +329,15 @@ test("depois do horário, a equipe registra a falta e pode corrigir para conclu�
   const yesterday = addDaysToDate(localDate(new Date(), TIMEZONE), -1);
   const startsAt = instantAt(yesterday, 600, TIMEZONE);
   await bookFor(business, { startsAt, customer: "Eva" });
+  const later = instantAt(yesterday, 840, TIMEZONE);
+  await bookFor(business, { startsAt: later, customer: "Fábio", status: "pending_confirmation" });
   await openAgenda(page, business.owner, yesterday);
 
+  // A cor sozinha não chega a todo mundo: só o confirmado não tem marca.
   const eva = board(page).getByRole("button", { name: /Eva/ });
+  const fabio = board(page).getByRole("button", { name: /Fábio.*A confirmar$/ });
+  await expect(fabio.locator("svg")).toHaveCount(1);
+  await expect(eva.locator("svg")).toHaveCount(0);
   await eva.click();
   let release = () => {};
   const held = new Promise<void>((resolve) => {
@@ -349,11 +355,13 @@ test("depois do horário, a equipe registra a falta e pode corrigir para conclu�
   release();
   await expect(page.getByText("Falta registrada: Eva.")).toBeVisible();
   await expect(eva).toHaveAccessibleName(/Faltou$/);
+  await expect(eva.locator("svg")).toHaveCount(1);
 
   await eva.click();
   await dialog(page, "Agendamento").getByRole("button", { name: "Concluir" }).click();
   await expect(page.getByText("Atendimento concluído.")).toBeVisible();
   await expect(eva).toHaveAccessibleName(/Concluído$/);
+  await expect(eva.locator("svg")).toHaveCount(1);
 
   await eva.click();
   await dialog(page, "Agendamento").getByRole("button", { name: "Mudar a hora do fim" }).click();

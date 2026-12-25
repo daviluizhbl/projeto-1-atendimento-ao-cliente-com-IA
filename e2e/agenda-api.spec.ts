@@ -75,6 +75,7 @@ test("pelo link: confirma o telefone, marca, remarca e cancela", async ({
 
   const [verification = ""] = await deliverCodes(business, CODE, 1);
   const confirmed = await customer.post(`${link}/verifications/${verification}/confirm`, {
+    headers: once(),
     data: { code: CODE },
   });
   expect(confirmed.status()).toBe(204);
@@ -117,6 +118,7 @@ test("vinte pedidos ao mesmo tempo para o mesmo horário: um marca, dezenove rec
     (await deliverCodes(business, CODE, 20)).map(async (verification) => {
       const device = await newDevice();
       const confirmed = await device.post(`${link}/verifications/${verification}/confirm`, {
+        headers: once(),
         data: { code: CODE },
       });
       expect(confirmed.status()).toBe(204);

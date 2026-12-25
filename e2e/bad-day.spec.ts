@@ -1,10 +1,17 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
-import { callTeam, createBookableBusiness, joinTeam, withDatabase, writeAs } from "./fixtures";
+import {
+  callTeam,
+  createBookableBusiness,
+  joinTeam,
+  moveTo,
+  withDatabase,
+  writeAs,
+} from "./fixtures";
 import { signIn } from "./sign-in";
 
-// O que não depende de quem está no balcão: a internet cai, a versão muda, a sessão termina, o
-// aparelho é antigo, outra aba muda de negócio. Nada disso pode custar o que já foi digitado, nem
-// gravar no lugar errado.
+// O que não depende de quem está no balcão: a internet cai, a versão muda, a sessão termina, o dia
+// vira, o aparelho é antigo, outra aba muda de negócio. Nada disso pode custar o que já foi
+// digitado, nem gravar no lugar errado.
 
 const log = (page: Page) => page.getByRole("log", { name: "Mensagens" });
 const reply = (page: Page) => page.getByLabel("Sua resposta");
@@ -118,6 +125,30 @@ test("a sessão termina enquanto alguém responde: avisa, e o texto não se perd
   await page.getByRole("button", { name: "Enviar" }).click();
   await expect(log(page)).toContainText("Oi, Caio! Já vejo");
   await expect(page.getByText("Sua sessão terminou.")).toHaveCount(0);
+});
+
+test("ficha de cliente aberta de um dia para o outro: marcar abre em hoje, e o digitado fica", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await moveTo(business, "Pacific/Pago_Pago");
+  await callTeam(business, { customer: "Duda", text: "Oi" });
+  await openPanel(page, business.owner, "/painel/clientes");
+  await page.getByRole("link", { name: "Duda" }).click();
+  const dayToBook = async () => {
+    await page.getByRole("button", { name: "Marcar horário" }).click();
+    const dialog = page.getByRole("dialog", { name: "Marcar horário" });
+    const day = await dialog.getByLabel("Dia", { exact: true }).inputValue();
+    await dialog.getByRole("button", { name: "Fechar" }).click();
+    return day;
+  };
+  const yesterday = await dayToBook();
+  await page.getByRole("textbox", { name: "Nome", exact: true }).fill("Eduarda");
+
+  await moveTo(business, "Pacific/Kiritimati");
+  await page.clock.fastForward("12:00:00");
+  await expect.poll(dayToBook).not.toBe(yesterday);
+  await expect(page.getByRole("textbox", { name: "Nome", exact: true })).toHaveValue("Eduarda");
 });
 
 test("navegador de 2023, sem as novidades de 2024, também marca horário", async ({ page }) => {
