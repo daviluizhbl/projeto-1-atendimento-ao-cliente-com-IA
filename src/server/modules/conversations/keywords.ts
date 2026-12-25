@@ -139,12 +139,24 @@ export function guessTopic(text: string): Topic | null {
 const HEALTH =
   /\b(?:emergencia|passando mal|desmai\w+|sangr\w+|infecc?\w+|alergi\w+|queimadura|gravida|gestante)\b/;
 const BILLING = /\b(?:estorn\w+|reembols\w+|cobran\w+|cobrad\w+|cobraram)\b/;
+const TWICE = "(?:duas vezes|2 vezes|2x|em dobro|a mais)";
+const LOST = "nao (?:\\w+ )?(?:apareceu|aparece|caiu|consta|entrou|chegou|confirmou)";
+/**
+ * Dinheiro que já saiu e deu errado: "fiz o pix e não apareceu", "passaram meu cartão duas
+ * vezes". Só no passado: "posso pagar em 2x?" é uma pergunta.
+ */
+const PAID_WRONG = new RegExp(
+  [
+    `\\b(?:paguei|pagamos|(?:fiz|mandei|enviei) (?:(?:o|um) )?(?:pix|pagamento|deposito|comprovante))\\b.{0,80}\\b(?:${TWICE}|${LOST})\\b`,
+    `\\b(?:pass(?:ou|aram|ad[oa])|debit(?:ou|aram|ad[oa])|descont(?:ou|aram|ad[oa]))\\b.{0,80}\\b${TWICE}\\b`,
+  ].join("|"),
+);
 const COMPLAINT = /\b(?:reclam\w+|procon|advogad\w+|processar|indeniza\w+)\b/;
 
 /** Assunto que é sempre de uma pessoa, com ou sem IA para perceber. */
 export function readSensitive(text: string): "suporte" | "financeiro" | "reclamacoes" | null {
   if (matches(HEALTH, text)) return "suporte";
-  if (matches(BILLING, text)) return "financeiro";
+  if (matches(BILLING, text) || matches(PAID_WRONG, text)) return "financeiro";
   return matches(COMPLAINT, text) ? "reclamacoes" : null;
 }
 

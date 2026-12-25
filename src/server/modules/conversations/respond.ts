@@ -1,3 +1,4 @@
+import type { ConversationCategory } from "@/generated/prisma/enums";
 import type { Interpret } from "@/server/modules/ai/interpreter";
 import { optIn, optOut } from "@/server/modules/customers/opt-out";
 import { listUpcomingAppointments } from "@/server/modules/scheduling/appointments";
@@ -297,6 +298,10 @@ async function reopen(turn: Turn, notice = pendingNotice(turn)): Promise<Reply |
 const resume = async (turn: Turn, intro: string): Promise<Reply> =>
   introduce(intro, (await reopen(turn)) ?? menu(HOW));
 
+/** O que o negócio deixou o robô resolver sem chamar ninguém. */
+const isAutomated = ({ settings }: Turn, category: ConversationCategory): boolean =>
+  settings.automatedCategories.includes(category);
+
 async function miss(turn: Turn, intro?: string, insight?: Partial<Handoff>): Promise<Outcome> {
   if (turn.conversation.consecutiveMisses + 1 >= MAX_MISSES) {
     return handOff(turn, { ...insight, reason: "not_understood" });
@@ -340,19 +345,28 @@ async function followMessage(
   said: string,
   interpret: Interpret | null,
 ): Promise<Outcome> {
-  const { desk, conversation, settings, last } = turn;
-  const { meanings, asked: questions } = readLines(turn);
+  const { meanings, asked } = readLines(turn);
   const wantsPerson = meanings.find((meaning) => meaning?.kind === "human");
   if (wantsPerson) return act(turn, wantsPerson);
-  const known = meanings.findLast((meaning) => meaning !== null);
-  if (!meanings.includes(null)) {
-    return known ? withFacts(questions, await act(turn, known)) : resume(turn, tell(questions));
+  if (asked.length > 0 && !isAutomated(turn, "suporte")) {
+    return handOff(turn, { category: "suporte", reason: "not_automated" });
   }
+  const known = meanings.findLast((meaning) => meaning !== null) ?? null;
+  if (meanings.includes(null)) return interpretMessage(turn, said, known, interpret);
+  return known ? withFacts(asked, await act(turn, known)) : resume(turn, tell(asked));
+}
 
-  const facts = findFacts(turn.facts, said);
-  /** Sem mais nada que se entenda: o que ela perguntou basta, se foi isso. */
-  const answerOr = (otherwise: () => Promise<Outcome>): Promise<Outcome> =>
-    facts.length > 0 ? resume(turn, tell(facts)) : otherwise();
+/** Ela disse mais do que as palavras-chave reconhecem. `known` é o que deu para reconhecer. */
+async function interpretMessage(
+  turn: Turn,
+  said: string,
+  known: Meaning | null,
+  interpret: Interpret | null,
+): Promise<Outcome> {
+  const { desk, conversation, settings, last, lastRead } = turn;
+  const facts = isAutomated(turn, "suporte") ? findFacts(turn.facts, said) : [];
+  const answer = facts.length > 0 ? tell(facts) : undefined;
+  const topic = guessTopic(said);
 
   const asked =
     interpret && settings.enabled
@@ -368,27 +382,36 @@ async function followMessage(
     case "invalid":
       return handOff(turn, { reason: "invalid_output" });
     case "unavailable": {
-      const topic = guessTopic(said);
       const guess = known ?? (topic && meaningOf(topic, turn.plan));
-      return guess ? withFacts(facts, await act(turn, guess)) : answerOr(() => miss(turn));
+      return guess ? withFacts(facts, await act(turn, guess)) : miss(turn, answer);
     }
     case "understood": {
       const { category, priority, draft_reply: draft } = asked.interpretation;
       const insight = { category, priority, draft };
       const verdict = judge(asked.interpretation, settings, turn);
       if (verdict.kind === "human") return handOff(turn, { ...insight, reason: verdict.reason });
-      if (verdict.kind === "unsure") return answerOr(() => miss(turn, undefined, insight));
-      if (verdict.meaning.kind === "info" && guessTopic(said) !== "info") {
-        // Pode ter sido sobre algo que não sabemos. Se insistir, é com gente.
-        return answerOr(async () => miss(turn, await describeHours(desk), insight));
+      // Conta o que sabe, e conta como não entendido: se não era isso e ela insistir, é com gente.
+      if (verdict.kind === "unsure") return miss(turn, answer, insight);
+      if (verdict.meaning.kind !== "info" || topic === "info") {
+        return withFacts(facts, await act(turn, verdict.meaning, insight));
       }
-      return withFacts(facts, await act(turn, verdict.meaning, insight));
+      // É dúvida sobre o negócio. Repetir a resposta que ela acabou de ler não ajuda.
+      if (answer && !lastRead?.body?.includes(answer)) return resume(turn, answer);
+      return miss(turn, answer ?? (await hoursOf(turn)), insight);
     }
   }
 }
 
+/** O horário de funcionamento, se é o robô quem fala dele. */
+const hoursOf = async (turn: Turn): Promise<string | undefined> =>
+  isAutomated(turn, "agendamento") ? describeHours(turn.desk) : undefined;
+
 async function act(turn: Turn, meaning: Meaning, insight?: Partial<Handoff>): Promise<Outcome> {
-  const { desk, settings } = turn;
+  const { desk } = turn;
+  const category = categoryOf(meaning);
+  if (category && !isAutomated(turn, category)) {
+    return handOff(turn, { ...insight, category, reason: "not_automated" });
+  }
   switch (meaning.kind) {
     case "human":
       return handOff(turn, { ...insight, reason: "requested" });
@@ -400,12 +423,8 @@ async function act(turn: Turn, meaning: Meaning, insight?: Partial<Handoff>): Pr
       return resume(turn, await describeHours(desk));
     case "attendance":
       return askAttendance(turn);
-    case "plan": {
-      const category = categoryOf(meaning.plan);
-      return settings.automatedCategories.includes(category)
-        ? advance(desk, meaning.plan)
-        : handOff(turn, { ...insight, category, reason: "not_automated" });
-    }
+    case "plan":
+      return advance(desk, meaning.plan);
   }
 }
 

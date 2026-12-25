@@ -219,6 +219,9 @@ A decisão segue esta ordem e para na primeira que servir:
 
 Não bastou? O robô pede para repetir e mostra o que estava em aberto. Na segunda vez seguida, chama a equipe.
 
+- **Palavra conhecida no meio de uma frase maior** recebe a resposta dela, mas conta como não entendida. Se não era isso que a pessoa perguntou, insistir a leva à equipe, em vez de repetir a mesma resposta para sempre.
+- **Assunto que o negócio deixou com a equipe** vai para ela, seja a palavra ou a IA que o reconheça. Cobrança e reclamação vão sempre, e por isso nem aparecem entre o que o robô pode resolver sozinho.
+
 ### O "sim" que autoriza a gravar
 
 `carryOut`, em `answers.ts`, é o único lugar da conversa que muda a agenda. Ele só roda quando:

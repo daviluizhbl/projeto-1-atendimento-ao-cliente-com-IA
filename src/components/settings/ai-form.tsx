@@ -7,7 +7,7 @@ import { Form, SubmitRow } from "@/components/form/form";
 import { textOf, wholeOf } from "@/components/form/read";
 import { CATEGORY_LABELS } from "@/components/inbox/labels";
 import { useAnnounce } from "@/components/notices";
-import { ConversationCategory } from "@/generated/prisma/enums";
+import type { ConversationCategory } from "@/generated/prisma/enums";
 
 interface AiSettings {
   enabled: boolean;
@@ -29,13 +29,12 @@ interface AiFormProps {
   platform: "real" | "fake" | "off";
 }
 
-const CATEGORY_HINTS: Record<ConversationCategory, string> = {
-  agendamento: "Marcar, remarcar, preços e horários",
-  cancelamentos: "Cancelar um horário",
-  suporte: "Endereço, pagamento e as respostas prontas",
-  financeiro: "Cobrança, nota e reembolso",
-  reclamacoes: "Queixas e insatisfação",
-};
+/** Cobrança e reclamação ficam de fora: são sempre da equipe, por mais certo que ele esteja. */
+const SOLVABLE: [ConversationCategory, string][] = [
+  ["agendamento", "Marcar, remarcar, preços e horários"],
+  ["cancelamentos", "Cancelar um horário"],
+  ["suporte", "Endereço, pagamento e as respostas prontas"],
+];
 
 const CONFIDENCE = ["executeConfidence", "clarifyConfidence"] as const;
 
@@ -105,15 +104,15 @@ export function AiForm({ settings, defaults, platform }: AiFormProps) {
       <FieldGroup
         label="O que ele resolve sozinho"
         name="automatedCategories"
-        hint="No que ficar desmarcado, ele chama a equipe e deixa uma sugestão de resposta."
+        hint="No que ficar desmarcado, ele chama a equipe. Cobrança e reclamação vão sempre para ela."
       >
-        {Object.values(ConversationCategory).map((category) => (
+        {SOLVABLE.map(([category, hint]) => (
           <CheckField
             key={category}
             name="automatedCategories"
             value={category}
             label={CATEGORY_LABELS[category]}
-            hint={CATEGORY_HINTS[category]}
+            hint={hint}
             defaultChecked={settings.automatedCategories.includes(category)}
           />
         ))}

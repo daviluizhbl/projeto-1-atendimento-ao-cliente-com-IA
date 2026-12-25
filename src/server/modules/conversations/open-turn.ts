@@ -49,7 +49,7 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
           sentAt: { lt: last.createdAt },
         },
         orderBy: { sentAt: "desc" },
-        select: { id: true, sentAt: true },
+        select: { id: true, sentAt: true, body: true },
       }),
       quoted: await db.message.findMany({
         where: { tenantId, externalId: { in: unread.flatMap(({ quotedId }) => quotedId ?? []) } },

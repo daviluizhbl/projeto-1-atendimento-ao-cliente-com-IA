@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Interpret } from "@/server/modules/ai/interpreter";
+import type { ConversationCategory } from "@/generated/prisma/enums";
 import { interpretation } from "../support/ai";
-import { startChat } from "../support/conversation";
+import { startChat, type Chat } from "../support/conversation";
 import { adminDb, createOpenBusiness, type OpenBusinessFixture } from "../support/fixtures";
 
 // O que o robô sabe do negócio é o que a equipe escreveu. A IA não entra na resposta: no máximo,
@@ -10,6 +11,7 @@ import { adminDb, createOpenBusiness, type OpenBusinessFixture } from "../suppor
 const ADDRESS = "Nosso endereço: Rua das Flores, 10";
 const PAYMENT = "Formas de pagamento: Pix e cartão";
 const PARKING = "Temos convênio com o estacionamento ao lado.";
+const CALLING_TEAM = "Vou chamar alguém da equipe";
 
 let business: OpenBusinessFixture;
 let asked: number;
@@ -37,6 +39,16 @@ const thinks =
     });
   };
 const wantsInfo = thinks({ intent: "ask_info", category: "suporte", needs_human: false });
+
+/** Por que o robô chamou a equipe, ou nulo se ele continua cuidando da conversa. */
+async function handoffOf(chat: Chat) {
+  const { id, status } = await chat.stored();
+  if (status === "automated") return null;
+  const { after } = await adminDb.auditLog.findFirstOrThrow({
+    where: { entityId: id, action: "handed_over" },
+  });
+  return after;
+}
 
 describe("perguntou só isso", () => {
   it.each([
@@ -92,13 +104,102 @@ describe("perguntou no meio de outra coisa", () => {
     expect(reply).toContain(PARKING);
   });
 
-  it("reclamação que cita pagamento continua indo para a equipe", async () => {
+  it("a IA diz que é com gente: a palavra conhecida não segura a conversa", async () => {
     const chat = startChat(business, {
-      interpret: thinks({ intent: "other", category: "suporte", needs_human: true }),
+      interpret: thinks({ intent: "complaint", category: "reclamacoes", needs_human: true }),
     });
-    const reply = await chat.say("me cobraram duas vezes no cartão e ninguém resolve");
+    const reply = await chat.say("devolveram meu cartão riscado e ninguém resolve");
+    expect(asked).toBe(1);
     expect(reply).not.toContain(PAYMENT);
-    expect((await chat.stored()).status).toBe("waiting_human");
+    expect(await handoffOf(chat)).toMatchObject({ reason: "sensitive", category: "reclamacoes" });
+  });
+
+  it("pagamento que deu errado é com a equipe, sem passar pela resposta pronta", async () => {
+    const chat = startChat(business);
+    const reply = await chat.say("fiz o pix ontem e não apareceu, podem ver?");
+    expect(reply).not.toContain(PAYMENT);
+    expect(await handoffOf(chat)).toMatchObject({ reason: "sensitive", category: "financeiro" });
+  });
+});
+
+describe("não era isso que ela perguntou", () => {
+  const unsure = thinks({ intent: "ask_info", category: "suporte", confidence: 0.7 });
+  it.each<[string, Interpret | null]>([
+    ["com a IA fora do ar", null],
+    ["com a IA em dúvida", unsure],
+  ])("insistiu, %s: vai para a equipe, em vez de ouvir a mesma coisa", async (_, interpret) => {
+    const chat = startChat(business, { interpret });
+    expect(await chat.say("vocês têm cartão fidelidade?")).toContain(PAYMENT);
+    expect(await handoffOf(chat)).toBeNull();
+    expect(await chat.say("não, o cartão de juntar pontos")).toContain(CALLING_TEAM);
+    expect(await handoffOf(chat)).toMatchObject({ reason: "not_understood" });
+  });
+
+  it("até a IA certa de que é dúvida: repetir a mesma resposta conta como não entender", async () => {
+    const chat = startChat(business, { interpret: wantsInfo });
+    expect(await chat.say("será que a vaga é coberta?")).toContain(PARKING);
+    expect(await chat.say("sim, mas a vaga é coberta ou fica no sol?")).toContain(PARKING);
+    expect(await chat.say("a vaga, tem telhado?")).toContain(CALLING_TEAM);
+  });
+
+  it("duas dúvidas diferentes não são insistência", async () => {
+    const chat = startChat(business, { interpret: wantsInfo });
+    expect(await chat.say("será que eu acho vaga por aí?")).toContain(PARKING);
+    expect(await chat.say("e lá na hora dá para passar o cartão?")).toContain(PAYMENT);
+    expect(await chat.say("então a vaga eu acho fácil?")).toContain(PARKING);
+    expect(await handoffOf(chat)).toBeNull();
+  });
+});
+
+describe("o negócio deixou o assunto com a equipe", () => {
+  const onlySolves = (...automatedCategories: ConversationCategory[]) =>
+    adminDb.aiSettings.update({
+      where: { tenantId: business.tenantId },
+      data: { automatedCategories },
+    });
+
+  it.each<[string, ConversationCategory]>([
+    ["aceitam pix?", "suporte"],
+    ["qual o endereço?", "suporte"],
+    ["vocês têm estacionamento?", "suporte"],
+    ["quanto custa?", "agendamento"],
+    ["que horas vocês abrem?", "agendamento"],
+    ["quero agendar", "agendamento"],
+    ["cancelar", "cancelamentos"],
+  ])("%s", async (text, category) => {
+    await onlySolves();
+    const chat = startChat(business, { interpret: wantsInfo });
+    const reply = await chat.say(text);
+    expect(reply).toContain(CALLING_TEAM);
+    for (const answer of [PAYMENT, ADDRESS, PARKING, "R$", "09:00"]) {
+      expect(reply).not.toContain(answer);
+    }
+    expect(await handoffOf(chat)).toMatchObject({ reason: "not_automated", category });
+    // Reconhecido pela palavra: não gasta IA para isso.
+    expect(asked).toBe(0);
+  });
+
+  it("um assunto desligado não cala os outros", async () => {
+    await onlySolves("suporte");
+    expect(await startChat(business).say("aceitam pix?")).toContain(PAYMENT);
+    await onlySolves("agendamento");
+    expect(await startChat(business).say("quanto custa?")).toContain("R$");
+  });
+
+  it("nem no meio de uma frase ele responde o que não é dele", async () => {
+    await onlySolves("agendamento");
+    const chat = startChat(business);
+    const reply = await chat.say("minha mãe vai me levar aí, será que ela acha vaga perto?");
+    expect(reply).toContain("Desculpe, não entendi.");
+    expect(reply).not.toContain(PARKING);
+  });
+
+  it("e, sem entender a pergunta, também não conta o horário de funcionamento", async () => {
+    await onlySolves("suporte");
+    const chat = startChat(business, { interpret: wantsInfo });
+    const reply = await chat.say("vocês atendem criança pequena?");
+    expect(reply).toContain("Desculpe, não entendi.");
+    expect(reply).not.toContain("09:00");
   });
 });
 

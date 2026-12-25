@@ -221,6 +221,9 @@ test("regras, lembretes e robô continuam como foram salvos", async ({ page }) =
 
   await page.goto("/painel/configuracoes/robo");
   await page.getByLabel("Nome do assistente").fill("Nina");
+  // Cobrança e reclamação são sempre da equipe: a tela não promete deixá-las com o robô.
+  const subjects = page.getByRole("group", { name: "O que ele resolve sozinho" });
+  await expect(subjects.getByRole("checkbox")).toHaveCount(3);
   await page.getByLabel("Cancelamento").uncheck();
   await page.getByLabel("Segue sozinho a partir de (%)").fill("140");
   await button(page, "Salvar robô").click();
