@@ -2,6 +2,7 @@ import type { AppointmentSource } from "@/generated/prisma/enums";
 import { recordAudit, SYSTEM, type Actor } from "@/server/modules/audit/record-audit";
 import { publish } from "@/server/modules/outbox/events";
 import { withTenant, type TenantDb } from "@/server/platform/db";
+import { StaleLockError } from "@/server/platform/db/errors";
 import { NotFoundError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { lockAgendas } from "../agenda-data";
@@ -55,17 +56,22 @@ export async function acceptOffer(
       const id = await runOnce(db, { tenantId, ...key, request: { offerId } }, now, async () => {
         // Agenda, cliente e espera: a ordem de quem distribui as ofertas e de quem junta cadastros.
         await lockAgendas(db, [professionalId]);
-        await db.$executeRaw`
-          SELECT 1 FROM customers
-          WHERE tenant_id = ${tenantId}::uuid AND id = ${entry.customerId}::uuid
+        const [customer] = await db.$queryRaw<{ id: string }[]>`
+          SELECT id FROM customers
+          WHERE tenant_id = ${tenantId}::uuid AND id = (
+            SELECT customer_id FROM waitlist_entries
+            WHERE tenant_id = ${tenantId}::uuid AND id = ${entry.id}::uuid
+          )
           FOR NO KEY UPDATE`;
         const { pendingOffer, ...current } = await lockEntry(db, tenantId, entry.id);
+        if (current.customerId !== customer?.id) throw new StaleLockError();
+        // De novo: a espera pode ter mudado de dono desde a leitura, com dois cadastros virando um.
+        authorize(current);
         if (pendingOffer?.id !== offerId || pendingOffer.expiresAt <= now) {
           throw new OfferClosedError();
         }
         await settleOffer(db, offer, "accepted", actor);
         await closeEntry(db, { ...current, pendingOffer: null }, "booked", actor, now);
-        const customer = { id: current.customerId };
         return book(db, { tenantId, actor, source, ...wish, customer, expectedPriceCents }, now);
       });
       return finishChange(db, tenantId, id, afterwards);
@@ -85,7 +91,7 @@ export function declineOffer(
 ): Promise<void> {
   return withTenant(tenantId, async (db) => {
     const offer = await findOffer(db, tenantId, offerId);
-    authorize(offer.entry);
+    authorize(await lockEntry(db, tenantId, offer.entryId));
     const ended = await endOffer(db, offer, "declined", actor, now);
     if (!ended) throw new OfferClosedError();
     await afterwards?.(db);

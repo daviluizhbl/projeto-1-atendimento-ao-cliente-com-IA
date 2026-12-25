@@ -5,6 +5,7 @@ import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
 import type { SlotWish } from "@/server/modules/scheduling/search-openings";
 import { postgresErrorCode } from "@/server/platform/db/errors";
 import { PG } from "../support/database-errors";
+import { expectDeadlock } from "../support/deadlocks";
 import { adminDb, appointmentData, createOpenBusiness } from "../support/fixtures";
 import { untilBlocking, untilQueuedFor } from "../support/locks";
 import {
@@ -57,6 +58,7 @@ it("a constraint pega quem gravou sem reler a agenda, e a resposta traz alternat
 });
 
 it("em um impasse entre duas transações, a desfeita não deixa rastro e tenta de novo", async () => {
+  expectDeadlock();
   const { business, tenantId, first, last } = await createPair();
 
   let booking: ReturnType<typeof bookFor> | undefined;

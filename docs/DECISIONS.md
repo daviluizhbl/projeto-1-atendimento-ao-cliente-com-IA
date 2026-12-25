@@ -333,6 +333,8 @@ Quando a Meta manda o telefone e o ID juntos, e cada um estava em um cadastro, o
 
 **Por quê:** resolve o que a decisão 28 deixou em aberto. O telefone fica porque é por ele que a página pública e a equipe procuram.
 **O robô nunca pede telefone:** o ID basta para conversar, marcar e lembrar.
+**Quem esperava por um cadastro que sumiu recomeça,** em outra transação, e já encontra o que ficou.
+**Descartado:** travar o que ficou sem soltar o que sumiu (duas transações paravam uma à outra), repetir toda transação que o banco desfizer (esconderia o defeito) e uma trava só para o negócio inteiro (uma pessoa pararia todas).
 **Custo aceito:** quem troca de número ganha outro ID na Meta, e os dois cadastros continuam separados.
 
 ### 50. Quem responde assume a conversa

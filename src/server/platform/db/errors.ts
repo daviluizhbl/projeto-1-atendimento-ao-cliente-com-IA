@@ -1,4 +1,4 @@
-import { ValidationError } from "../errors";
+import { OverloadedError, ValidationError } from "../errors";
 
 interface PostgresError {
   originalCode: string;
@@ -25,6 +25,20 @@ const UNIQUE_VIOLATION = "23505";
 
 export const isDuplicate = (error: unknown): boolean =>
   postgresErrorCode(error) === UNIQUE_VIOLATION;
+
+const DEADLOCK = "40P01";
+
+/** Duas transações se travaram, e o banco desfez esta por inteiro: ela pode tentar de novo. */
+export const isDeadlock = (error: unknown): boolean => postgresErrorCode(error) === DEADLOCK;
+
+/**
+ * O cliente que se travou já não é o que se procurava: durante a espera, os dois cadastros de uma
+ * pessoa viraram um. Travar o que ficou agora, já com outras linhas na mão, seria fora da ordem
+ * combinada. `withTenant` recomeça a transação do zero, sem segurar nada.
+ */
+export class StaleLockError extends OverloadedError {
+  override readonly name = "StaleLockError";
+}
 
 /**
  * O que já existe volta como erro do campo, e não como falha nossa. Envolve a transação inteira:

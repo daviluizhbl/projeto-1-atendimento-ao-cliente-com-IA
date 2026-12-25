@@ -1,6 +1,7 @@
 import type { WaitlistStatus } from "@/generated/prisma/enums";
 import { recordAudit, SYSTEM, type Actor } from "@/server/modules/audit/record-audit";
 import type { TenantDb } from "@/server/platform/db";
+import { StaleLockError } from "@/server/platform/db/errors";
 import { NotFoundError } from "@/server/platform/errors";
 import { publishRelease } from "../release";
 
@@ -15,8 +16,8 @@ export const OPEN: WaitlistStatus[] = ["waiting", "offered"];
  * cadastros segura os clientes enquanto espera pelas entradas.
  */
 export async function lockEntry(db: TenantDb, tenantId: string, id: string) {
-  await db.$executeRaw`
-    SELECT 1 FROM customers
+  const [customer] = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM customers
     WHERE tenant_id = ${tenantId}::uuid AND id = (
       SELECT customer_id FROM waitlist_entries
       WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
@@ -31,6 +32,7 @@ export async function lockEntry(db: TenantDb, tenantId: string, id: string) {
     include: { offers: { where: { status: "pending" } } },
   });
   if (!entry) throw new NotFoundError("Não encontramos esta espera.");
+  if (entry.customerId !== customer?.id) throw new StaleLockError();
   const { offers, ...rest } = entry;
   return { ...rest, pendingOffer: offers.at(0) ?? null };
 }

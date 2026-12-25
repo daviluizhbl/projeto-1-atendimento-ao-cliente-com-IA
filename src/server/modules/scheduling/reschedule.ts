@@ -36,7 +36,8 @@ export async function rescheduleAppointment(
   now = new Date(),
 ): Promise<AppointmentSummary> {
   const { tenantId, appointmentId, actor, startsAt } = change;
-  // Serviço e profissional de um agendamento nunca mudam: podem ser lidos antes da trava.
+  // Serviço e profissional de um agendamento nunca mudam: podem ser lidos antes da trava. O dono
+  // pode, se dois cadastros viram um, e por isso é conferido de novo depois dela.
   const { serviceId, ...current } = await withTenant(tenantId, (db) =>
     findAppointment(db, tenantId, appointmentId),
   );
@@ -56,13 +57,14 @@ export async function rescheduleAppointment(
 
 async function move(
   db: TenantDb,
-  { tenantId, appointmentId, actor, source, startsAt }: Rescheduling,
+  { tenantId, appointmentId, actor, authorize, source, startsAt }: Rescheduling,
   wish: SlotWish,
   currentProfessionalId: string,
   now: Date,
 ): Promise<string> {
   const place = await lockPlace(db, tenantId, wish, [currentProfessionalId]);
   const old = await lockAppointment(db, tenantId, appointmentId);
+  authorize(old);
   requireChangeable(old, actor, place.business.rescheduleMinNoticeMinutes, now);
 
   // Antes de procurar lugar: o horário antigo não pode atrapalhar o novo.

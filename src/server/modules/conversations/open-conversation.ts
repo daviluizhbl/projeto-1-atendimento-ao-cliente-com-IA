@@ -1,4 +1,5 @@
 import type { TenantDb } from "@/server/platform/db";
+import { StaleLockError } from "@/server/platform/db/errors";
 import { NotFoundError } from "@/server/platform/errors";
 
 export interface ConversationKey {
@@ -53,8 +54,8 @@ export async function lockConversation(
   tenantId: string,
   id: string,
 ): Promise<Conversation> {
-  await db.$executeRaw`
-    SELECT 1 FROM customers
+  const [customer] = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM customers
     WHERE tenant_id = ${tenantId}::uuid AND id = (
       SELECT customer_id FROM conversations
       WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
@@ -64,5 +65,7 @@ export async function lockConversation(
     SELECT 1 FROM conversations
     WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
     FOR UPDATE`;
-  return findConversation(db, tenantId, id);
+  const conversation = await findConversation(db, tenantId, id);
+  if (conversation.customerId !== customer?.id) throw new StaleLockError();
+  return conversation;
 }

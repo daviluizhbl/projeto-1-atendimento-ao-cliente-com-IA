@@ -1,7 +1,7 @@
 import { localDate } from "@/lib/time";
 import { findServiceOffer, type ServiceOffer } from "@/server/modules/catalog/service-offer";
 import { withTenant, type TenantDb } from "@/server/platform/db";
-import { postgresErrorCode } from "@/server/platform/db/errors";
+import { isDeadlock, postgresErrorCode } from "@/server/platform/db/errors";
 import { loadAgendas, lockAgendas } from "./agenda-data";
 import { loadBusiness, type Business } from "./business";
 import { SlotUnavailableError } from "./errors";
@@ -14,7 +14,6 @@ class SlotTakenError extends Error {
 }
 
 const EXCLUSION_VIOLATION = "23P01";
-const DEADLOCK = "40P01";
 
 /**
  * Executa uma escrita que disputa um horário. Quem perde a disputa recebe os horários livres
@@ -30,7 +29,7 @@ export async function claimSlot<T>(
     return await withTenant(tenantId, work).catch((error: unknown) => {
       // Duas transações se travaram, e o banco desfez esta. Isso não diz que o horário foi
       // ocupado: com a outra já adiante, a segunda tentativa relê a agenda e descobre.
-      if (postgresErrorCode(error) !== DEADLOCK) throw error;
+      if (!isDeadlock(error)) throw error;
       return withTenant(tenantId, work);
     });
   } catch (error) {

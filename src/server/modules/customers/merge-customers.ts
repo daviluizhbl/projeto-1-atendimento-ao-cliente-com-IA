@@ -5,6 +5,8 @@ import type { TenantDb } from "@/server/platform/db";
 /**
  * Dois cadastros da mesma pessoa viram um: tudo o que era de `fromId` passa para `intoId`, e o
  * que sobra fica anônimo. Um teste confere que nenhuma tabela ligada ao cliente fica de fora.
+ *
+ * Quem chama já travou os dois por inteiro: nada novo chega a eles enquanto isto acontece.
  */
 export async function mergeCustomers(
   db: TenantDb,
@@ -13,16 +15,6 @@ export async function mergeCustomers(
   intoId: string,
   now: Date,
 ): Promise<void> {
-  // Na ordem das travas do projeto: agendamento, cliente, espera.
-  await db.$executeRaw`
-    SELECT 1 FROM appointments
-    WHERE tenant_id = ${tenantId}::uuid AND customer_id = ${fromId}::uuid
-    ORDER BY id FOR UPDATE`;
-  await db.$executeRaw`
-    SELECT 1 FROM customers
-    WHERE tenant_id = ${tenantId}::uuid AND id IN (${fromId}::uuid, ${intoId}::uuid)
-    ORDER BY id FOR UPDATE`;
-
   const from = await db.customer.findUniqueOrThrow({
     where: { tenantId_id: { tenantId, id: fromId } },
     select: { name: true, optedOutAt: true },

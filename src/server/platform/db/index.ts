@@ -1,6 +1,8 @@
 import { Prisma } from "@/generated/prisma/client";
 import { OverloadedError } from "../errors";
+import { getLogger } from "../logging/logger";
 import { getPrisma } from "./client";
+import { isDeadlock, StaleLockError } from "./errors";
 
 /** Tudo o que pertence a um negócio. Sessão e senha ficam de fora: só o login mexe nelas. */
 export type TenantDb = Omit<Prisma.TransactionClient, "session" | "passwordReset">;
@@ -25,6 +27,8 @@ export type SystemDb = Pick<
 /**
  * Executa `work` em uma transação que só enxerga e só grava dados de `tenantId`.
  * Quem garante é o Postgres (Row Level Security), mesmo que uma consulta esqueça o filtro.
+ *
+ * Se `work` lança `StaleLockError`, roda de novo em outra transação: lá dentro, só banco.
  */
 export function withTenant<T>(tenantId: string, work: (db: TenantDb) => Promise<T>): Promise<T> {
   return transaction(async (tx) => {
@@ -44,12 +48,23 @@ export function withSystem<T>(work: (db: SystemDb) => Promise<T>): Promise<T> {
   });
 }
 
-async function transaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+/** Folga: cada volta a mais exige que outros cadastros tenham virado um durante a espera. */
+const MAX_ATTEMPTS = 5;
+
+async function transaction<T>(
+  work: (tx: Prisma.TransactionClient) => Promise<T>,
+  attempt = 1,
+): Promise<T> {
   try {
     return await getPrisma().$transaction(work);
   } catch (error) {
+    if (error instanceof StaleLockError && attempt < MAX_ATTEMPTS) {
+      return transaction(work, attempt + 1);
+    }
     if (error instanceof Prisma.PrismaClientValidationError) hideArguments(error);
     if (isTransactionTimeout(error)) throw new OverloadedError({ cause: error });
+    // Quem tenta de novo o esconde, e ele é sempre defeito nosso: travas fora da ordem combinada.
+    if (isDeadlock(error)) getLogger().warn({ err: error }, "impasse entre duas transações");
     throw error;
   }
 }

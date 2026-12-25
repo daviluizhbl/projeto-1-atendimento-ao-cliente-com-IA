@@ -96,7 +96,8 @@ export async function leaveConversations(
   const mine = { tenantId, assignedToId: memberId, status: "human" as const };
   const left = await db.conversation.findMany({
     where: mine,
-    orderBy: { id: "asc" },
+    // Uma a uma, cada uma trava o seu cliente: na ordem de quem junta dois cadastros.
+    orderBy: [{ customerId: "asc" }, { id: "asc" }],
     select: { id: true },
   });
   for (const { id } of left) {

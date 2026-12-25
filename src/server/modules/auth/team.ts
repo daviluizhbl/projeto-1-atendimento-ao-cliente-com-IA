@@ -63,20 +63,21 @@ export function updateMember(
       await requireFreeProfessional(db, tenantId, professionalId);
     }
 
-    await db.membership.update({
-      where: { tenantId_id: { tenantId, id } },
-      data: {
-        ...access,
-        ...(active !== undefined && { disabledAt: active ? null : (before.disabledAt ?? now) }),
-      },
-      select: { id: true },
-    });
-    await requireAnOwner(db, tenantId);
-    const after = await findMember(db, tenantId, id);
-    if (!canAttend(after)) {
+    const data = {
+      ...access,
+      ...(active !== undefined && { disabledAt: active ? null : (before.disabledAt ?? now) }),
+    };
+    const next = { ...before, ...data, role };
+    // Antes de gravar: trocar o profissional trava o vínculo inteiro. Quem está com uma conversa
+    // dele na mão pararia nessa trava, e nós, na conversa.
+    if (!canAttend(next)) {
       await leaveConversations(db, { tenantId, memberId: id, actor: actorOf(principal) });
     }
-    await expireInvites(db, tenantId, after, now);
+    await expireInvites(db, tenantId, next, now);
+    const where = { tenantId_id: { tenantId, id } };
+    await db.membership.update({ where, data, select: { id: true } });
+    await requireAnOwner(db, tenantId);
+    const after = await findMember(db, tenantId, id);
     await recordAudit(db, tenantId, actorOf(principal), {
       entityType: "membership",
       entityId: id,
@@ -107,13 +108,13 @@ export async function requireFreeProfessional(
 /**
  * Trava também todos os donos, sempre na mesma ordem: dois que se rebaixassem ao mesmo tempo
  * deixariam o negócio sem nenhum. Depois dela é que vêm as conversas da pessoa, a mesma ordem
- * de quem responde a um cliente.
+ * de quem responde a um cliente. NO KEY: quem só precisa que o vínculo exista não espera por ela.
  */
 async function lockMember(db: TenantDb, tenantId: string, id: string) {
   await db.$executeRaw`
     SELECT 1 FROM memberships
     WHERE tenant_id = ${tenantId}::uuid AND (role = 'owner' OR id = ${id}::uuid)
-    ORDER BY id FOR UPDATE`;
+    ORDER BY id FOR NO KEY UPDATE`;
   return findMember(db, tenantId, id);
 }
 
@@ -124,7 +125,7 @@ async function lockMember(db: TenantDb, tenantId: string, id: string) {
 async function expireInvites(
   db: TenantDb,
   tenantId: string,
-  member: StoredMember,
+  member: Pick<StoredMember, "id" | "role" | "canViewAllSchedules" | "disabledAt">,
   now: Date,
 ): Promise<void> {
   const permissions = permissionsOf(member);

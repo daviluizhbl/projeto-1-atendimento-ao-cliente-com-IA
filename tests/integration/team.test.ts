@@ -10,21 +10,25 @@ import { POST as invite } from "@/app/api/team/invites/route";
 import { listBusinesses } from "@/server/modules/auth/businesses";
 import { acceptInvite, INVITES_PER_BUSINESS, listInvites } from "@/server/modules/auth/invites";
 import { listTeam } from "@/server/modules/auth/team";
+import { receiveMessage } from "@/server/modules/conversations/receive";
 import { replyToCustomer } from "@/server/modules/conversations/staff-actions";
 import { fakeEmailProvider } from "@/server/modules/email/fake-provider";
 import type { OutboundEmail } from "@/server/modules/email/provider";
 import { AppError } from "@/server/platform/errors";
 import { signIn } from "../support/api";
+import { startChat } from "../support/conversation";
 import {
   adminDb,
+  createCustomer,
   createMember,
   createOpenBusiness,
   PASSWORD,
+  uniquePhone,
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { attemptLogin, call, sessionCookieFor, uniqueIp } from "../support/http";
 import { untilBlocking } from "../support/locks";
-import { newRequest, staffActor } from "../support/scheduling";
+import { bookFor, newRequest, NOW, staffActor } from "../support/scheduling";
 
 let business: OpenBusinessFixture;
 let owner: Awaited<ReturnType<typeof createMember>>;
@@ -513,6 +517,123 @@ describe("equipe", () => {
       const { outcomes, conversation } = await race("sai antes", {});
       expect(outcomes).toEqual([200, "forbidden"]);
       expect(conversation).toMatchObject(waiting);
+    });
+  });
+
+  describe("desativar alguém no instante em que um cliente dele escreve", () => {
+    const CHANGES = [
+      ["só o acesso", {}],
+      ["também o profissional ligado", { professionalId: null }],
+    ] as const;
+    const waiting = { status: "waiting_human", assignedToId: null };
+
+    /** Quem atende, já ligado a um profissional. */
+    async function attendantId(): Promise<string> {
+      const options = { role: "admin" as const, professionalId: business.professional.id };
+      return (await createMember(business.tenantId, options)).membership.id;
+    }
+
+    /** Dois cadastros com conversa aberta, e a mensagem que traz o telefone de um e o ID do outro. */
+    async function twoRecords(
+      assignedTo: { byPhone: string | null; byUserId: string | null },
+      phone: string | null,
+    ) {
+      const { tenantId, channel } = business;
+      const whatsappUserId = `BR.${crypto.randomUUID()}`;
+      const [lower, higher] = [crypto.randomUUID(), crypto.randomUUID()].sort();
+      const byPhone = await createCustomer(tenantId, { id: lower });
+      const byUserId = await createCustomer(tenantId, { id: higher, phone, whatsappUserId });
+      const talk = (customerId: string, assignedToId: string | null) =>
+        adminDb.conversation.create({
+          data: {
+            ...{ tenantId, channelId: channel.id, customerId, assignedToId },
+            status: assignedToId ? "human" : "automated",
+          },
+        });
+      // Na ordem contrária à dos cadastros.
+      await talk(byUserId.id, assignedTo.byUserId);
+      await talk(byPhone.id, assignedTo.byPhone);
+      const from = { phone: byPhone.phone, whatsappUserId };
+      const message = { externalId: "wamid.junta", from, profileName: null, quotedId: null };
+      const write = () => receiveMessage(channel, { ...message, text: "Oi", sentAt: NOW }, NOW);
+      return { byPhone, byUserId, write };
+    }
+
+    const open = () =>
+      adminDb.conversation.findMany({
+        where: { tenantId: business.tenantId, status: { not: "closed" } },
+        orderBy: { customerId: "asc" },
+      });
+
+    it.each(CHANGES)("PARAR, mudando %s: valem os dois", async (_, changes) => {
+      const { tenantId, channel, customer } = business;
+      const id = await attendantId();
+      await adminDb.conversation.create({
+        data: {
+          ...{ tenantId, channelId: channel.id, customerId: customer.id },
+          ...{ status: "human", assignedToId: id },
+        },
+      });
+      const chat = startChat(business, { phone: customer.phone });
+      await chat.write("PARAR");
+      const { both } = await adminDb.$transaction(async (tx) => {
+        // O robô para aqui, já com a conversa na mão e antes de gravar a resposta.
+        await tx.$executeRaw`
+          SELECT 1 FROM messages WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+        const answering = chat.receive();
+        await untilBlocking(tx);
+        const leaving = change(id, { active: false, ...changes });
+        await untilBlocking(tx, 2);
+        return { both: Promise.all([leaving, answering]) };
+      });
+      const [{ status }, replies] = await both;
+      expect(status).toBe(200);
+      expect(replies).toEqual([expect.stringContaining("você não vai mais receber")]);
+      expect(await open()).toMatchObject([waiting]);
+    });
+
+    it.each(CHANGES)(
+      "e dois cadastros viram um, mudando %s: a conversa volta a esperar",
+      async (_, changes) => {
+        const id = await attendantId();
+        const { byPhone, byUserId, write } = await twoRecords(
+          { byPhone: null, byUserId: id },
+          null,
+        );
+        const { id: booked } = await bookFor(business, { customer: { id: byUserId.id } });
+        const { both } = await adminDb.$transaction(async (tx) => {
+          // Quem junta para aqui, já com os dois cadastros na mão.
+          await tx.$executeRaw`SELECT 1 FROM appointments WHERE id = ${booked}::uuid FOR UPDATE`;
+          const joining = write();
+          await untilBlocking(tx);
+          const leaving = change(id, { active: false, ...changes });
+          await untilBlocking(tx, 2);
+          return { both: Promise.all([leaving, joining]) };
+        });
+        expect((await both)[0].status).toBe(200);
+        expect(await open()).toMatchObject([{ ...waiting, customerId: byPhone.id }]);
+      },
+    );
+
+    it.each([
+      ["que viram um", null, 1],
+      ["e o ID de um passou ao outro", uniquePhone(), 2],
+    ])("e ele atendia os dois cadastros, %s: ninguém trava", async (_, phone, left) => {
+      const id = await attendantId();
+      const { byPhone, byUserId, write } = await twoRecords({ byPhone: id, byUserId: id }, phone);
+      const { both } = await adminDb.$transaction(async (tx) => {
+        // Quem sai para na primeira conversa, e quem escreve, em um dos cadastros.
+        await tx.$executeRaw`
+          SELECT 1 FROM conversations WHERE tenant_id = ${business.tenantId}::uuid FOR UPDATE`;
+        const leaving = change(id, { active: false });
+        await untilBlocking(tx);
+        const writing = write();
+        await untilBlocking(tx, 2);
+        return { both: Promise.all([leaving, writing]) };
+      });
+      expect((await both)[0].status).toBe(200);
+      const owners = [byPhone.id, byUserId.id].slice(0, left);
+      expect(await open()).toMatchObject(owners.map((customerId) => ({ ...waiting, customerId })));
     });
   });
 

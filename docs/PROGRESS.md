@@ -38,7 +38,7 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 
 | O quê | Resultado |
 | --- | --- |
-| Testes unitários e de integração, com Postgres e Redis reais | 1.651 passam, em 78 arquivos |
+| Testes unitários e de integração, com Postgres e Redis reais | 1.675 passam, em 79 arquivos |
 | Testes contra o build de produção, na tela do computador e na do celular | 252 passam |
 | Toda página, achada pelo próprio teste | abre, cabe na tela até com nomes compridos e avisa que está carregando; a que não é do papel da pessoa diz que não existe |
 | Auditoria automática de acessibilidade, em toda página e em cada diálogo e etapa | nenhuma barreira de contraste, nome, papel ou título |
@@ -57,17 +57,22 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 | Duas telas abertas no mesmo cadastro | uma não desfaz o que a outra salvou |
 | Convite e senha nova, com cliques e pedidos ao mesmo tempo | o link vale uma vez, e quem entra com a senha antiga no instante da troca fica de fora |
 | Dois donos que se rebaixam ao mesmo tempo | sempre sobra um |
+| Os dois cadastros de uma pessoa viram um enquanto ela ou a equipe muda a agenda | uma mudança espera a outra, e valem as duas |
+| Alguém da equipe perde o acesso enquanto um cliente dele escreve | a mensagem entra, e a conversa volta a esperar por alguém |
 | "Tentar de novo" o que não chegou | não manda aviso que perdeu o sentido nem repete o que já saiu |
 | Aparelho em Tóquio | mostra e grava a hora do negócio |
 | Aparelho emprestado, confirmação vencida, página aberta de um dia para o outro | nada de quem estava antes fica na tela, e "hoje" é hoje |
 | Navegador de 2023, imitado | marca horário |
 | 112 regras quebradas de propósito, uma por vez, antes da revisão (fora da suíte) | todas acusadas por algum teste |
+| De 9 a 12 mudanças ao mesmo tempo sobre as mesmas pessoas, sorteadas entre 41, em 1.315 rodadas (fora da suíte) | nenhuma trava a outra; no código anterior, 23 impasses em um minuto |
 
 **Revisão independente, duas vezes.** O agente `revisor-qa-seguranca`, que só lê, passou pelas telas e pelo servidor em separado.
 
 - **Na primeira,** apontou 60 pontos: 3 graves, 14 médios e 43 leves. Os graves eram a internet que caía e apagava o que a pessoa digitava, a gravação no negócio errado por quem tem dois abertos e a página pública que não mostrava horário nenhum em navegador de 2023, como o de um iPhone parado no iOS 16.
 - **Na segunda,** conferiu as correções. Nove estavam pela metade, e apareceram mais 25 pontos, nenhum grave: 2 médios, 21 leves e 2 suspeitas. Os médios eram o cancelamento que não se avisava a quem tinha outro horário na mesma hora e os atingidos por uma mudança, que apareciam fora da vista de quem salvou.
 - **Os testes novos mostraram mais quatro defeitos:** um pedido lento segurava todos os links da tela; um diálogo reabria sozinho para quem voltava e avançava depressa; o aviso de que algo não foi salvo sumia com uma versão nova no ar; e, na página pública, quem ia ver seus horários antes da resposta não lia que ela falhou.
+
+**Depois do PR aberto, o CI acusou mais um,** que quase sempre se resolvia sozinho. Se os dois cadastros de uma pessoa viravam um no instante em que ela remarcava e escrevia PARAR, as duas transações paravam uma à outra, e o banco desfazia uma delas. Procurando a mesma causa em outros caminhos, apareceram mais cinco casos, todos raros. Nada se perdia, mas a mensagem do cliente esperava a Meta repeti-la, ou a equipe lia um erro ao cancelar um horário ou desativar alguém. Agora todo teste com banco falha se duas transações se travarem, mesmo que a segunda tentativa dê certo.
 
 Está tudo corrigido, cada defeito com um teste que falhava antes. A exceção é por escolha: painel aberto mantém a pessoa dentro ([decisão 66](DECISIONS.md#66-painel-aberto-conta-como-uso)).
 
