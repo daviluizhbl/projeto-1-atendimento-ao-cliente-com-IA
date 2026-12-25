@@ -1,0 +1,130 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { createBookableBusiness, linkFromEmail } from "./fixtures";
+import { newAddress } from "./network";
+import { signIn } from "./sign-in";
+
+// Quem entra na equipe, e quem esqueceu a senha: ninguém além da própria pessoa a conhece.
+
+const test = base.extend({ extraHTTPHeaders: async ({}, provide) => provide(newAddress()) });
+
+const PASSWORD = "uma frase que so eu sei";
+const menu = (page: Page) => page.getByRole("navigation", { name: "Painel" });
+
+test("convite: a pessoa escolhe a própria senha e entra só no que é dela", async ({
+  page,
+  browser,
+}) => {
+  const business = await createBookableBusiness();
+  const email = `convidada-${business.slug}@agendaia.test`;
+  await signIn(page, business.owner);
+  await expect(page).toHaveURL("/painel");
+  await page.goto("/painel/configuracoes/equipe");
+  await page.getByRole("button", { name: "Convidar" }).click();
+  const dialog = page.getByRole("dialog", { name: "Convidar para a equipe" });
+  await dialog.getByLabel("E-mail").fill(email);
+  await dialog.getByLabel("Atende como").selectOption("Rita");
+  await dialog.getByRole("button", { name: "Enviar convite" }).click();
+  await expect(page.getByText("Convite enviado.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Convites em aberto" })).toContainText(email);
+
+  const link = await linkFromEmail("convite", email);
+  const context = await browser.newContext({ extraHTTPHeaders: newAddress() });
+  const guest = await context.newPage();
+  await guest.goto(link);
+  await expect(guest.getByRole("heading", { name: "Estúdio Aberto convidou você" })).toBeVisible();
+  await guest.getByLabel("Seu nome").fill("Rita Alves");
+  await guest.getByLabel("Senha", { exact: true }).fill("curta");
+  await guest.getByRole("button", { name: "Aceitar convite" }).click();
+  await expect(guest.getByLabel("Senha", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  await guest.getByLabel("Senha", { exact: true }).fill(PASSWORD);
+  await guest.getByRole("button", { name: "Aceitar convite" }).click();
+
+  await guest.waitForURL("/painel");
+  await expect(guest.getByRole("heading", { name: "Sua agenda de hoje" })).toBeVisible();
+  await expect(menu(guest).getByRole("link")).toHaveText(["Hoje", "Agenda"]);
+  for (const path of ["servicos", "configuracoes/equipe", "atendimentos", "clientes"]) {
+    await guest.goto(`/painel/${path}`);
+    await expect(
+      guest.getByRole("heading", { name: "Não encontramos o que você procura" }),
+    ).toBeVisible();
+  }
+
+  // O link fica no histórico do navegador, mas só serve uma vez.
+  await guest.goto(link);
+  await expect(
+    guest.getByRole("heading", { name: "Não dá para abrir este convite" }),
+  ).toBeVisible();
+  await context.close();
+
+  // Sem acesso: sai de onde estiver.
+  await page.reload();
+  await page
+    .getByRole("list", { name: "Quem entra no painel" })
+    .getByRole("button", { name: /Rita Alves/ })
+    .click();
+  await page.getByLabel("Pode entrar no painel").uncheck();
+  await page.getByRole("button", { name: "Salvar acesso" }).click();
+  await expect(page.getByText(/^Acesso salvo\./)).toBeVisible();
+  const blocked = await browser.newContext({ extraHTTPHeaders: newAddress() });
+  const refused = await blocked.newPage();
+  await signIn(refused, email, PASSWORD);
+  await expect(refused.getByRole("alert").first()).toBeVisible();
+  await expect(refused).toHaveURL("/login");
+  await blocked.close();
+});
+
+test("quem já tem conta aceita o convite com a senha de sempre e troca de negócio", async ({
+  page,
+}) => {
+  const first = await createBookableBusiness({ name: "Clínica Um" });
+  const second = await createBookableBusiness({ name: "Clínica Dois" });
+  await signIn(page, second.owner);
+  await expect(page).toHaveURL("/painel");
+  await page.goto("/painel/configuracoes/equipe");
+  await page.getByRole("button", { name: "Convidar" }).click();
+  await page.getByRole("dialog").getByLabel("E-mail").fill(first.owner);
+  await page.getByRole("dialog").getByRole("button", { name: "Enviar convite" }).click();
+  await expect(page.getByText("Convite enviado.")).toBeVisible();
+  const link = await linkFromEmail("convite", first.owner);
+  await page.getByRole("button", { name: "Sair" }).click();
+  await page.waitForURL("/login");
+
+  await page.goto(link);
+  await expect(page.getByText("Você já tem uma conta com este e-mail.")).toBeVisible();
+  await page.getByRole("button", { name: "Aceitar convite" }).click();
+  await expect(page.getByRole("heading", { name: "Convite aceito" })).toBeVisible();
+
+  await signIn(page, first.owner);
+  const banner = page.getByRole("banner");
+  await expect(banner).toContainText("Clínica");
+  const [here, there] = (await banner.textContent())?.includes("Clínica Um")
+    ? ["Clínica Um", "Clínica Dois"]
+    : ["Clínica Dois", "Clínica Um"];
+  await page.getByRole("button", { name: "Trocar negócio" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: there }).click();
+  await expect(banner).toContainText(there);
+  await expect(banner).not.toContainText(here);
+});
+
+test("senha esquecida: o link do e-mail troca, e a antiga deixa de valer", async ({ page }) => {
+  const { owner } = await createBookableBusiness();
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Esqueci a senha" }).click();
+  await page.waitForURL("/esqueci-a-senha");
+  await page.getByRole("textbox", { name: "E-mail" }).fill(owner);
+  await page.getByRole("button", { name: "Enviar link" }).click();
+  await expect(page.getByRole("status").filter({ hasText: owner })).toContainText(
+    "vale por 1 hora",
+  );
+
+  const link = await linkFromEmail("redefinir-senha", owner);
+  await page.goto(link);
+  await page.getByLabel("Senha nova").fill(PASSWORD);
+  await page.getByRole("button", { name: "Trocar senha" }).click();
+  await expect(page.getByText(/^Senha trocada\./)).toBeVisible();
+
+  await signIn(page, owner);
+  await expect(page.getByText("E-mail ou senha incorretos.")).toBeVisible();
+  await signIn(page, owner, PASSWORD);
+  await expect(page).toHaveURL("/painel");
+});

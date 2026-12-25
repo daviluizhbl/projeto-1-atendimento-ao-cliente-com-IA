@@ -1,14 +1,19 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { expect, test as base, type APIRequestContext } from "@playwright/test";
-import { addDaysToDate, instantAt, localDate } from "@/lib/time";
+import { instantAt } from "@/lib/time";
 import { DEMO_PASSWORD } from "../prisma/seed";
-import { createBookableBusiness, deliverCodes, type BookableBusiness } from "./fixtures";
+import {
+  createBookableBusiness,
+  DAY,
+  deliverCodes,
+  TIMEZONE,
+  type BookableBusiness,
+} from "./fixtures";
+import { newAddress } from "./network";
 
 // As regras são provadas nos testes de integração. Aqui a API responde por HTTP, no build que
 // vai para o ar: entram na conta os endereços, os cookies e o cache do Next.
 
-const TIMEZONE = "America/Sao_Paulo";
-const DAY = addDaysToDate(localDate(new Date(), TIMEZONE), 2);
 const slot = (hour: number) => instantAt(DAY, hour * 60, TIMEZONE).toISOString();
 
 const CODE = "123456";
@@ -24,10 +29,9 @@ const test = base.extend<Fixtures>({
   newDevice: async ({ playwright, baseURL }, provide) => {
     const devices: APIRequestContext[] = [];
     await provide(async () => {
-      const address = `2001:db8:${randomBytes(2).toString("hex")}:${randomBytes(2).toString("hex")}::1`;
       const device = await playwright.request.newContext({
         baseURL,
-        extraHTTPHeaders: { "x-forwarded-for": address },
+        extraHTTPHeaders: newAddress(),
       });
       devices.push(device);
       return device;

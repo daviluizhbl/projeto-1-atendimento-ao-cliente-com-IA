@@ -1,14 +1,25 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
+import { expect } from "@playwright/test";
 import type { PrismaClient } from "@/generated/prisma/client";
-import type { MemberRole } from "@/generated/prisma/enums";
-import { instantAt, localDate } from "@/lib/time";
+import type {
+  AppointmentStatus,
+  ConversationCategory,
+  ConversationPriority,
+  MemberRole,
+} from "@/generated/prisma/enums";
+import { addDaysToDate, instantAt, localDate } from "@/lib/time";
 import { hashPassword } from "@/server/modules/auth/passwords";
+import { createToken, sha256 } from "@/server/platform/crypto";
 import { createPrismaClient } from "@/server/platform/db/connection";
 import { DEMO_LOGINS, DEMO_PASSWORD } from "../prisma/seed";
 import { isolatedEnv } from "../tests/support/isolated-env";
 
 // A agenda do negócio de exemplo muda com o dia e com a hora, então não serve de gabarito.
 // Aqui ficam os horários e as contas que os testes conferem: valem a qualquer momento.
+
+export const TIMEZONE = "America/Sao_Paulo";
+/** Depois de amanhã: sempre no futuro, com folga para qualquer antecedência. */
+export const DAY = addDaysToDate(localDate(new Date(), TIMEZONE), 2);
 
 const rafael = DEMO_LOGINS.staff;
 const diego = DEMO_LOGINS.staffWhoSeesAll;
@@ -25,6 +36,9 @@ const EARLY_SLOTS = [
 
 export const EARLY_SERVICE = "Serviço de teste";
 const EARLY_SERVICE_MINUTES = 30;
+
+/** Nascem junto com todo negócio, com os valores padrão. */
+const SETTINGS = { settings: { create: {} }, aiSettings: { create: {} } };
 
 /** Contas de um negócio sem nenhum agendamento, com a mesma senha das de exemplo. */
 export const EMPTY_BUSINESS_LOGINS = {
@@ -49,7 +63,7 @@ export async function seedFixtures(prisma: PrismaClient): Promise<void> {
   await prisma.$executeRaw`ALTER TABLE tenants DROP CONSTRAINT tenants_known_timezone`;
 
   const { id: tenantId } = await prisma.tenant.create({
-    data: { slug: "e2e-vazio", name: "Salão Vazio" },
+    data: { slug: "e2e-vazio", name: "Salão Vazio", ...SETTINGS },
   });
   await createAccount(prisma, tenantId, EMPTY_BUSINESS_LOGINS.owner, "owner");
   await createAccount(prisma, tenantId, EMPTY_BUSINESS_LOGINS.unlinkedStaff, "staff");
@@ -61,7 +75,7 @@ export async function createBrokenBusiness() {
   const login = `${slug}@agendaia.test`;
   await withDatabase(async (prisma) => {
     const { id: tenantId } = await prisma.tenant.create({
-      data: { slug, name: "Clínica Quebrada", timezone: "Fuso/Inexistente" },
+      data: { slug, name: "Clínica Quebrada", timezone: "Fuso/Inexistente", ...SETTINGS },
     });
     await createAccount(prisma, tenantId, login, "staff");
   });
@@ -75,31 +89,42 @@ export async function createBrokenBusiness() {
 
 export type BookableBusiness = Awaited<ReturnType<typeof createBookableBusiness>>;
 
+interface BusinessOptions {
+  name?: string;
+  team?: string[];
+  /** Outros serviços, além do corte. */
+  services?: string[];
+}
+
 /**
- * Negócio aberto todo dia das 9h às 18h, com uma profissional, um serviço de 30 minutos e um
- * número de WhatsApp simulado, que tem o mesmo nome do slug.
+ * Negócio aberto todo dia das 9h às 18h, com um serviço de 30 minutos que a equipe toda faz e
+ * um número de WhatsApp simulado, que tem o mesmo nome do slug.
  */
-export async function createBookableBusiness() {
+export async function createBookableBusiness({
+  name = "Estúdio Aberto",
+  team = ["Rita"],
+  services = [],
+}: BusinessOptions = {}) {
   const slug = `e2e-${randomUUID()}`;
   const owner = `${slug}@agendaia.test`;
   const priceCents = 50_00;
-  const [tenantId, serviceId] = await withDatabase(async (prisma) => {
+  const created = await withDatabase(async (prisma) => {
     const { id: tenantId } = await prisma.tenant.create({
       data: {
         slug,
-        name: "Estúdio Aberto",
-        settings: { create: {} },
-        aiSettings: { create: {} },
+        name,
+        phone: "+551133334444",
+        ...SETTINGS,
         messagingChannels: { create: { provider: "fake", externalId: slug } },
       },
     });
-    const { id: professionalId } = await prisma.professional.create({
-      data: { tenantId, name: "Rita" },
-    });
-    const { id: serviceId } = await prisma.service.create({
-      data: { tenantId, name: "Corte", durationMinutes: 30, priceCents },
-    });
-    await prisma.professionalService.create({ data: { tenantId, professionalId, serviceId } });
+    const serviceIds: string[] = [];
+    for (const service of ["Corte", ...services]) {
+      const { id } = await prisma.service.create({
+        data: { tenantId, name: service, durationMinutes: 30, priceCents },
+      });
+      serviceIds.push(id);
+    }
     const everyDay = [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
       tenantId,
       weekday,
@@ -107,14 +132,100 @@ export async function createBookableBusiness() {
       endMinute: 1080,
     }));
     await prisma.businessHour.createMany({ data: everyDay });
-    await prisma.professionalShift.createMany({
-      data: everyDay.map((day) => ({ ...day, professionalId })),
-    });
+    const professionalIds: string[] = [];
+    for (const professional of team) {
+      const { id: professionalId } = await prisma.professional.create({
+        data: { tenantId, name: professional },
+      });
+      professionalIds.push(professionalId);
+      await prisma.professionalService.createMany({
+        data: serviceIds.map((serviceId) => ({ tenantId, professionalId, serviceId })),
+      });
+      await prisma.professionalShift.createMany({
+        data: everyDay.map((day) => ({ ...day, professionalId })),
+      });
+    }
     await createAccount(prisma, tenantId, owner, "owner");
-    return [tenantId, serviceId] as const;
+    return { tenantId, serviceId: serviceIds[0] ?? "", professionalIds };
   });
-  return { slug, owner, tenantId, serviceId, priceCents };
+  return { slug, owner, priceCents, ...created };
 }
+
+interface Booked {
+  startsAt: Date;
+  customer: string;
+  status?: AppointmentStatus;
+}
+
+/** Um horário que já estava marcado, com quem é da equipe há mais tempo. */
+export const bookFor = (
+  { tenantId, serviceId, professionalIds, priceCents }: BookableBusiness,
+  { startsAt, customer, status = "confirmed" }: Booked,
+) =>
+  withDatabase(async (prisma) => {
+    const [professionalId = ""] = professionalIds;
+    const endsAt = new Date(startsAt.getTime() + 30 * 60_000);
+    const { id: customerId } = await prisma.customer.create({
+      data: { tenantId, name: customer },
+    });
+    await prisma.appointment.create({
+      data: {
+        ...{ tenantId, serviceId, professionalId, customerId, status, priceCents },
+        ...{ startsAt, endsAt, blockedFrom: startsAt, blockedUntil: endsAt },
+        source: "panel",
+      },
+    });
+  });
+
+interface Waiting {
+  customer: string;
+  text: string;
+  category?: ConversationCategory;
+  priority?: ConversationPriority;
+  /** O que a IA sugeriu responder. */
+  draft?: string;
+}
+
+/** Uma conversa em que o robô parou e chamou a equipe agora mesmo. */
+export const callTeam = (
+  { tenantId }: BookableBusiness,
+  { customer, text, category = "suporte", priority = "media", draft }: Waiting,
+) =>
+  withDatabase(async (prisma) => {
+    const channel = await prisma.messagingChannel.findFirstOrThrow({ where: { tenantId } });
+    const { id: customerId } = await prisma.customer.create({
+      data: { tenantId, name: customer, phone: `+55119${randomInt(60_000_000, 99_999_999)}` },
+    });
+    const { id: conversationId } = await prisma.conversation.create({
+      data: {
+        ...{ tenantId, customerId, category, priority },
+        channelId: channel.id,
+        status: "waiting_human",
+        lastMessageAt: new Date(),
+      },
+    });
+    const received = { direction: "inbound", status: "received", authorType: "customer" } as const;
+    await prisma.message.create({
+      data: { ...received, tenantId, conversationId, body: text, handledAt: new Date() },
+    });
+    if (draft) {
+      const suggested = { direction: "outbound", status: "draft", authorType: "ai" } as const;
+      await prisma.message.create({
+        data: { ...suggested, tenantId, conversationId, body: draft },
+      });
+    }
+    await prisma.auditLog.create({
+      data: {
+        tenantId,
+        entityType: "conversation",
+        entityId: conversationId,
+        action: "handed_over",
+        actorType: "system",
+        after: { reason: "requested", category, priority },
+      },
+    });
+    return conversationId;
+  });
 
 /** Códigos que "chegaram" a telefones novos. O de verdade só sai na mensagem, nunca na API. */
 export async function deliverCodes({ tenantId }: BookableBusiness, code: string, count: number) {
@@ -132,6 +243,31 @@ export async function deliverCodes({ tenantId }: BookableBusiness, code: string,
     }),
   );
   return sent.map(({ id }) => id);
+}
+
+/** Troca o código que foi pedido por um conhecido: o de verdade só sai na mensagem. */
+export async function knowCode(verificationId: string, code: string): Promise<void> {
+  const codeHash = await hashPassword(code);
+  await withDatabase((prisma) =>
+    prisma.phoneVerification.update({ where: { id: verificationId }, data: { codeHash } }),
+  );
+}
+
+/** O link que "chegou" por e-mail. Pelo mesmo motivo, com um token conhecido no lugar. */
+export async function linkFromEmail(kind: "convite" | "redefinir-senha", email: string) {
+  const token = createToken();
+  const data = { tokenHash: sha256(token) };
+  const replaceToken = async () => {
+    const { count } = await withDatabase((prisma) =>
+      kind === "convite"
+        ? prisma.memberInvite.updateMany({ where: { email, tokenHash: { not: null } }, data })
+        : prisma.passwordReset.updateMany({ where: { user: { email }, usedAt: null }, data }),
+    );
+    return count;
+  };
+  // A página responde sem esperar o e-mail sair.
+  await expect.poll(replaceToken).toBe(1);
+  return `/${kind}#${token}`;
 }
 
 async function createAccount(

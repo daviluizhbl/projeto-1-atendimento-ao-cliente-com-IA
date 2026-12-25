@@ -1,0 +1,233 @@
+import { randomUUID } from "node:crypto";
+import { expect, test, type Page } from "@playwright/test";
+import { instantAt } from "@/lib/time";
+import { bookFor, callTeam, createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures";
+import { signIn } from "./sign-in";
+
+// Quem administra o negócio mudando os cadastros e as regras. O que se confere aqui é o que só a
+// tela mostra: que salvou, que continua lá ao recarregar e que chega ao cliente.
+
+async function open(page: Page, owner: string, path: string): Promise<void> {
+  await signIn(page, owner);
+  await expect(page).toHaveURL("/painel");
+  await page.goto(path);
+}
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** O aviso de que deu certo, no canto da tela. */
+const notice = (page: Page, text: string) => page.getByText(text, { exact: true });
+
+test("serviço novo aparece com preço para o cliente, e fora de uso some", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await open(page, business.owner, "/painel/servicos/novo");
+  await button(page, "Criar serviço").click();
+  await expect(page.getByLabel("Nome", { exact: true })).toHaveAccessibleDescription(
+    "Preencha este campo.",
+  );
+
+  await page.getByLabel("Nome", { exact: true }).fill("Barba");
+  await page.getByLabel("Duração", { exact: true }).fill("45");
+  await page.getByLabel("Preço em reais").fill("35,50");
+  await button(page, "Criar serviço").click();
+  await expect(page).toHaveURL("/painel/servicos");
+  await expect(page.getByRole("listitem").filter({ hasText: "Barba" })).toContainText(
+    /45 min · Rita.*R\$\s35,50/,
+  );
+
+  await page.goto(`/agendar/${business.slug}`);
+  await expect(page.getByRole("button", { name: /^Barba/ })).toContainText(/R\$\s35,50/);
+
+  await page.goto("/painel/servicos");
+  await page.getByRole("link", { name: "Barba" }).click();
+  await page.getByLabel("Em uso").uncheck();
+  await button(page, "Salvar serviço").click();
+  await expect(notice(page, "Serviço salvo.")).toBeVisible();
+  // Com um serviço só, a página pública nem pergunta qual.
+  await page.goto(`/agendar/${business.slug}`);
+  await expect(page.getByRole("heading", { name: "Que dia e que hora?" })).toBeVisible();
+  await expect(page.getByText("Barba")).toHaveCount(0);
+});
+
+test("horário de trabalho: nada é gravado antes de 'Salvar horário'", async ({ page }) => {
+  const business = await createBookableBusiness();
+  const [professionalId] = business.professionalIds;
+  await open(page, business.owner, `/painel/profissionais/${professionalId}`);
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() !== "GET") writes.push(new URL(request.url()).pathname);
+  });
+
+  await button(page, "Tirar: Segunda-feira, turno, 09:00 às 18:00").click();
+  await expect(page.getByRole("group", { name: "Segunda-feira" })).toContainText("Não atende");
+  await button(page, "Acrescentar turno: segunda-feira").click();
+  const ends = page.getByLabel("Segunda-feira, turno, termina às");
+  await ends.fill("");
+  await button(page, "Salvar horário").click();
+  await expect(page.getByText("Preencha o começo e o fim de cada horário.")).toBeVisible();
+  await ends.fill("13:00");
+  await button(page, "Acrescentar pausa: segunda-feira").click();
+  await page.getByLabel("Segunda-feira, pausa, nome").fill("Café");
+  await page.getByLabel("Segunda-feira, pausa, começa às").fill("10:00");
+  await page.getByLabel("Segunda-feira, pausa, termina às").fill("10:15");
+  expect(writes).toEqual([]);
+
+  await button(page, "Salvar horário").click();
+  await expect(notice(page, "Horário de trabalho salvo.")).toBeVisible();
+  expect(writes).toEqual([`/api/professionals/${professionalId}/schedule`]);
+
+  await page.reload();
+  await expect(ends).toHaveValue("13:00");
+  await expect(page.getByLabel("Segunda-feira, pausa, nome")).toHaveValue("Café");
+  await expect(page.getByLabel("Terça-feira, turno, termina às")).toHaveValue("18:00");
+
+  await button(page, "Repetir segunda-feira nos outros dias").click();
+  await expect(page.getByLabel("Domingo, turno, termina às")).toHaveValue("13:00");
+  await expect(page.getByLabel("Domingo, pausa, nome")).toHaveValue("Café");
+});
+
+test("fechar um dia mostra quem estava marcado e tira o dia da página pública", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await bookFor(business, { startsAt: instantAt(DAY, 600, TIMEZONE), customer: "Duda" });
+  await open(page, business.owner, "/painel/configuracoes/funcionamento");
+
+  await page.getByLabel("Dia", { exact: true }).fill(DAY);
+  await page.getByLabel("Nome", { exact: true }).fill("Festa da cidade");
+  await button(page, "Fechar este dia").click();
+  await expect(notice(page, "Dia fechado. Ninguém marca nele.")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Horários atingidos" })).toContainText("Duda");
+  await expect(page.getByRole("list", { name: "Próximos dias fechados" })).toContainText(
+    "Festa da cidade",
+  );
+
+  await page.goto(`/agendar/${business.slug}`);
+  const days = page.getByRole("group", { name: "Dia", exact: true }).getByRole("button");
+  await expect(days.nth(1)).toBeEnabled();
+  await expect(days.nth(2)).toBeDisabled();
+  await expect(days.nth(3)).toBeEnabled();
+});
+
+test("link novo: o antigo continua levando à página, inclusive a dos horários", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  const slug = `novo-${randomUUID().slice(0, 8)}`;
+  await open(page, business.owner, "/painel/configuracoes/negocio");
+  await page.getByLabel("Final do link").fill("Com Espaço");
+  await button(page, "Trocar link").click();
+  await expect(page.getByLabel("Final do link")).toHaveAttribute("aria-invalid", "true");
+  await page.getByLabel("Final do link").fill(slug);
+  await button(page, "Trocar link").click();
+  await expect(notice(page, "Link trocado. O antigo leva ao novo.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Abrir" })).toHaveAttribute(
+    "href",
+    new RegExp(`/agendar/${slug}$`),
+  );
+
+  await page.goto(`/agendar/${business.slug}`);
+  await page.waitForURL(`/agendar/${slug}`);
+  await page.goto(`/agendar/${business.slug}/horarios`);
+  await page.waitForURL(`/agendar/${slug}/horarios`);
+  await expect(page.getByRole("heading", { name: "Seus horários" })).toBeVisible();
+});
+
+test("regras, lembretes e robô continuam como foram salvos", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await open(page, business.owner, "/painel/configuracoes/regras");
+  await page.getByLabel("Os horários começam a cada").selectOption("30 min");
+  await page.getByLabel("Para cancelar sozinho, avisar com", { exact: true }).fill("3");
+  await page
+    .getByLabel("Unidade de para cancelar sozinho, avisar com")
+    .selectOption({ label: "horas" });
+  await button(page, "Salvar regras").click();
+  await expect(notice(page, "Regras salvas.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Para cancelar sozinho, avisar com", { exact: true })).toHaveValue(
+    "3",
+  );
+
+  await page.goto("/painel/configuracoes/mensagens");
+  await button(page, "Outro lembrete").click();
+  await page.getByLabel("Quanto antes", { exact: true }).last().fill("2");
+  await page.getByLabel("Unidade de quanto antes").last().selectOption({ label: "horas" });
+  await button(page, "Salvar lembretes").click();
+  await expect(notice(page, "Lembretes salvos.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Quanto antes", { exact: true })).toHaveValue("2");
+
+  await page.goto("/painel/configuracoes/robo");
+  await page.getByLabel("Nome do assistente").fill("Nina");
+  await page.getByLabel("Cancelamento").uncheck();
+  await page.getByLabel("Segue sozinho a partir de (%)").fill("140");
+  await button(page, "Salvar robô").click();
+  await expect(page.getByText("Use um número de 0 a 100.")).toBeVisible();
+  await page.getByLabel("Segue sozinho a partir de (%)").fill("90");
+  await button(page, "Salvar robô").click();
+  await expect(notice(page, "Robô salvo. Vale a partir da próxima mensagem.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Nome do assistente")).toHaveValue("Nina");
+  await expect(page.getByLabel("Cancelamento")).not.toBeChecked();
+  await expect(page.getByLabel("Agendamento")).toBeChecked();
+  await expect(page.getByLabel("Segue sozinho a partir de (%)")).toHaveValue("90");
+});
+
+test("resposta pronta: escreve, corrige e apaga", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await open(page, business.owner, "/painel/configuracoes/respostas");
+  await button(page, "Nova resposta").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Assunto").fill("Estacionamento");
+  await dialog.getByLabel("Palavras que o cliente usa").fill("estacionar, vaga de carro");
+  await dialog.getByLabel("Resposta", { exact: true }).fill("Temos convênio na rua de trás.");
+  await button(page, "Salvar resposta").click();
+  await expect(notice(page, "Resposta salva.")).toBeVisible();
+
+  const answers = page.getByRole("list", { name: "Respostas prontas" });
+  await answers.getByRole("button", { name: /Estacionamento/ }).click();
+  await dialog.getByLabel("Resposta", { exact: true }).fill("Temos duas vagas na porta.");
+  await button(page, "Salvar resposta").click();
+  await expect(answers).toContainText("Temos duas vagas na porta.");
+
+  await answers.getByRole("button", { name: /Estacionamento/ }).click();
+  await button(page, "Apagar esta resposta").click();
+  await expect(page.getByText("Nenhuma resposta pronta")).toBeVisible();
+});
+
+test("quem pediu para parar deixa de ser avisado", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await callTeam(business, { customer: "Fábio", text: "Oi" });
+  await open(page, business.owner, "/painel/clientes");
+  await page.getByLabel("Nome ou telefone").fill("fabio");
+  await button(page, "Procurar").click();
+  await page.getByRole("link", { name: "Fábio" }).click();
+  await button(page, "Parar de avisar").click();
+  await expect(page.getByText(/^Pediu para PARAR/)).toBeVisible();
+  await page.reload();
+  await expect(button(page, "Voltar a avisar")).toBeVisible();
+});
+
+test("envio que não saiu acende o aviso, e só some quando alguém decide", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await withDatabase((prisma) =>
+    prisma.outboxEvent.create({
+      data: {
+        tenantId: business.tenantId,
+        type: "agenda.released",
+        payload: {},
+        dedupeKey: randomUUID(),
+        status: "dead",
+        lastError: "provider_unavailable",
+      },
+    }),
+  );
+  await open(page, business.owner, "/painel");
+  await expect(page.getByText("1 envio não saiu.")).toBeVisible();
+  await page.getByRole("link", { name: "Ver", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Envios que não saíram" })).toContainText(
+    "Oferta do horário que abriu",
+  );
+  await button(page, "Deixar para lá: Oferta do horário que abriu").click();
+  await expect(page.getByText("Nenhum. Está tudo em dia.")).toBeVisible();
+  await expect(page.getByText("1 envio não saiu.")).toHaveCount(0);
+});

@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { localDate } from "@/lib/time";
+import { listConversations, readConversation } from "@/server/modules/conversations/inbox";
 import { assertLocalDatabase, DEMO_LOGINS, DEMO_PASSWORD, seedDemo } from "../../prisma/seed";
 import { adminDb, createBusiness } from "../support/fixtures";
 import { attemptLogin } from "../support/http";
@@ -62,6 +63,21 @@ describe("negócio de exemplo", () => {
       const appointments = await adminDb.appointment.findMany({ where: { tenantId } });
       const days = appointments.map(({ startsAt }) => localDate(startsAt, "America/Sao_Paulo"));
       expect(days, day).toContain(day);
+    }
+  });
+
+  it("tem uma conversa em cada situação, e a que espera diz por quê e traz rascunho", async () => {
+    const { id: tenantId } = await demo();
+    const conversations = await listConversations(tenantId, { status: "waiting_human" });
+    expect(conversations.map(({ category, priority }) => [category, priority])).toEqual([
+      ["reclamacoes", "alta"],
+      ["financeiro", "media"],
+    ]);
+    const urgent = await readConversation(tenantId, conversations[0]?.id ?? "");
+    expect(urgent.handoffReason).toBe("sensitive");
+    expect(urgent.draft).toContain("Sentimos muito");
+    for (const status of ["human", "automated", "closed"] as const) {
+      expect(await listConversations(tenantId, { status }), status).toHaveLength(1);
     }
   });
 
