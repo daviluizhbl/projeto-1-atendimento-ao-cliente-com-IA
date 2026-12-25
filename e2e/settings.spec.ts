@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { instantAt } from "@/lib/time";
+import { formatDate } from "@/lib/format";
+import { addDaysToDate, instantAt } from "@/lib/time";
 import { expectNoBarriers } from "./barriers";
 import { bookFor, callTeam, createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures";
+import { hold } from "./network";
 import { signIn } from "./sign-in";
 
 // Quem administra o negócio mudando os cadastros e as regras. O que se confere aqui é o que só a
@@ -19,6 +21,8 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const HOURS = "60";
 /** O aviso de que deu certo, no canto da tela. */
 const notice = (page: Page, text: string) => page.getByText(text, { exact: true });
+/** Quem ficou marcado onde não seria mais atendido. */
+const affected = (page: Page) => page.getByRole("list", { name: "Horários atingidos" });
 
 test("serviço novo aparece com preço para o cliente, e fora de uso some", async ({ page }) => {
   const business = await createBookableBusiness();
@@ -95,17 +99,24 @@ test("fechar um dia mostra quem estava marcado e tira o dia da página pública"
   await bookFor(business, { startsAt: instantAt(DAY, 600, TIMEZONE), customer: "Duda" });
   await open(page, business.owner, "/painel/configuracoes/funcionamento");
 
-  await page.getByLabel("Dia", { exact: true }).fill(DAY);
-  await page.getByLabel("Nome", { exact: true }).fill("Festa da cidade");
-  await button(page, "Fechar este dia").click();
+  const closed = page.getByRole("list", { name: "Próximos dias fechados" });
+  const close = async (date: string, name: string) => {
+    await page.getByLabel("Dia", { exact: true }).fill(date);
+    await page.getByLabel("Nome", { exact: true }).fill(name);
+    await button(page, "Fechar este dia").click();
+    await expect(closed).toContainText(name);
+    await expect(page.getByLabel("Nome", { exact: true })).toHaveValue("");
+  };
+  await close(DAY, "Festa da cidade");
   await expect(notice(page, "Dia fechado. Ninguém marca nele.")).toBeVisible();
+  await expect(page.getByRole("paragraph").filter({ hasText: "Há horários" })).toBeFocused();
+
+  // Fechar também o dia seguinte não faz esquecer quem ficou de fora do primeiro.
+  const duda = affected(page).getByRole("button", { name: /^Duda/ });
+  await close(addDaysToDate(DAY, 1), "Emenda");
   await expect(button(page, "Fechar este dia")).toBeFocused();
-  await expect(page.getByLabel("Nome", { exact: true })).toHaveValue("");
 
   // Quem ficou de fora se resolve ali mesmo, sem sair da página.
-  const duda = page
-    .getByRole("list", { name: "Horários atingidos" })
-    .getByRole("button", { name: /^Duda/ });
   await duda.click();
   const details = page.getByRole("dialog");
   await details.getByRole("button", { name: "Cancelar horário" }).click();
@@ -113,15 +124,17 @@ test("fechar um dia mostra quem estava marcado e tira o dia da página pública"
   await expect(notice(page, "Horário cancelado: Duda.")).toBeVisible();
   await expect(duda).toHaveText(/Resolvido/);
   await expect(page).toHaveURL("/painel/configuracoes/funcionamento");
-  await expect(page.getByRole("list", { name: "Próximos dias fechados" })).toContainText(
-    "Festa da cidade",
-  );
+
+  // Aberto de novo, o dia não tem mais ninguém de fora.
+  await button(page, `Voltar a abrir em ${formatDate(DAY, "short")}`).click();
+  await expect(closed).not.toContainText("Festa da cidade");
+  await expect(affected(page)).toHaveCount(0);
 
   await page.goto(`/agendar/${business.slug}`);
   const days = page.getByRole("group", { name: "Dia", exact: true }).getByRole("button");
-  await expect(days.nth(1)).toBeEnabled();
-  await expect(days.nth(2)).toBeDisabled();
-  await expect(days.nth(3)).toBeEnabled();
+  await expect(days.nth(2)).toBeEnabled();
+  await expect(days.nth(3)).toBeDisabled();
+  await expect(days.nth(4)).toBeEnabled();
 });
 
 test("toda mudança que deixa alguém de fora diz quem ficou, na própria tela", async ({ page }) => {
@@ -159,13 +172,15 @@ test("toda mudança que deixa alguém de fora diz quem ficou, na própria tela",
   ] as const;
   for (const [path, change, save, reason] of changes) {
     await page.goto(path);
-    const affected = page.getByRole("list", { name: "Horários atingidos" });
     await expect(button(page, save)).toBeVisible();
-    await expect(affected).toHaveCount(0);
+    await expect(affected(page)).toHaveCount(0);
     await change();
     await button(page, save).click();
-    await expect(page.getByText(reason)).toBeVisible();
-    await expect(affected).toContainText("Duda");
+    await expect(affected(page)).toContainText("Duda");
+    // A lista nasce longe do botão, que fica no pé da página: a tela e o foco vão até ela.
+    const explanation = page.getByRole("paragraph").filter({ hasText: reason });
+    await expect(explanation).toBeFocused();
+    await expect(explanation).toBeInViewport({ ratio: 0.99 });
     await expectNoBarriers(page, `${path}, com alguém de fora`);
   }
 });
@@ -244,6 +259,7 @@ test("resposta pronta: escreve, corrige e apaga", async ({ page }) => {
   const business = await createBookableBusiness();
   await open(page, business.owner, "/painel/configuracoes/respostas");
   await button(page, "Nova resposta").click();
+  await expectNoBarriers(page, "Nova resposta");
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Assunto").fill("Estacionamento");
   await dialog.getByLabel("Palavras que o cliente usa").fill("estacionar, vaga de carro");
@@ -262,6 +278,7 @@ test("resposta pronta: escreve, corrige e apaga", async ({ page }) => {
   await dialog.getByLabel("Resposta", { exact: true }).fill("Uma vaga só.");
   await button(page, "Apagar esta resposta").click();
   const question = page.getByRole("dialog", { name: "Apagar esta resposta?" });
+  await expectNoBarriers(page, "Apagar a resposta");
   await question.getByRole("button", { name: "Voltar" }).click();
   await expect(question).toHaveCount(0);
   await expect(dialog.getByLabel("Resposta", { exact: true })).toHaveValue("Uma vaga só.");
@@ -271,11 +288,35 @@ test("resposta pronta: escreve, corrige e apaga", async ({ page }) => {
   await expect(dialog).toHaveCount(0);
 });
 
+test("o que demora a salvar não fecha a resposta que a pessoa abriu depois", async ({ page }) => {
+  const business = await createBookableBusiness();
+  const { tenantId } = business;
+  await withDatabase((prisma) =>
+    prisma.readyAnswer.createMany({
+      data: ["Convênio", "Estacionamento"].map((title) => ({
+        ...{ tenantId, title, keywords: ["vaga"], answer: "Ainda não temos." },
+      })),
+    }),
+  );
+  await open(page, business.owner, "/painel/configuracoes/respostas");
+  const release = await hold(page, "**/api/business/answers/*");
+  const dialog = page.getByRole("dialog");
+  await button(page, "Estacionamento").click();
+  await dialog.getByLabel("Resposta", { exact: true }).fill("Duas vagas na porta.");
+  await button(page, "Salvar resposta").click();
+  await dialog.getByRole("button", { name: "Fechar" }).click();
+  await button(page, "Convênio").click();
+  release();
+  await expect(notice(page, "Resposta salva.")).toBeVisible();
+  await expect(dialog.getByLabel("Assunto")).toHaveValue("Convênio");
+});
+
 test("desligar o número pergunta antes, porque para tudo; ligar, não", async ({ page }) => {
   const business = await createBookableBusiness();
   await open(page, business.owner, "/painel/configuracoes/mensagens");
   await button(page, "Desligar").click();
   const question = page.getByRole("dialog", { name: "Desligar este número?" });
+  await expectNoBarriers(page, "Desligar o número");
   await question.getByRole("button", { name: "Voltar" }).click();
   await expect(question).toHaveCount(0);
   await expect(button(page, "Desligar")).toBeFocused();
@@ -337,10 +378,18 @@ test("envio que não chegou acende o aviso, e só some quando alguém decide", a
   await open(page, business.owner, "/painel");
   await expect(page.getByText("1 envio não chegou.")).toBeVisible();
   await page.getByRole("link", { name: "Ver", exact: true }).click();
-  await expect(page.getByRole("list", { name: "Envios que não chegaram" })).toContainText(
-    "Oferta do horário que abriu",
-  );
-  await button(page, "Deixar para lá: Oferta do horário que abriu").click();
+  const stuck = page.getByRole("list", { name: "Envios que não chegaram" });
+  await expect(stuck).toContainText("Oferta do horário que abriu");
+  // O que sai da lista não volta mais: um toque só não basta.
+  const drop = button(page, "Deixar para lá: Oferta do horário que abriu");
+  await drop.click();
+  const question = page.getByRole("dialog", { name: "Deixar para lá?" });
+  await expectNoBarriers(page, "Deixar o envio para lá");
+  await question.getByRole("button", { name: "Voltar" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(stuck).toContainText("Oferta do horário que abriu");
+  await drop.click();
+  await question.getByRole("button", { name: "Deixar para lá" }).click();
   await expect(page.getByText("Nenhum. Está tudo em dia.")).toBeVisible();
   await expect(page.getByText("1 envio não chegou.")).toHaveCount(0);
 });

@@ -1,10 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import * as z from "zod/mini";
-import { AffectedList } from "@/components/agenda/affected-list";
+import { useAffected } from "@/components/agenda/affected-list";
 import type { AgendaSetup } from "@/components/agenda/setup";
-import { affected, type AgendaItem } from "@/components/api/schemas";
+import { affected } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { changesIn } from "@/components/form/edits";
 import { SelectField, TextAreaField, TextField } from "@/components/form/fields";
@@ -38,7 +37,7 @@ export function ProfileForm({ profile, setup }: ProfileFormProps) {
   const { name, phone, address, paymentMethods, timezone } = profile;
   const announce = useAnnounce();
   const request = useRequest();
-  const [left, setLeft] = useState<AgendaItem[]>([]);
+  const left = useAffected(setup);
   const zones = { ...TIMEZONES, [timezone]: TIMEZONES[timezone] ?? timezone };
 
   const save = (data: FormData, form: HTMLFormElement) =>
@@ -55,19 +54,13 @@ export function ProfileForm({ profile, setup }: ProfileFormProps) {
       schema: saved,
       onDone: ({ affected: appointments }) => {
         announce("Dados do negócio salvos.");
-        setLeft(appointments);
+        left.show("Com o fuso novo, há horários marcados fora do expediente.", appointments);
       },
     });
 
   return (
     <div className="grid gap-6">
-      {left.length > 0 && (
-        <AffectedList
-          appointments={left}
-          setup={setup}
-          reason="Com o fuso novo, há horários marcados fora do expediente."
-        />
-      )}
+      {left.list}
       <Form request={request} onSubmit={save}>
         <TextField label="Nome" name="name" maxLength={80} defaultValue={name} />
         <TextField

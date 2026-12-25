@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { APP_VERSION, VERSION_HEADER } from "@/lib/app-version";
 import { getEnv } from "../config/env";
 import {
   AppError,
@@ -88,6 +89,7 @@ export function guardedRoute<Caller, Params, Query, Body>(
       );
       response.headers.set(CORRELATION_HEADER, correlationId);
       response.headers.set("cache-control", "no-store");
+      if (APP_VERSION) response.headers.set(VERSION_HEADER, APP_VERSION);
       return response;
     });
   };

@@ -75,7 +75,7 @@ export function useWeekRows(saved: WeekInterval[]) {
     });
     return intervals.every((interval) => interval !== null) ? intervals : null;
   };
-  return { rows, setRows, read, forget };
+  return { rows, setRows, read, forget, isEdited: edited !== null };
 }
 
 interface WeekList {
@@ -85,6 +85,7 @@ interface WeekList {
   noun: string;
   rows: WeekRow[];
   setRows: (change: (rows: WeekRow[]) => WeekRow[]) => void;
+  isEdited: boolean;
   /** Com que horas nasce um intervalo novo. */
   starting: { start: string; end: string };
   /** Se cada intervalo leva um nome, como "Almoço". */
@@ -103,7 +104,7 @@ export function WeekEditor({ lists, emptyDay }: WeekEditorProps) {
     lists.forEach(({ setRows }) => setRows((rows) => repeatDay(rows, weekday)));
 
   return (
-    <div>
+    <div data-only-here={lists.some(({ isEdited }) => isEdited) || undefined}>
       <div className="divide-y border-y">
         {WEEK.map((day) => (
           <Day key={day.weekday} {...{ day, lists, emptyDay }} />

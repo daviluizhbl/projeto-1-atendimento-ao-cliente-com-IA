@@ -1,12 +1,18 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { instantAt } from "@/lib/time";
+import { expectNoBarriers } from "./barriers";
 import {
+  bookFor,
   callTeam,
   createBookableBusiness,
+  DAY,
   joinTeam,
   moveTo,
+  TIMEZONE,
   withDatabase,
   writeAs,
 } from "./fixtures";
+import { deploy, hold, isRefresh } from "./network";
 import { signIn } from "./sign-in";
 
 // O que não depende de quem está no balcão: a internet cai, a versão muda, a sessão termina, o dia
@@ -15,9 +21,6 @@ import { signIn } from "./sign-in";
 
 const log = (page: Page) => page.getByRole("log", { name: "Mensagens" });
 const reply = (page: Page) => page.getByLabel("Sua resposta");
-
-/** A página pedida pelo Next para se atualizar, e não por quem navega. */
-const isRefresh = (request: Request): boolean => request.headers()["rsc"] === "1";
 
 async function openPanel(page: Page, owner: string, address: string): Promise<void> {
   // Com o relógio na mão do teste, o intervalo entre as atualizações passa na hora.
@@ -72,6 +75,153 @@ test("uma versão nova recarrega a página, e a resposta pela metade continua l�
   await reloaded;
   expect(refreshes).toBeGreaterThan(0);
   await expect(reply(page)).toHaveValue("Oi, Caio! Já vejo");
+});
+
+test("uma versão nova espera quem está digitando em um cadastro, e entra depois de salvo", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await callTeam(business, { customer: "Duda", text: "Oi" });
+  await openPanel(page, business.owner, "/painel/clientes");
+  await page.getByRole("link", { name: "Duda" }).click();
+  const name = page.getByRole("textbox", { name: "Nome", exact: true });
+  await name.fill("Eduarda");
+
+  let loads = 0;
+  page.on("load", () => (loads += 1));
+  await deploy(page);
+  for (let round = 0; round < 2; round += 1) {
+    const asked = page.waitForResponse("**/api/auth/me");
+    await page.clock.fastForward(40_000);
+    await asked;
+    await page.clock.runFor(2_000);
+  }
+  await expect(name).toHaveValue("Eduarda");
+  expect(loads).toBe(0);
+
+  // Nem no meio do "Salvando…", se a internet demora e a hora de atualizar chega antes da resposta.
+  const release = await hold(page, "**/api/customers/*");
+  await page.clock.fastForward(25_000);
+  await page.getByRole("button", { name: "Salvar dados" }).click();
+  const asked = page.waitForResponse("**/api/auth/me");
+  await page.clock.fastForward(8_000);
+  await asked;
+  await page.clock.runFor(2_000);
+  await expect(page.getByRole("button", { name: "Salvando…" })).toBeVisible();
+  expect(loads).toBe(0);
+  release();
+  await expect.poll(() => loads).toBe(1);
+  await expect(page.getByRole("heading", { name: "Eduarda", level: 1 })).toBeVisible();
+  await expect(name).toHaveValue("Eduarda");
+});
+
+test("a versão nova entra sozinha em uma tela em que ninguém mexe", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await openPanel(page, business.owner, "/painel");
+  await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
+  await deploy(page);
+  const reloaded = page.waitForEvent("load");
+  await page.clock.fastForward(40_000);
+  await reloaded;
+  await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
+});
+
+test("com a versão nova no ar, o que se salva em um diálogo aparece na página atrás dele", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await openPanel(page, business.owner, "/painel/configuracoes/respostas");
+  await page.getByRole("button", { name: "Nova resposta" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Assunto").fill("Estacionamento");
+  await dialog.getByLabel("Palavras que o cliente usa").fill("vaga");
+  await dialog.getByLabel("Resposta", { exact: true }).fill("Duas vagas na porta.");
+  await deploy(page);
+  await dialog.getByRole("button", { name: "Salvar resposta" }).click();
+  await expect(page.getByRole("list", { name: "Respostas prontas" })).toContainText(
+    "Duas vagas na porta.",
+  );
+});
+
+test("nem a versão nova tira da tela quem ficou de fora de uma mudança", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await bookFor(business, { startsAt: instantAt(DAY, 600, TIMEZONE), customer: "Duda" });
+  await openPanel(page, business.owner, "/painel/configuracoes/funcionamento");
+  await expect(page.getByText("Nenhum dia fechado pela frente.")).toBeVisible();
+  let loads = 0;
+  page.on("load", () => (loads += 1));
+  await deploy(page);
+  await page.getByLabel("Dia", { exact: true }).fill(DAY);
+  await page.getByLabel("Nome", { exact: true }).fill("Festa da cidade");
+  await page.getByRole("button", { name: "Fechar este dia" }).click();
+  const affected = page.getByRole("list", { name: "Horários atingidos" });
+  await expect(affected).toContainText("Duda");
+  await page.clock.runFor(5_000);
+  await expect(affected).toContainText("Duda");
+  expect(loads).toBe(0);
+});
+
+test.describe("a internet está lenta, e a pessoa não espera a resposta", () => {
+  const goToAgenda = async (page: Page) => {
+    await page.getByRole("link", { name: "Agenda", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Bloquear" })).toBeVisible();
+  };
+
+  test("a outra tela abre na hora, e o que não foi salvo avisa até alguém fechar", async ({
+    page,
+    context,
+  }) => {
+    const business = await createBookableBusiness();
+    await openPanel(page, business.owner, `/painel/servicos/${business.serviceId}`);
+    const release = await hold(page, "**/api/services/**");
+    await page.getByLabel("Preço em reais").fill("60");
+    await page.getByRole("button", { name: "Salvar serviço" }).click();
+    await goToAgenda(page);
+
+    await context.setOffline(true);
+    release();
+    const unsaved = page.getByText(/^A última mudança não foi salva\. Não conseguimos conectar\./);
+    await expect(unsaved).toBeVisible();
+    await context.setOffline(false);
+    await page.clock.fastForward(60_000);
+    await expect(unsaved).toBeVisible();
+    await page.getByRole("button", { name: "Fechar aviso" }).click();
+    await expect(unsaved).toHaveCount(0);
+
+    // Quem volta para tentar de novo encontra o cadastro como está, sem erro velho.
+    await page.goBack();
+    await expect(page.getByRole("heading", { name: "Corte", level: 1 })).toBeVisible();
+    await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+  });
+
+  test("quem criou e já foi para outra tela não é puxado para a lista", async ({ page }) => {
+    const business = await createBookableBusiness();
+    await openPanel(page, business.owner, "/painel/servicos/novo");
+    const release = await hold(page, "**/api/services");
+    await page.getByRole("textbox", { name: "Nome" }).fill("Barba");
+    await page.getByLabel("Preço em reais").fill("30");
+    await page.getByRole("button", { name: "Criar serviço" }).click();
+    await goToAgenda(page);
+    release();
+    await expect(page.getByText("Serviço criado.")).toBeVisible();
+    await expect(page).toHaveURL("/painel/agenda");
+  });
+
+  test("quem ficou de fora de uma mudança não passa em branco", async ({ page }) => {
+    const business = await createBookableBusiness();
+    await bookFor(business, { customer: "Duda", startsAt: instantAt(DAY, 14 * 60, TIMEZONE) });
+    await openPanel(page, business.owner, "/painel/configuracoes/funcionamento");
+    const release = await hold(page, "**/api/business/closures");
+    await page.getByLabel("Dia", { exact: true }).fill(DAY);
+    await page.getByRole("textbox", { name: "Nome" }).fill("Reforma");
+    await page.getByRole("button", { name: "Fechar este dia" }).click();
+    await goToAgenda(page);
+    release();
+    const someoneIsLeft = page.getByText(/dia que você fechou\. Eles continuam valendo: veja na/);
+    await expect(someoneIsLeft).toBeVisible();
+    await page.clock.fastForward(60_000);
+    await expect(someoneIsLeft).toBeVisible();
+  });
 });
 
 test("com um diálogo aberto, a página atrás dele não se atualiza sozinha", async ({ page }) => {
@@ -179,6 +329,7 @@ test.describe("quem trabalha em dois negócios, com uma aba em cada", () => {
 
   async function switchTo(page: Page, name: string): Promise<void> {
     await page.getByRole("button", { name: "Trocar negócio" }).click();
+    await expectNoBarriers(page, "Trocar de negócio");
     await page.getByRole("dialog").getByRole("button", { name }).click();
     await expect(page.getByRole("banner")).toContainText(name);
   }
@@ -191,6 +342,7 @@ test.describe("quem trabalha em dois negócios, com uma aba em cada", () => {
     await expect(leftBehind(other)).toHaveCount(0);
 
     await expect(leftBehind(page)).toContainText("Esta ainda mostra Clínica Um");
+    await expectNoBarriers(page, "Esta aba ficou para trás");
     await leftBehind(page).getByRole("button", { name: "Recarregar" }).click();
     await expect(page.getByRole("banner")).toContainText("Clínica Dois");
     await expect(leftBehind(page)).toHaveCount(0);

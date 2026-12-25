@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { expectNoBarriers } from "./barriers";
-import { bookFor, createBookableBusiness, withDatabase } from "./fixtures";
-import { loseAnswer } from "./network";
+import { bookFor, createBookableBusiness, withDatabase, type BookableBusiness } from "./fixtures";
+import { deploy, hold, loseAnswer } from "./network";
 import {
   askCode,
   at,
@@ -62,17 +62,23 @@ test("do link à confirmação: escolhe, vê o resumo, marca, muda e cancela", a
   await page.getByRole("link", { name: "Ver seus horários" }).click();
   await expect(page.getByRole("heading", { name: "Seus horários" })).toBeVisible();
   await page.getByRole("button", { name: /^Mudar horário: .*, às 10:00$/ }).click();
-  await page.getByRole("dialog").getByRole("button", { name: "15:15", exact: true }).click();
+  const another = page.getByRole("dialog").getByRole("button", { name: "15:15", exact: true });
+  await expect(another).toBeVisible();
+  await expectNoBarriers(page, "Mudar horário");
+  await another.click();
   const moving = page.getByRole("dialog", { name: "Mudar para este horário?" });
   await expect(moving).toContainText(/às 10:00.*às 15:15/);
-  await expectNoBarriers(page, "Mudar horário");
+  await expectNoBarriers(page, "Mudar para este horário");
   await moving.getByRole("button", { name: "Mudar horário" }).click();
   await expect(page.getByText(/^Horário mudado para .*, às 15:15\.$/)).toBeVisible();
   await expectNoBarriers(page, "Seus horários");
 
   await page.getByRole("button", { name: /^Cancelar: .*, às 15:15$/ }).click();
+  await expectNoBarriers(page, "Cancelar horário");
   await page.getByRole("dialog").getByRole("button", { name: "Cancelar horário" }).click();
   await expect(page.getByText("Nenhum horário marcado daqui para a frente.")).toBeVisible();
+  // O botão que abriu a pergunta saiu junto com o horário: o foco não se perde com ele.
+  await expect(page.getByRole("heading", { name: "Seus horários" })).toBeFocused();
 
   // De volta, a ficha está em branco: "Horário marcado" já não seria verdade.
   await page.getByRole("banner").getByRole("link", { name: "Marcar horário" }).click();
@@ -96,6 +102,189 @@ test("alguém marcou primeiro: volta para os horários e diz por quê", async ({
   await expect(page.getByLabel("Seu nome")).toHaveValue("Caio");
   await confirm(page).click();
   await expect(done(page)).toBeVisible();
+});
+
+test.describe("o cadastro mudou com a página aberta", () => {
+  /** A equipe tira alguém, ou um serviço, de uso. */
+  const retire = (
+    { tenantId }: BookableBusiness,
+    table: "service" | "professional",
+    name: string,
+  ) =>
+    withDatabase((prisma) => {
+      const change = { where: { tenantId, name }, data: { active: false } };
+      return table === "service"
+        ? prisma.service.updateMany(change)
+        : prisma.professional.updateMany(change);
+    });
+  const reachPhone = async (page: Page) => {
+    await dayButton(page).click();
+    await time(page, "14:00").click();
+    await expect(question(page, "Confirme seu celular")).toBeVisible();
+  };
+  const alert = (page: Page, text: string) => page.getByRole("alert").filter({ hasText: text });
+
+  test("o serviço saiu: a página diz, e não o troca pelo que sobrou", async ({ page }) => {
+    const business = await createBookableBusiness({ services: ["Barba"] });
+    await page.goto(`/agendar/${business.slug}`);
+    await page.getByRole("button", { name: /^Barba/ }).click();
+    await reachPhone(page);
+    await retire(business, "service", "Barba");
+    await confirmPhone(page);
+    await expect(question(page, "O que você quer fazer?")).toBeVisible();
+    await expect(
+      alert(page, "O serviço que você escolheu não está mais disponível."),
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: /^Corte/ }).click();
+    await dayButton(page).click();
+    await time(page, "14:00").click();
+    await expect(question(page, "Tudo certo?")).toBeVisible();
+    await expect(line(page, "Serviço")).toHaveText("Corte, 30 min");
+  });
+
+  test("o profissional saiu: a página pergunta de novo com quem", async ({ page }) => {
+    const business = await createBookableBusiness({ team: ["Rita", "Nina"] });
+    await page.goto(`/agendar/${business.slug}`);
+    await page.getByRole("button", { name: "Nina" }).click();
+    await reachPhone(page);
+    await retire(business, "professional", "Nina");
+    await confirmPhone(page);
+    await expect(question(page, "Com quem?")).toBeVisible();
+    await expect(alert(page, "Quem você escolheu não faz mais este serviço.")).toBeVisible();
+
+    await page.getByRole("button", { name: "Rita" }).click();
+    await time(page, "14:00").click();
+    await expect(question(page, "Tudo certo?")).toBeVisible();
+    await expect(line(page, "Com quem")).toHaveText("Rita");
+  });
+
+  test("em 'tanto faz', quem saiu dá lugar a outro que também estava livre", async ({ page }) => {
+    const business = await createBookableBusiness({ team: ["Rita", "Nina", "Téo"] });
+    await page.goto(`/agendar/${business.slug}`);
+    await page.getByRole("button", { name: "Tanto faz" }).click();
+    await reachPhone(page);
+    const first = (await line(page, "Com quem").textContent()) ?? "";
+    await retire(business, "professional", first);
+    await confirmPhone(page);
+    await expect(question(page, "Tudo certo?")).toBeVisible();
+    await expect(line(page, "Com quem")).toHaveText(/^(Rita|Nina|Téo)$/);
+    await expect(line(page, "Com quem")).not.toHaveText(first);
+    await expect(line(page, "Dia e hora")).toHaveText(/às 14:00$/);
+  });
+});
+
+test("uma versão nova no ar recarrega a página, e a pessoa continua de onde estava", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness({ team: ["Rita", "Nina"] });
+  await page.goto(`/agendar/${business.slug}`);
+  await page.getByRole("button", { name: "Nina" }).click();
+  await dayButton(page).click();
+  await time(page, "14:00").click();
+  await askCode(page);
+
+  await deploy(page);
+  let reloaded = page.waitForEvent("load");
+  await page.getByRole("button", { name: "Confirmar" }).click();
+  await reloaded;
+  await expect(question(page, "Tudo certo?")).toBeVisible();
+  await expect(line(page, "Com quem")).toHaveText("Nina");
+  await expect(line(page, "Dia e hora")).toHaveText(/às 14:00$/);
+
+  // Marcado, a página nova tem de contar: sem isso, a pessoa marcaria outra vez.
+  await page.getByLabel("Seu nome").fill("Caio");
+  await deploy(page);
+  reloaded = page.waitForEvent("load");
+  await confirm(page).click();
+  await reloaded;
+  await expect(done(page)).toBeVisible();
+  await expect(line(page, "Com quem")).toHaveText("Nina");
+
+  // Só vale para essa vez: quem recarrega a página recomeça.
+  await page.reload();
+  await expect(question(page, "Com quem?")).toBeVisible();
+});
+
+test("sem internet, 'Tentar de novo' não troca a página pela do navegador", async ({
+  page,
+  context,
+}) => {
+  const business = await createBookableBusiness({ team: ["Rita", "Nina"] });
+  await page.goto(`/agendar/${business.slug}`);
+  await page.getByRole("button", { name: "Nina" }).click();
+  await dayButton(page).click();
+  await expect(time(page, "14:00")).toBeVisible();
+
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "Próximos dias" }).click();
+  await expect(page.getByText(/^Não conseguimos conectar\./)).toBeVisible();
+  const again = page.getByRole("button", { name: "Tentar de novo" });
+  const asked = page.waitForEvent("requestfailed");
+  await again.click();
+  await asked;
+  await expect(page.getByText(/^Não conseguimos conectar\./)).toBeVisible();
+  await expect(line(page, "Com quem")).toHaveText("Nina");
+
+  await context.setOffline(false);
+  await again.click();
+  await expect(time(page, "14:00")).toBeVisible();
+  await expect(line(page, "Com quem")).toHaveText("Nina");
+});
+
+test("em 'Seus horários', um cancelamento lento não fecha o diálogo que veio depois dele", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await page.goto(`/agendar/${business.slug}/horarios`);
+  const heading = page.getByRole("heading", { name: "Seus horários" });
+  await confirmPhone(page);
+  await expect(page.getByText("Nenhum horário marcado daqui para a frente.")).toBeVisible();
+  // O campo do código saiu da tela com o foco nele.
+  await expect(heading).toBeFocused();
+
+  await openPage(page, business);
+  for (const clock of ["12:00", "15:00"]) {
+    await dayButton(page).click();
+    await time(page, clock).click();
+    await page.getByLabel("Seu nome").fill("Gil");
+    await confirm(page).click();
+    await expect(done(page)).toBeVisible();
+    await page.getByRole("button", { name: "Marcar outro" }).click();
+  }
+  await page.goto(`/agendar/${business.slug}/horarios`);
+  const release = await hold(page, "**/cancel");
+  const dialog = page.getByRole("dialog", { name: "Cancelar o horário?" });
+  await page.getByRole("button", { name: /^Cancelar: .*, às 12:00$/ }).click();
+  await dialog.getByRole("button", { name: "Cancelar horário" }).click();
+  await dialog.getByRole("button", { name: "Fechar" }).click();
+  await page.getByRole("button", { name: /^Cancelar: .*, às 15:00$/ }).click();
+  release();
+  await expect(page.getByText("Horário cancelado.")).toBeVisible();
+  await expect(dialog).toContainText(/às 15:00/);
+});
+
+test("quem fecha o diálogo sem esperar a resposta fica sabendo que o horário não mudou", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await openPage(page, business);
+  await reachSummary(page, "10:00");
+  await page.getByLabel("Seu nome").fill("Gil");
+  await confirm(page).click();
+  await page.getByRole("link", { name: "Ver seus horários" }).click();
+  await page.getByRole("button", { name: /^Mudar horário: .*, às 10:00$/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "15:00", exact: true }).click();
+
+  const release = await hold(page, "**/reschedule");
+  await dialog.getByRole("button", { name: "Mudar horário" }).click();
+  await dialog.getByRole("button", { name: "Fechar" }).click();
+  await bookFor(business, { startsAt: at(15), customer: "Quem chegou antes" });
+  release();
+  await expect(
+    page.getByText("A última mudança não foi salva. Este horário não está disponível."),
+  ).toBeVisible();
 });
 
 test.describe("a resposta do pedido se perdeu no caminho", () => {
@@ -244,6 +433,7 @@ test("sem WhatsApp ligado, mostra os horários e o telefone de quem marca", asyn
   await expect(page.getByText("são marcados direto com o estabelecimento")).toBeVisible();
   const call = page.getByRole("main").getByRole("link", { name: "(11) 3333-4444" });
   await expect(call).toHaveAttribute("href", "tel:+551133334444");
+  await dayButton(page).click();
   await expect(time(page, "10:00")).toBeVisible();
 });
 

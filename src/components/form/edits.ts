@@ -65,6 +65,15 @@ const sent = new WeakMap<Field, string>();
 /** O que está indo para o servidor volta dele do jeito que ficou salvo: "60" vira "60,00". */
 export const noteSent = (form: HTMLFormElement): void =>
   savedFields(form).forEach(([field]) => sent.set(field, read(field)));
+/** O servidor recusou: o que foi mandado continua só na tela. */
+export const forgetSent = (form: HTMLFormElement): void =>
+  savedFields(form).forEach(([field]) => sent.delete(field));
+
+/** Há algo na página que a pessoa digitou e ninguém salvou. */
+export const hasEdits = (): boolean =>
+  [...document.forms].some((form) =>
+    savedFields(form).some(([field, saved]) => ![saved, sent.get(field)].includes(read(field))),
+  );
 
 /** O valor salvo mudou: mostra o novo, menos onde a pessoa já digitou outra coisa. */
 export function followSaved(form: HTMLFormElement): void {

@@ -4,6 +4,7 @@ import {
   askCode,
   confirm,
   confirmPhone,
+  dayButton,
   dayButtons,
   done,
   expireVisits,
@@ -84,6 +85,7 @@ test("saindo pela ficha, a outra página também esquece a pessoa", async ({ pag
   await expect(page.getByText(`Marcados com o celular ${phone}.`)).toBeVisible();
   await header(page, "Marcar horário").click();
   await expect(question(page, "Que dia e que hora?")).toBeVisible();
+  await dayButton(page).click();
   await time(page, "12:30").click();
   const glimpses = await watchFor(page, phone);
   await leave(page).click();
@@ -99,6 +101,24 @@ test("saindo pela ficha, a outra página também esquece a pessoa", async ({ pag
   await header(page, "Seus horários").click();
   await expect(phoneField(page)).toBeVisible();
   expect(await glimpses()).toBe(before);
+});
+
+test("o aviso do que se fez em uma página não reaparece quando se volta a ela", async ({
+  page,
+}) => {
+  await book(page, await createBookableBusiness());
+  await header(page, "Seus horários").click();
+  await page.getByRole("button", { name: /^Mudar horário: / }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "15:15", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Mudar horário" }).click();
+  const moved = page.getByText(/^Horário mudado para .*, às 15:15\.$/);
+  await expect(moved).toBeVisible();
+
+  await header(page, "Marcar horário").click();
+  await expect(question(page, "Que dia e que hora?")).toBeVisible();
+  await header(page, "Seus horários").click();
+  await expect(page.getByRole("button", { name: /^Mudar horário: .*, às 15:15$/ })).toBeVisible();
+  await expect(moved).toHaveCount(0);
 });
 
 test("o número de quem pediu o código e desistiu não fica para a próxima pessoa", async ({
@@ -154,6 +174,7 @@ test("a visita vence com a página aberta: o que era da pessoa sai da tela sozin
   const before = await glimpses();
   await header(page, "Marcar horário").click();
   await expect(question(page, "Que dia e que hora?")).toBeVisible();
+  await dayButton(page).click();
   await time(page, "12:30").click();
   await expect(question(page, "Confirme seu celular")).toBeVisible();
   expect(await glimpses()).toBe(before);

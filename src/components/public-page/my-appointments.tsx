@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Opening } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { FailureNotice } from "@/components/form/form";
@@ -9,13 +9,15 @@ import { useAnnounce } from "@/components/notices";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { useDialog } from "@/components/use-dialog";
+import { useLostFocus } from "@/components/use-lost-focus";
 import { formatDay, formatDayAndTime, formatPhone, formatPrice, formatTime } from "@/lib/format";
 import { localDate } from "@/lib/time";
 import { DayTimePicker } from "./day-time-picker";
 import { PhoneCheck } from "./phone-check";
 import { PhoneLink } from "./phone-link";
 import type { PublicSetup } from "./setup";
-import { startOver, useLeave, useVisitCheck } from "./visit";
+import { isVisitOver, useLeave } from "./visit";
 
 export interface MyAppointment {
   id: string;
@@ -36,28 +38,44 @@ export function MyAppointments({
   appointments,
   ...setup
 }: PublicSetup & { appointments: MyAppointment[] }) {
-  const { slug, business, visitorPhone } = setup;
-  const { leave, problem } = useLeave(slug, startOver);
-  const [open, setOpen] = useState<{ id: string; action: Action } | null>(null);
-  const chosen = appointments.find(({ id }) => id === open?.id);
-  const close = () => setOpen(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  // Confirmado o celular, o campo do código sai; cancelado um horário, sai a linha dele.
+  const region = useLostFocus(() => title.current);
+  return (
+    <div {...region}>
+      <h1 ref={title} tabIndex={-1} className="text-2xl font-bold">
+        Seus horários
+      </h1>
+      {setup.visitorPhone === null ? (
+        <>
+          <p className="mt-2 mb-6 max-w-prose text-pretty">
+            Confirme seu celular para ver, mudar ou cancelar o que você marcou.
+          </p>
+          <PhoneCheck {...setup} />
+        </>
+      ) : (
+        <Upcoming appointments={appointments} setup={setup} phone={setup.visitorPhone} />
+      )}
+    </div>
+  );
+}
 
-  if (visitorPhone === null) {
-    return (
-      <>
-        <h1 className="text-2xl font-bold">Seus horários</h1>
-        <p className="mt-2 mb-6 max-w-prose text-pretty">
-          Confirme seu celular para ver, mudar ou cancelar o que você marcou.
-        </p>
-        <PhoneCheck {...setup} />
-      </>
-    );
-  }
+interface UpcomingProps {
+  appointments: MyAppointment[];
+  setup: PublicSetup;
+  phone: string;
+}
+
+function Upcoming({ appointments, setup, phone }: UpcomingProps) {
+  const { slug, business } = setup;
+  const { leave, problem } = useLeave(slug, { startsOver: true });
+  const { current, open, close } = useDialog<{ id: string; action: Action }>();
+  const chosen = appointments.find(({ id }) => id === current?.id);
+
   return (
     <>
-      <h1 className="text-2xl font-bold">Seus horários</h1>
       <div className="mt-1 flex flex-wrap items-center gap-x-4">
-        <p>Marcados com o celular {formatPhone(visitorPhone)}.</p>
+        <p>Marcados com o celular {formatPhone(phone)}.</p>
         <Button
           variant="ghost"
           size="sm"
@@ -82,16 +100,16 @@ export function MyAppointments({
               <AppointmentRow
                 appointment={appointment}
                 business={business}
-                onAct={(action) => setOpen({ id: appointment.id, action })}
+                onAct={(action) => open({ id: appointment.id, action })}
               />
             </li>
           ))}
         </ul>
       )}
-      {chosen && open?.action === "move" && (
+      {chosen && current?.action === "move" && (
         <MoveDialog appointment={chosen} setup={setup} onClose={close} />
       )}
-      {chosen && open?.action === "cancel" && (
+      {chosen && current?.action === "cancel" && (
         <CancelDialog appointment={chosen} setup={setup} onClose={close} />
       )}
     </>
@@ -171,7 +189,6 @@ function MoveDialog({ appointment, setup, onClose }: ActionDialogProps) {
   const { timezone } = business;
   const url = `/api/public/${slug}/appointments/${id}`;
   const announce = useAnnounce();
-  const isVisitOver = useVisitCheck();
   const { send, isPending, problem, forget } = useRequest();
   const [chosen, setChosen] = useState<Opening | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -186,6 +203,7 @@ function MoveDialog({ appointment, setup, onClose }: ActionDialogProps) {
         )}
         <DayTimePicker
           key={today}
+          slug={slug}
           openingsUrl={(span) => `${url}/openings?${new URLSearchParams(span)}`}
           timezone={timezone}
           today={today}
@@ -216,7 +234,10 @@ function MoveDialog({ appointment, setup, onClose }: ActionDialogProps) {
         onClose();
       },
       onFailure: (failure) => {
-        if (isVisitOver(failure)) return true;
+        if (isVisitOver(failure)) {
+          onClose();
+          return true;
+        }
         if (failure.code !== "slot_unavailable") return false;
         chooseAgain(`${failure.message} Escolha outro.`);
         return true;
@@ -256,7 +277,6 @@ function CancelDialog({ appointment, setup, onClose }: ActionDialogProps) {
   const { id, startsAt } = appointment;
   const { timezone } = setup.business;
   const announce = useAnnounce();
-  const isVisitOver = useVisitCheck();
   const { send, isPending, problem } = useRequest();
   const cancel = () =>
     send({
@@ -266,7 +286,11 @@ function CancelDialog({ appointment, setup, onClose }: ActionDialogProps) {
         announce("Horário cancelado.");
         onClose();
       },
-      onFailure: isVisitOver,
+      onFailure: (failure) => {
+        const isOver = isVisitOver(failure);
+        if (isOver) onClose();
+        return isOver;
+      },
     });
   return (
     <Dialog title="Cancelar o horário?" onClose={onClose}>

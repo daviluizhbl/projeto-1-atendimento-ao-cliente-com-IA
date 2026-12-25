@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { callTeam, createBookableBusiness, withDatabase, writeAs } from "./fixtures";
+import { expectNoBarriers } from "./barriers";
+import { callTeam, createBookableBusiness, suggest, withDatabase, writeAs } from "./fixtures";
+import { hold, isRefresh } from "./network";
 import { signIn } from "./sign-in";
 
 // Uma pessoa da equipe diante das conversas que o robô não resolveu. O caminho inteiro, com o
@@ -8,6 +10,16 @@ import { signIn } from "./sign-in";
 const INBOX = "/painel/atendimentos";
 const waiting = (page: Page) => page.getByRole("list", { name: "Esperando a equipe" });
 const chat = (page: Page, customer: string) => page.getByRole("article", { name: customer });
+/** Na lista de quem espera. */
+const row = (page: Page, customer: string) =>
+  waiting(page).getByRole("link", { name: new RegExp(customer) });
+/** No celular, a lista e a conversa são telas diferentes. */
+async function openChat(page: Page, customer: string): Promise<void> {
+  const back = page.getByRole("link", { name: "Todas as conversas" });
+  if (await back.isVisible()) await back.click();
+  await row(page, customer).click();
+}
+const closing = (page: Page) => page.getByRole("dialog", { name: "Encerrar a conversa?" });
 
 async function openInbox(page: Page, owner: string): Promise<void> {
   await signIn(page, owner);
@@ -63,7 +75,10 @@ test("a sugestão da IA só sai depois que alguém confere, edita e envia", asyn
   await reply.fill("Oi, Renata! Venha amanhã, que a gente acerta sem custo.");
   await open.getByRole("button", { name: "Enviar" }).click();
   await expect(page.getByText("Mensagem enviada.")).toBeVisible();
-  await expect(open.getByRole("log")).toContainText(/acerta sem custo.*Conta de teste.*Enviando/);
+  // O worker de conversation.spec.ts usa o mesmo banco, e pode entregar antes de a tela perguntar.
+  await expect(open.getByRole("log")).toContainText(
+    /acerta sem custo.*Conta de teste.*(Enviando|Enviada)/,
+  );
   await expect(reply).toHaveValue("");
   // Responder é assumir: o robô para, e a conversa sai da fila de quem espera.
   await expect(open.getByText("Com você")).toBeVisible();
@@ -77,7 +92,10 @@ test("a sugestão da IA só sai depois que alguém confere, edita e envia", asyn
   );
   expect(messages).toEqual([
     { body: draft, status: "discarded" },
-    { body: "Oi, Renata! Venha amanhã, que a gente acerta sem custo.", status: "queued" },
+    {
+      body: "Oi, Renata! Venha amanhã, que a gente acerta sem custo.",
+      status: expect.stringMatching(/^(queued|sent)$/),
+    },
   ]);
 });
 
@@ -99,8 +117,15 @@ test("assume, devolve ao robô e encerra", async ({ page }) => {
     "Ao enviar, você assume a conversa e o robô para de responder.",
   );
 
+  // Não tem volta: um toque sem querer, ao lado de "Devolver ao robô", não encerra.
   await open.getByRole("button", { name: "Encerrar" }).click();
+  await expectNoBarriers(page, "Encerrar a conversa");
+  await closing(page).getByRole("button", { name: "Voltar" }).click();
+  await expect(open.getByText("Com o robô")).toBeVisible();
+  await open.getByRole("button", { name: "Encerrar" }).click();
+  await closing(page).getByRole("button", { name: "Encerrar" }).click();
   await expect(open.getByText(/^Conversa encerrada\. Se o cliente escrever de novo/)).toBeVisible();
+  await expect(closing(page)).toHaveCount(0);
   await expect(open.getByLabel("Sua resposta")).toHaveCount(0);
 });
 
@@ -116,6 +141,8 @@ test("o cliente escreveu nesse meio-tempo: a conversa não se encerra sem ser li
 
   await writeAs(business, conversationId, "Ah, só mais uma coisa!");
   await open.getByRole("button", { name: "Encerrar" }).click();
+  await closing(page).getByRole("button", { name: "Encerrar" }).click();
+  await expect(closing(page)).toHaveCount(0);
   await expect(open.getByRole("alert")).toBeVisible();
   // E a mensagem nova já está na tela para ser lida.
   await expect(open.getByRole("log")).toContainText("só mais uma coisa");
@@ -148,8 +175,12 @@ test("lendo mais acima, a mensagem nova se anuncia, e a resposta espera por ela"
   await expect(open.getByLabel("Sua resposta")).toHaveValue("Pode vir às 15h");
 
   await marker.click();
-  await expect(log.getByText(news, { exact: true })).toBeInViewport();
   await expect(marker).toHaveCount(0);
+  // Inteira, com a hora embaixo, e as setas do teclado já rolam a conversa.
+  const last = log.getByRole("listitem").last();
+  await expect(last).toContainText(news);
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(log).toBeFocused();
   await open.getByLabel("Sua resposta").fill("Sem problema! Amanhã às 15h?");
   await open.getByRole("button", { name: "Enviar" }).click();
   await expect(page.getByText("Mensagem enviada.")).toBeVisible();
@@ -173,6 +204,97 @@ test("a sugestão da IA sai de cena quando o cliente escreve de novo", async ({ 
   await expect(open.getByRole("log")).toContainText("já resolvi", { timeout: 10_000 });
   await expect(reply).toHaveValue("");
   await expect(reply).toHaveAccessibleDescription(/não contava com a mensagem nova/);
+});
+
+test("a sugestão já respondida não volta ao campo enquanto a tela se atualiza", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  const draft = "Oi, Renata! Sentimos muito. Pode contar mais?";
+  await callTeam(business, { customer: "Renata", text: "Quero reclamar do corte", draft });
+  await openInbox(page, business.owner);
+  await openChat(page, "Renata");
+  const open = chat(page, "Renata");
+  const reply = open.getByLabel("Sua resposta");
+  await expect(reply).toHaveValue(draft);
+  await reply.fill("Venha amanhã, que a gente acerta.");
+
+  const release = await hold(page, "**/painel/atendimentos?**", isRefresh);
+  const answered = page.waitForResponse((response) => response.url().endsWith("/messages"));
+  await open.getByRole("button", { name: "Enviar" }).click();
+  await answered;
+  await expect(reply).toHaveValue("");
+  release();
+  await expect(open.getByRole("log")).toContainText("que a gente acerta");
+  await expect(reply).toHaveValue("");
+});
+
+test("'Escrever do zero' dispensa só aquela sugestão: a próxima aparece", async ({ page }) => {
+  const business = await createBookableBusiness();
+  const conversationId = await callTeam(business, {
+    customer: "Renata",
+    text: "Quero reclamar do corte",
+    draft: "Oi, Renata! Pode contar mais?",
+  });
+  await openInbox(page, business.owner);
+  await openChat(page, "Renata");
+  const reply = chat(page, "Renata").getByLabel("Sua resposta");
+  await chat(page, "Renata").getByRole("button", { name: "Escrever do zero" }).click();
+  await expect(reply).toHaveValue("");
+  await expect(reply).toBeFocused();
+
+  await writeAs(business, conversationId, "Ficou torto atrás");
+  await suggest(business, conversationId, "Que pena! Quer passar aqui amanhã?");
+  await expect(reply).toHaveValue("Que pena! Quer passar aqui amanhã?", { timeout: 10_000 });
+});
+
+test("algo falha quando já se está em outra conversa: a tela diz em qual foi", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await callTeam(business, { customer: "Caio", text: "Tem alguém aí?" });
+  await callTeam(business, { customer: "Bia", text: "Oi" });
+  await openInbox(page, business.owner);
+  await openChat(page, "Caio");
+  await page.route(/\/(messages|release)$/, async (route) => {
+    await expect(chat(page, "Bia")).toBeVisible();
+    await route.abort();
+  });
+  const caio = chat(page, "Caio");
+  await caio.getByLabel("Sua resposta").fill("Oi, Caio!");
+  await caio.getByRole("button", { name: "Enviar" }).click();
+  await openChat(page, "Bia");
+  await expect(page.getByText(/^A mensagem para Caio não foi enviada\./)).toBeVisible();
+
+  await openChat(page, "Caio");
+  await expect(caio.getByLabel("Sua resposta")).toHaveValue("Oi, Caio!");
+  await caio.getByRole("button", { name: "Devolver ao robô" }).click();
+  await openChat(page, "Bia");
+  await expect(page.getByText(/^A conversa com Caio continua como estava\./)).toBeVisible();
+});
+
+test("quem volta à conversa com o envio ainda a caminho não manda de novo", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await callTeam(business, { customer: "Caio", text: "Tem alguém aí?" });
+  await callTeam(business, { customer: "Bia", text: "Oi" });
+  await openInbox(page, business.owner);
+  await openChat(page, "Caio");
+  let sent = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/messages")) sent += 1;
+  });
+  const release = await hold(page, "**/messages");
+  const reply = chat(page, "Caio").getByLabel("Sua resposta");
+  await reply.fill("Oi, Caio!");
+  await chat(page, "Caio").getByRole("button", { name: "Enviar" }).click();
+  await openChat(page, "Bia");
+  await expect(chat(page, "Bia")).toBeVisible();
+
+  await openChat(page, "Caio");
+  await expect(chat(page, "Caio").getByRole("button", { name: "Enviando…" })).toBeVisible();
+  await reply.press("Control+Enter");
+  release();
+  await expect(page.getByText("Mensagem enviada.")).toBeVisible();
+  await expect(reply).toHaveValue("");
+  expect(sent).toBe(1);
 });
 
 test("o atalho do teclado, apertado duas vezes, manda uma mensagem só", async ({ page }) => {
@@ -201,30 +323,30 @@ test("a resposta pela metade espera quem abre outra conversa, e sobra se um cole
   const caio = await callTeam(business, { customer: "Caio", text: "Tem alguém aí?" });
   await callTeam(business, { customer: "Bia", text: "Oi" });
   await openInbox(page, business.owner);
-  const row = (name: string) => waiting(page).getByRole("link", { name: new RegExp(name) });
-  const back = page.getByRole("link", { name: "Todas as conversas" });
 
-  await row("Caio").click();
-  await chat(page, "Caio").getByLabel("Sua resposta").fill("Oi, Caio! O preço é");
-  if (await back.isVisible()) await back.click();
-  await row("Bia").click();
+  await openChat(page, "Caio");
+  const reply = chat(page, "Caio").getByLabel("Sua resposta");
+  await reply.fill("Oi, Caio! O preço é");
+  await openChat(page, "Bia");
   await expect(chat(page, "Bia").getByLabel("Sua resposta")).toHaveValue("");
-  if (await back.isVisible()) await back.click();
-  await row("Caio").click();
-  await expect(chat(page, "Caio").getByLabel("Sua resposta")).toHaveValue("Oi, Caio! O preço é");
+  await openChat(page, "Caio");
+  await expect(reply).toHaveValue("Oi, Caio! O preço é");
 
+  await reply.focus();
   await withDatabase((prisma) =>
     prisma.conversation.update({ where: { id: caio }, data: { status: "closed" } }),
   );
   const unsent = page.getByRole("heading", { name: "O que você escrevia não foi enviado" });
   await expect(unsent).toBeVisible({ timeout: 10_000 });
   await expect(chat(page, "Caio")).toContainText("Oi, Caio! O preço é");
+  // O campo sumiu debaixo de quem escrevia: a tela diz por quê, e o foco não vai parar no topo.
+  await expect(page.getByText("Conversa encerrada.", { exact: true })).toBeVisible();
+  await expect(chat(page, "Caio")).toBeFocused();
   await page.getByRole("button", { name: "Descartar" }).click();
   await expect(unsent).toHaveCount(0);
 
   // Quem usar o computador depois não encontra o que esta pessoa escrevia.
-  if (await back.isVisible()) await back.click();
-  await row("Bia").click();
+  await openChat(page, "Bia");
   await chat(page, "Bia").getByLabel("Sua resposta").fill("Particular");
   await page.getByRole("button", { name: "Sair" }).click();
   await expect(page).toHaveURL("/login");

@@ -8,6 +8,7 @@ import { callApi } from "@/components/api/call-api";
 import { instant } from "@/components/api/schemas";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
+import { useLostFocus } from "@/components/use-lost-focus";
 import { formatDate, formatTime } from "@/lib/format";
 import { localDate } from "@/lib/time";
 import { DELIVERY_LABELS } from "./labels";
@@ -91,11 +92,14 @@ export function History({
 }: HistoryProps) {
   const { messages, hasOlder, state, loadOlder } = useHistory(conversationId, latest);
   const boxRef = useStickToEnd(messages, isAtEnd);
+  // Os botões daqui somem depois de usados.
+  const region = useLostFocus(() => boxRef.current);
   const days = groupByDay(messages, timezone);
 
   return (
     <div
       ref={boxRef}
+      {...region}
       role="log"
       aria-label="Mensagens"
       tabIndex={0}
@@ -158,19 +162,16 @@ const NEAR_END_PX = 80;
 /** Fica no fim quando chega mensagem, salvo se a pessoa subiu para ler. */
 function useStickToEnd(messages: ChatMessage[], isAtEnd: boolean) {
   const ref = useRef<HTMLDivElement>(null);
-  const before = useRef({ height: 0, lastId: "" });
+  const before = useRef({ height: 0, firstId: "", lastId: "" });
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
-    const { height, lastId } = before.current;
-    const newLastId = messages.at(-1)?.id ?? "";
-    if (newLastId !== lastId) {
-      if (isAtEnd) box.scrollTop = box.scrollHeight;
-    } else {
-      // Vieram as anteriores: o que a pessoa lia continua no mesmo lugar.
-      box.scrollTop += box.scrollHeight - height;
-    }
-    before.current = { height: box.scrollHeight, lastId: newLastId };
+    const { height, ...last } = before.current;
+    const [firstId, lastId] = [messages[0]?.id ?? "", messages.at(-1)?.id ?? ""];
+    if (isAtEnd && lastId !== last.lastId) box.scrollTop = box.scrollHeight;
+    // Vieram as anteriores: o que a pessoa lia continua no mesmo lugar.
+    else if (firstId !== last.firstId) box.scrollTop += box.scrollHeight - height;
+    before.current = { height: box.scrollHeight, firstId, lastId };
   }, [messages, isAtEnd]);
   return ref;
 }

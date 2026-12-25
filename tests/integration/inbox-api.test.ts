@@ -24,6 +24,8 @@ import { call, type Method } from "../support/http";
 // por isso a mensagem da equipe é procurada pelo ID, e não pela posição.
 
 const DRAFT = "Oi, Bia! A equipe já vai ver a cobrança e te responde por aqui.";
+/** Com identidade: a tela não mostra de novo a que já foi usada ou dispensada. */
+const suggestion = { id: expect.any(String), text: DRAFT };
 
 /** Uma IA que passa tudo para a equipe, com este rascunho. */
 const cautious: Interpret = () =>
@@ -182,7 +184,7 @@ describe("ver as conversas", () => {
       id,
       status: "waiting_human",
       handoffReason: "sensitive",
-      draft: DRAFT,
+      draft: suggestion,
       customer: { phone: chat.phone },
       messages: [
         {
@@ -320,7 +322,7 @@ describe("assumir e responder", () => {
 
   it("o rascunho some quando o cliente escreve de novo: ele não contava com isso", async () => {
     const { chat, id } = await waiting();
-    expect((await open(id)).draft).toBe(DRAFT);
+    expect((await open(id)).draft).toEqual(suggestion);
     // Antes mesmo de o worker ver a mensagem.
     await chat.write("deixa, já achei");
     expect((await open(id)).draft).toBeNull();
@@ -343,7 +345,7 @@ describe("assumir e responder", () => {
     expect(body.error).toMatchObject({ code: "reply_window_closed" });
     // Nem assumiu: nada aconteceu.
     const conversation = await open(id);
-    expect(conversation).toMatchObject({ status: "waiting_human", draft: DRAFT });
+    expect(conversation).toMatchObject({ status: "waiting_human", draft: suggestion });
     expect(conversation.messages).toHaveLength(2);
   });
 

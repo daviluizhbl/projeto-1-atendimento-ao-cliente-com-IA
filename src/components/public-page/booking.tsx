@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import * as z from "zod/mini";
 import type { Failure } from "@/components/api/call-api";
-import { instant, type Opening } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { useSafeRefresh } from "@/components/api/use-safe-refresh";
 import { TextField } from "@/components/form/fields";
@@ -21,38 +20,12 @@ import {
 import { localDate } from "@/lib/time";
 import { DayTimePicker } from "./day-time-picker";
 import { changeRules } from "./change-rules";
+import { ANYONE, BLANK, booked, readDraft, type Booked, type Draft, type Step } from "./draft";
 import { CallInstead, PhoneCheck } from "./phone-check";
 import type { PublicService, PublicSetup, UpcomingSlot } from "./setup";
 import { Slip, type SlipLine } from "./slip";
-import { startOver, useLeave, useVisitCheck } from "./visit";
-
-const booked = z.object({
-  appointment: z.object({
-    startsAt: instant,
-    priceCents: z.number(),
-    service: z.object({ name: z.string() }),
-    professional: z.object({ name: z.string() }),
-  }),
-});
-type Booked = z.infer<typeof booked>["appointment"];
-
-/** "Tanto faz quem atende". Não se confunde com quem ainda não respondeu. */
-const ANYONE = "";
-
-interface Draft {
-  serviceId: string | null;
-  professionalId: string | null;
-  opening: Opening | null;
-  /** O último dia escolhido: quem volta a escolher a hora recomeça dele. */
-  date?: string;
-  /** Por que a pessoa voltou a uma pergunta que já tinha respondido. */
-  notice?: { on: Step; text: string };
-  done?: Booked;
-}
-
-const BLANK: Draft = { serviceId: null, professionalId: null, opening: null };
-
-type Step = "service" | "host" | "when" | "phone" | "confirm" | "done";
+import { useDraft } from "./use-draft";
+import { isVisitOver, useLeave } from "./visit";
 
 const TITLES: Record<Step, string> = {
   service: "O que você quer fazer?",
@@ -62,20 +35,6 @@ const TITLES: Record<Step, string> = {
   confirm: "Tudo certo?",
   done: "Horário marcado",
 };
-
-/** O que a pessoa já escolheu, conferido com o que o negócio oferece agora. */
-function readDraft(draft: Draft, services: PublicService[]) {
-  const [onlyService, anotherService] = services;
-  const service = anotherService ? services.find(({ id }) => id === draft.serviceId) : onlyService;
-  const team = service?.professionals ?? [];
-  const wished = team.length === 1 ? team[0]?.id : draft.professionalId;
-  const { opening } = draft;
-  const wishes = wished === ANYONE || team.some(({ id }) => id === wished);
-  // Em "tanto faz", o primeiro é quem o servidor escolheria: o resumo já diz o nome.
-  const hostId = wished === ANYONE ? opening?.professionalIds[0] : wished;
-  const host = team.find(({ id }) => id === hostId);
-  return { service, team, wished: wishes ? wished : undefined, opening, host };
-}
 
 interface BookingProps extends PublicSetup {
   services: PublicService[];
@@ -87,36 +46,21 @@ interface BookingProps extends PublicSetup {
 export function Booking({ services, upcoming, ...setup }: BookingProps) {
   const { slug, business, canConfirmPhone, visitorPhone, today } = setup;
   const { timezone } = business;
-  const [draft, setDraft] = useState(BLANK);
-  // O nome é de quem confirmou o celular. Confirmado outro número, o campo recomeça vazio.
-  const [typed, setTyped] = useState({ phone: visitorPhone, name: "" });
-  const name = typed.phone === visitorPhone ? typed.name : "";
+  const { draft, setDraft, name, setName } = useDraft(slug, visitorPhone);
   // As escolhas são de quem está com o aparelho agora, e ficam. Depois de marcado, nada fica.
-  const { leave, problem: leaveProblem } = useLeave(slug, () => draft.done && startOver());
+  const { leave, problem: leaveProblem } = useLeave(slug, { startsOver: Boolean(draft.done) });
   const refresh = useSafeRefresh(`/api/public/${slug}`);
-  const { service, team, wished, opening, host } = readDraft(draft, services);
-
-  const step: Step = draft.done
-    ? "done"
-    : !service
-      ? "service"
-      : wished === undefined
-        ? "host"
-        : !opening || !host
-          ? "when"
-          : visitorPhone === null
-            ? "phone"
-            : "confirm";
+  const { service, team, wished, opening, host, step, notice } = readDraft(
+    draft,
+    services,
+    visitorPhone !== null,
+  );
   const { area, title, followSteps } = useStepFocus(step);
 
   const answer = (change: Partial<Draft>) => {
     followSteps();
     setDraft((last) => ({ ...last, notice: undefined, ...change }));
   };
-
-  // O Next guarda a página escondida. Quem sai depois de marcar volta para uma ficha em branco,
-  // e não para "Horário marcado" de um horário que pode já ter sido cancelado.
-  useEffect(() => () => setDraft((last) => (last.done ? BLANK : last)), []);
 
   if (services.length === 0) return <NothingToBook phone={business.phone} />;
   const phoneLine: SlipLine = {
@@ -191,9 +135,9 @@ export function Booking({ services, upcoming, ...setup }: BookingProps) {
           <h2 id="pergunta" ref={title} tabIndex={-1} className="text-xl font-bold">
             {TITLES[step]}
           </h2>
-          {draft.notice?.on === step && (
+          {notice && (
             <p role="alert" className="mt-3 text-pretty text-destructive">
-              {draft.notice.text}
+              {notice}
             </p>
           )}
           <div className="mt-4">
@@ -210,6 +154,7 @@ export function Booking({ services, upcoming, ...setup }: BookingProps) {
             ) : step === "when" && service ? (
               <DayTimePicker
                 key={today}
+                slug={slug}
                 openingsUrl={(span) =>
                   `/api/public/${slug}/availability?${new URLSearchParams({
                     ...span,
@@ -222,7 +167,13 @@ export function Booking({ services, upcoming, ...setup }: BookingProps) {
                 initialDate={draft.date}
                 maxAdvanceDays={service.maxAdvanceDays}
                 onChoose={(chosen) => {
-                  answer({ opening: chosen, date: localDate(chosen.startsAt, timezone) });
+                  answer({
+                    // Daqui em diante é esta escolha, mesmo a que a página fez por ser a única.
+                    serviceId: service.id,
+                    professionalId: wished ?? null,
+                    opening: chosen,
+                    date: localDate(chosen.startsAt, timezone),
+                  });
                   // Quem ainda vai confirmar o celular chega ao resumo com a página em dia.
                   if (visitorPhone !== null) void refresh();
                 }}
@@ -234,7 +185,7 @@ export function Booking({ services, upcoming, ...setup }: BookingProps) {
                 setup={setup}
                 upcoming={upcoming}
                 name={name}
-                onNameChange={(name) => setTyped({ phone: visitorPhone, name })}
+                onNameChange={setName}
                 wish={{ service, professionalId: host.id, startsAt: opening.startsAt }}
                 onDone={(done) => answer({ done })}
                 onTaken={(text) => answer({ opening: null, notice: { on: "when", text } })}
@@ -375,6 +326,7 @@ interface ConfirmFormProps {
 }
 
 const VISIT_OVER = "A confirmação vale por uma hora. Confirme de novo para marcar.";
+const answered = z.object({ appointment: booked });
 
 /** Pedir de novo o que já é da pessoa não marca outro: o servidor devolve o mesmo. */
 const isSameSlot = (slot: UpcomingSlot, { service, professionalId, startsAt }: Wish): boolean =>
@@ -414,7 +366,6 @@ function ConfirmForm({
 }: ConfirmFormProps) {
   const { slug, business } = setup;
   const { service, professionalId, startsAt } = wish;
-  const isVisitOver = useVisitCheck();
   const request = useRequest();
   /** Verdadeiro se a pessoa volta a outra pergunta: aí o recado aparece lá. */
   const handle = (failure: Failure): boolean => {
@@ -440,7 +391,7 @@ function ConfirmForm({
             customerName: name,
             expectedPriceCents: service.priceCents,
           },
-          schema: booked,
+          schema: answered,
           onDone: ({ appointment }) => onDone(appointment),
           onFailure: handle,
         })

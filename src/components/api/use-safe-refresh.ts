@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { startTransition, useCallback } from "react";
 import { callApi } from "./call-api";
+import { refreshPage } from "./version";
 
 /**
  * Atualiza a página sem que ninguém tenha pedido.
@@ -14,6 +15,6 @@ export function useSafeRefresh(probe: string): () => Promise<void> {
   const router = useRouter();
   return useCallback(async () => {
     const { failure } = await callApi({ url: probe });
-    if (!failure) startTransition(() => router.refresh());
+    if (!failure) startTransition(() => refreshPage(router));
   }, [probe, router]);
 }

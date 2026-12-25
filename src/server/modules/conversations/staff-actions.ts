@@ -80,7 +80,7 @@ export function replyToCustomer(
 
       await assign(db, conversation, actor);
       // O rascunho enviado sem mudar uma vírgula é da IA, com o aval de quem o mandou.
-      const isApproved = (await findDraft(db, tenantId, conversationId)) === text;
+      const isApproved = (await findDraft(db, tenantId, conversationId))?.text === text;
       const author = isApproved ? { ...actor, type: "ai" as const } : actor;
       await discardDrafts(db, tenantId, conversationId);
       return queueMessage(db, { tenantId, conversationId, text, author }, now);

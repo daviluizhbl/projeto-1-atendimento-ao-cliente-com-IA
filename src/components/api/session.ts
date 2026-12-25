@@ -3,6 +3,8 @@
 
 /** O que a API responde quando a sessão já não é de quem a tela mostra. */
 export const SESSION_CHANGED = "session_changed";
+/** E, na página pública, quando já passou a hora que dura a confirmação do celular. */
+export const VISIT_OVER = "phone_verification_required";
 
 interface Screen {
   /** Quem a tela mostra: a pessoa em um negócio. Vai em cada pedido, e o servidor confere. */

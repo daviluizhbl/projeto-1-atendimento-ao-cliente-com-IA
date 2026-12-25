@@ -15,6 +15,7 @@ import { ROLE_LABELS } from "@/components/panel/signed-in-as";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { useDialog } from "@/components/use-dialog";
 import type { MemberRole } from "@/generated/prisma/enums";
 import { formatDayAndTime } from "@/lib/format";
 
@@ -56,8 +57,8 @@ interface TeamProps {
 }
 
 export function Team({ members, invites, email, myId, timezone, now, ...rules }: TeamProps) {
-  const [open, setOpen] = useState<Member | "invite" | null>(null);
-  const close = () => setOpen(null);
+  /** Nulo: um convite. */
+  const { current, open, close } = useDialog<{ member: Member | null }>();
   const taken = new Set(members.map(({ professional }) => professional?.id));
   const free = rules.professionals.filter(({ id }) => !taken.has(id));
 
@@ -69,7 +70,9 @@ export function Team({ members, invites, email, myId, timezone, now, ...rules }:
             key={member.id}
             member={member}
             isMe={member.id === myId}
-            onEdit={member.role !== "owner" || rules.canManageOwners ? () => setOpen(member) : null}
+            onEdit={
+              member.role !== "owner" || rules.canManageOwners ? () => open({ member }) : null
+            }
           />
         ))}
       </ul>
@@ -77,7 +80,7 @@ export function Team({ members, invites, email, myId, timezone, now, ...rules }:
         title="Convites"
         detail="A pessoa recebe um link por e-mail, que vale 7 dias."
         actions={
-          <Button size="sm" onClick={() => setOpen("invite")}>
+          <Button size="sm" onClick={() => open({ member: null })}>
             <UserPlus size={18} />
             Convidar
           </Button>
@@ -100,23 +103,16 @@ export function Team({ members, invites, email, myId, timezone, now, ...rules }:
           <p className="border-y py-4 text-muted-foreground">Nenhum convite em aberto.</p>
         )}
       </Section>
-      {open === "invite" && (
-        <InviteDialog
-          professionals={free}
-          canManageOwners={rules.canManageOwners}
-          onClose={close}
-        />
-      )}
-      {open !== null && open !== "invite" && (
-        <MemberDialog
-          member={open}
-          professionals={open.professional ? [open.professional, ...free] : free}
-          canManageOwners={rules.canManageOwners}
-          onClose={close}
-        />
-      )}
+      {current && <AccessDialog {...current} {...rules} professionals={free} onClose={close} />}
     </>
   );
+}
+
+function AccessDialog({ member, ...rules }: DialogProps & { member: Member | null }) {
+  if (!member) return <InviteDialog {...rules} />;
+  const { professional } = member;
+  const professionals = professional ? [professional, ...rules.professionals] : rules.professionals;
+  return <MemberDialog member={member} {...rules} professionals={professionals} />;
 }
 
 const describeAccess = ({ role, professional, canViewAllSchedules }: Access): string =>

@@ -1,11 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import * as z from "zod/mini";
-import { AffectedList } from "@/components/agenda/affected-list";
+import { useAffected } from "@/components/agenda/affected-list";
 import type { AgendaSetup } from "@/components/agenda/setup";
-import { affected, type AgendaItem } from "@/components/api/schemas";
+import { affected } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { DurationField } from "@/components/form/duration-field";
 import { changesIn, checksIn } from "@/components/form/edits";
@@ -13,6 +12,7 @@ import { CheckField, FieldGroup, TextAreaField, TextField } from "@/components/f
 import { Form, SubmitRow } from "@/components/form/form";
 import { durationOf, textOf, wholeOf } from "@/components/form/read";
 import { useAnnounce } from "@/components/notices";
+import { useIsHere } from "@/components/use-is-here";
 import { editablePrice, parsePrice } from "@/lib/parse";
 
 interface ServiceDetails {
@@ -42,8 +42,9 @@ const saved = z.object({ affected: z.optional(affected) });
 export function ServiceForm({ service, professionals, setup }: ServiceFormProps) {
   const router = useRouter();
   const announce = useAnnounce();
+  const isHere = useIsHere();
   const request = useRequest();
-  const [left, setLeft] = useState<{ reason: string; appointments: AgendaItem[] } | null>(null);
+  const left = useAffected(setup);
 
   const save = (data: FormData, form: HTMLFormElement) => {
     const typed = {
@@ -72,18 +73,23 @@ export function ServiceForm({ service, professionals, setup }: ServiceFormProps)
       schema: saved,
       onDone: ({ affected: appointments = [] }) => {
         announce(service ? "Serviço salvo." : "Serviço criado.");
-        if (!service) return router.push("/painel/servicos");
-        const reason = typed.active
-          ? "Há horários marcados com quem não faz mais este serviço."
-          : "Há horários marcados deste serviço, que saiu de uso.";
-        setLeft(appointments.length > 0 ? { reason, appointments } : null);
+        if (!service) {
+          if (isHere()) router.push("/painel/servicos");
+          return;
+        }
+        left.show(
+          typed.active
+            ? "Há horários marcados com quem não faz mais este serviço."
+            : "Há horários marcados deste serviço, que saiu de uso.",
+          appointments,
+        );
       },
     });
   };
 
   return (
     <div className="grid max-w-2xl gap-6">
-      {left && setup && <AffectedList {...left} setup={setup} />}
+      {left.list}
       <Form request={request} onSubmit={save}>
         <TextField
           label="Nome"

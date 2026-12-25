@@ -153,11 +153,11 @@ export async function createBookableBusiness({
 
 /**
  * Muda o negócio de lugar. É como o dia vira no meio de um teste: o relógio do servidor não anda,
- * mas entre Pago Pago e Kiritimati a data é sempre outra.
+ * mas entre Pago Pago e Kiritimati a data é sempre outra. Num fuso que não existe, a página quebra.
  */
 export const moveTo = (
   { tenantId }: BookableBusiness,
-  timezone: "Pacific/Pago_Pago" | "Pacific/Kiritimati",
+  timezone: "Pacific/Pago_Pago" | "Pacific/Kiritimati" | "Fuso/Inexistente" | typeof TIMEZONE,
 ) =>
   withDatabase((prisma) => prisma.tenant.update({ where: { id: tenantId }, data: { timezone } }));
 
@@ -218,12 +218,7 @@ export const callTeam = (
     await prisma.message.create({
       data: { ...received, tenantId, conversationId, body: text, handledAt: new Date() },
     });
-    if (draft) {
-      const suggested = { direction: "outbound", status: "draft", authorType: "ai" } as const;
-      await prisma.message.create({
-        data: { ...suggested, tenantId, conversationId, body: draft },
-      });
-    }
+    if (draft) await createDraft(prisma, tenantId, conversationId, draft);
     await prisma.auditLog.create({
       data: {
         tenantId,
@@ -252,6 +247,33 @@ export const writeAs = (
       select: { id: true },
     }),
   );
+
+const createDraft = (
+  prisma: PrismaClient,
+  tenantId: string,
+  conversationId: string,
+  body: string,
+) =>
+  prisma.message.create({
+    data: {
+      ...{ tenantId, conversationId, body },
+      ...{ direction: "outbound", status: "draft", authorType: "ai" },
+    },
+  });
+
+/** O robô chamou a equipe de novo, com outra sugestão no lugar da anterior. */
+export const suggest = (
+  { tenantId }: BookableBusiness,
+  conversationId: string,
+  text: string,
+): Promise<unknown> =>
+  withDatabase(async (prisma) => {
+    await prisma.message.updateMany({
+      where: { conversationId, status: "draft" },
+      data: { status: "discarded" },
+    });
+    await createDraft(prisma, tenantId, conversationId, text);
+  });
 
 /** Uma conta de profissional: mexe só na própria agenda e vê também a dos outros. */
 export async function hire({ slug, tenantId }: BookableBusiness, professionalId?: string) {

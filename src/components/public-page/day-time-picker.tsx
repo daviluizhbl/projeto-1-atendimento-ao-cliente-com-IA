@@ -2,10 +2,10 @@
 
 import { cn } from "cn";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { openingsAnswer, type Opening } from "@/components/api/schemas";
 import { useApiData } from "@/components/api/use-api-data";
+import { useSafeRefresh } from "@/components/api/use-safe-refresh";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate, formatDayMonth, formatTime, formatWeekday } from "@/lib/format";
@@ -21,6 +21,7 @@ const PERIODS = [
 ];
 
 interface DayTimePickerProps {
+  slug: string;
   /** De onde vêm os horários livres de um período. */
   openingsUrl: (span: { from: string; to: string }) => string;
   timezone: string;
@@ -37,6 +38,7 @@ interface DayTimePickerProps {
 
 /** Os dias que têm horário livre e, do dia escolhido, os horários. */
 export function DayTimePicker({
+  slug,
   openingsUrl,
   timezone,
   today,
@@ -45,7 +47,7 @@ export function DayTimePicker({
   current,
   onChoose,
 }: DayTimePickerProps) {
-  const router = useRouter();
+  const refresh = useSafeRefresh(`/api/public/${slug}`);
   const [from, setFrom] = useState(() => {
     const ahead = Math.min(daysBetween(today, initialDate), maxAdvanceDays);
     return addDaysToDate(today, Math.floor(Math.max(0, ahead) / SHOWN_DAYS) * SHOWN_DAYS);
@@ -110,7 +112,7 @@ export function DayTimePicker({
             variant="outline"
             onClick={() => {
               // A página inteira: o serviço pode ter saído do catálogo, e a visita, vencido.
-              router.refresh();
+              void refresh();
               retry();
             }}
           >

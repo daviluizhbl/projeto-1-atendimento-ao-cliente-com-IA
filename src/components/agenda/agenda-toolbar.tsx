@@ -27,6 +27,8 @@ const linkTo = ({ date, view, professionalId }: AgendaPlace) =>
     ...(professionalId && { profissional: professionalId }),
   })}` as Route;
 
+const FIRST_DATE = "2000-01-01";
+
 interface AgendaToolbarProps {
   place: AgendaPlace;
   today: string;
@@ -43,6 +45,15 @@ export function AgendaToolbar({ place, today, professionals }: AgendaToolbarProp
   const go = (changes: Partial<AgendaPlace>) =>
     startMoving(() => router.push(linkTo({ ...place, ...changes })));
   const span = view === "semana" ? "Semana" : "Dia";
+  /** Quem sai do campo não deixa nele uma data que a agenda não mostra. */
+  const settleDate = (field: HTMLInputElement) => {
+    if (field.value >= FIRST_DATE) return;
+    // 05/05/28: para o navegador é o ano 28, e quem digitou quis dizer 2028.
+    const meant = field.value.replace(/^00(?=[1-9]\d-)/, "20");
+    const isDate = meant >= FIRST_DATE;
+    field.value = isDate ? meant : date;
+    if (isDate) go({ date: meant });
+  };
 
   const dateRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -83,12 +94,14 @@ export function AgendaToolbar({ place, today, professionals }: AgendaToolbarProp
         defaultValue={date}
         onChange={({ target }) => {
           // Enquanto se digita o ano, o navegador entrega datas como 0002-01-01.
-          if (target.value >= "2000-01-01") go({ date: target.value });
+          if (target.value >= FIRST_DATE) go({ date: target.value });
         }}
-        onBlur={({ target }) => {
-          // O que foi digitado pela metade não sobra.
-          if (target.value === "") target.value = date;
+        onKeyDown={({ key, currentTarget: field }) => {
+          // Depois do ano, o Tab ainda para no calendário do próprio campo.
+          const isDoneTyping = key === "Tab" || key === "Enter";
+          if (isDoneTyping && field.value !== "") settleDate(field);
         }}
+        onBlur={({ target }) => settleDate(target)}
       />
       <div role="group" aria-label="Mostrar" className="flex rounded-md border border-input p-0.5">
         {(["dia", "semana"] as const).map((each) => (

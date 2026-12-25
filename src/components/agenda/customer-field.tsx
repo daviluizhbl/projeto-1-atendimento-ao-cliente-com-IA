@@ -6,7 +6,7 @@ import * as z from "zod/mini";
 import { useApiData } from "@/components/api/use-api-data";
 import { TextField } from "@/components/form/fields";
 import { Button } from "@/components/ui/button";
-import { formatPhone } from "@/lib/format";
+import { formatContact } from "@/lib/format";
 
 const MIN_SEARCH = 3;
 const SHOWN = 4;
@@ -115,8 +115,9 @@ export function CustomerField({ value, onChange, canSearch }: CustomerFieldProps
         <div>
           <p className="text-sm text-muted-foreground">Já cadastrados:</p>
           <ul role="list" className="mt-1 divide-y rounded-md border">
-            {data.customers.slice(0, SHOWN).map(({ id, name, phone }) => {
-              const label = [name, phone && formatPhone(phone)].filter(Boolean).join(" · ");
+            {data.customers.slice(0, SHOWN).map((customer) => {
+              const { id } = customer;
+              const label = formatContact(customer);
               return (
                 <li key={id}>
                   <button

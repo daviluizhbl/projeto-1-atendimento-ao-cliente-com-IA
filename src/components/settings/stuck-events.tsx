@@ -2,10 +2,13 @@
 
 import Link from "next/link";
 import { useRequest } from "@/components/api/use-request";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { FailureNotice } from "@/components/form/form";
 import { inboxLink } from "@/components/inbox/inbox-place";
 import { useAnnounce } from "@/components/notices";
 import { PendingButton } from "@/components/pending-button";
+import { Button } from "@/components/ui/button";
+import { useDialog } from "@/components/use-dialog";
 import { formatDayAndTime } from "@/lib/format";
 
 interface StuckEvent {
@@ -125,14 +128,15 @@ interface StuckActionsProps {
 
 function StuckActions({ ids, about, retryLabel }: StuckActionsProps) {
   const announce = useAnnounce();
-  const { send, progressOf, problem } = useRequest();
-  const act = (action: "retry" | "dismiss", done: string) =>
-    send({
-      action,
+  const retrying = useRequest();
+  const dismissing = useDialog<object>();
+  const retry = () =>
+    retrying.send({
       method: "POST",
       url: "/api/stuck-events",
-      body: { action, ids },
-      onDone: () => announce(done),
+      body: { action: "retry", ids },
+      onDone: () =>
+        announce("De volta à fila. Se ainda fizer sentido, sai; se falhar, volta para cá."),
     });
   return (
     <div>
@@ -140,27 +144,56 @@ function StuckActions({ ids, about, retryLabel }: StuckActionsProps) {
         <PendingButton
           variant="outline"
           size="sm"
-          {...progressOf("retry")}
+          {...retrying.progressOf()}
           pendingLabel="Enviando…"
           aria-label={`${retryLabel}: ${about}`}
-          onClick={() =>
-            act("retry", "De volta à fila. Se ainda fizer sentido, sai; se falhar, volta para cá.")
-          }
+          onClick={retry}
         >
           {retryLabel}
         </PendingButton>
-        <PendingButton
+        <Button
           variant="ghost"
           size="sm"
-          {...progressOf("dismiss")}
-          pendingLabel="Tirando…"
           aria-label={`Deixar para lá: ${about}`}
-          onClick={() => act("dismiss", "Fora da lista. Nada foi enviado.")}
+          onClick={() => dismissing.open({})}
         >
           Deixar para lá
-        </PendingButton>
+        </Button>
       </div>
-      <FailureNotice problem={problem} className="mt-2" />
+      <FailureNotice problem={retrying.problem} className="mt-2" />
+      {dismissing.current && <DismissDialog {...{ ids, about }} onClose={dismissing.close} />}
     </div>
+  );
+}
+
+interface DismissDialogProps {
+  ids: string[];
+  about: string;
+  onClose: () => void;
+}
+
+function DismissDialog({ ids, about, onClose }: DismissDialogProps) {
+  const announce = useAnnounce();
+  const request = useRequest();
+  const dismiss = () =>
+    request.send({
+      method: "POST",
+      url: "/api/stuck-events",
+      body: { action: "dismiss", ids },
+      onDone: () => {
+        announce("Fora da lista. Nada foi enviado.");
+        onClose();
+      },
+    });
+  return (
+    <ConfirmDialog
+      title="Deixar para lá?"
+      detail={`${about}: nada será enviado, e não volta para esta lista.`}
+      confirmLabel="Deixar para lá"
+      pendingLabel="Tirando…"
+      request={request}
+      onConfirm={dismiss}
+      onClose={onClose}
+    />
   );
 }

@@ -2,7 +2,7 @@
 
 import { cn } from "cn";
 import { X } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from "react";
 import { Button } from "./button";
 
 interface DialogProps {
@@ -24,11 +24,23 @@ function Dialog({ title, onClose, children, className }: DialogProps) {
   const shownTitle = useRef(title);
   const titleId = useId();
 
+  /** Fechado sem ninguém pedir: a página saiu de cena, ou o navegador atendeu o segundo Esc. */
+  const noteClosed = (dialog: HTMLDialogElement) => {
+    if (!dialog.open && dialog.isConnected) onClose();
+  };
+  const noteHidden = useEffectEvent(noteClosed);
+
   // De layout: o foco só volta a quem abriu se o fechamento vier antes de o elemento sumir.
   useLayoutEffect(() => {
     const dialog = ref.current;
-    dialog?.showModal();
-    return () => dialog?.close();
+    if (!dialog) return;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      // O Next guarda a página de onde se sai, e ao voltar o diálogo não pode reabrir sozinho. O
+      // evento `close` só vem com o próximo quadro da tela: até lá, a pessoa já pode ter voltado.
+      queueMicrotask(() => noteHidden(dialog));
+    };
   }, []);
 
   // Outro título é outra etapa. O botão que levou a ela sumiu: sem isto, quem usa o teclado ou
@@ -49,11 +61,7 @@ function Dialog({ title, onClose, children, className }: DialogProps) {
         event.preventDefault();
         onClose();
       }}
-      // Fechado pelo navegador, no segundo Esc seguido, ou porque a página saiu de cena: o Next
-      // a guarda escondida, e ao voltar o diálogo não pode reabrir sozinho.
-      onClose={({ currentTarget: dialog }) => {
-        if (!dialog.open && dialog.isConnected) onClose();
-      }}
+      onClose={({ currentTarget }) => noteClosed(currentTarget)}
       className={cn(
         // Pode ter sido aberto de dentro da barra do topo, onde o anel de foco é branco.
         "[--ring:var(--foreground)]",

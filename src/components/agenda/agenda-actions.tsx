@@ -1,8 +1,9 @@
 "use client";
 
 import { CalendarOff, CalendarPlus } from "lucide-react";
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useMemo } from "react";
 import { Button } from "@/components/ui/button";
+import { useDialog } from "@/components/use-dialog";
 import { AppointmentDialog } from "./appointment-dialog";
 import { BlockDialog, NewBlockDialog, type TimeBlock } from "./block-dialog";
 import { BookingDialog, type BookingPrefill } from "./booking-dialog";
@@ -34,10 +35,8 @@ interface AgendaActionsProps {
 }
 
 export function AgendaActions({ setup, children }: AgendaActionsProps) {
-  const [current, setCurrent] = useState<Open | null>(null);
-  const actions = useMemo(() => ({ setup, open: setCurrent }), [setup]);
-  // Só a si mesmo: um pedido que termina depois de fechado não leva junto o diálogo seguinte.
-  const close = () => setCurrent((shown) => (shown === current ? null : shown));
+  const { current, open, close } = useDialog<Open>();
+  const actions = useMemo(() => ({ setup, open }), [setup, open]);
 
   return (
     <ActionsContext value={actions}>

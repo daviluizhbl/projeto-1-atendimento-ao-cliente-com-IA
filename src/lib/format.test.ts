@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formatContact,
   formatDate,
   formatDay,
   formatDayAndTime,
@@ -46,6 +47,13 @@ describe("medidas e telefones", () => {
     expect(formatPhone("+5511988887777")).toBe("(11) 98888-7777");
     expect(formatPhone("+551133334444")).toBe("(11) 3333-4444");
     expect(formatPhone("+351912345678")).toBe("+351912345678");
+  });
+
+  it("quem é a pessoa, com o que se sabe dela", () => {
+    const phone = "+5511988887777";
+    expect(formatContact({ name: "Duda", phone })).toBe("Duda · (11) 98888-7777");
+    expect(formatContact({ name: null, phone })).toBe("(11) 98888-7777");
+    expect(formatContact({ name: null, phone: null })).toBe("Cliente sem nome");
   });
 
   it("duração por extenso, sem zeros", () => {

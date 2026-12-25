@@ -78,6 +78,32 @@ test("regras e silêncio são de telas diferentes, e uma não desfaz a outra", a
   await expect(other.getByLabel("Para cancelar sozinho, avisar com, unidade")).toHaveValue("60");
 });
 
+test("cada tela tira um assunto do robô: os dois ficam com a equipe", async ({ page, context }) => {
+  const business = await createBookableBusiness();
+  const robot = "/painel/configuracoes/robo";
+  const done = "Robô salvo. Vale a partir da próxima mensagem.";
+  // O nome da caixa inclui a explicação embaixo dele.
+  const subject = (screen: Page, name: string) =>
+    screen.getByRole("checkbox", { name: new RegExp(`^${name}`) });
+  await signIn(page, business.owner);
+  await expect(page).toHaveURL("/painel");
+  await page.goto(robot);
+  await expect(subject(page, "Cancelamento")).toBeChecked();
+
+  const other = await context.newPage();
+  await other.goto(robot);
+  await subject(other, "Cancelamento").uncheck();
+  await save(other, "Salvar robô", done);
+
+  // Aqui o cancelamento ainda aparece marcado.
+  await subject(page, "Suporte").uncheck();
+  await save(page, "Salvar robô", done);
+  await page.reload();
+  await expect(subject(page, "Agendamento")).toBeChecked();
+  await expect(subject(page, "Cancelamento")).not.toBeChecked();
+  await expect(subject(page, "Suporte")).not.toBeChecked();
+});
+
 test("voltar a um cadastro mostra como ele está, sem o que mudou por fora nem o que não se salvou", async ({
   page,
 }) => {

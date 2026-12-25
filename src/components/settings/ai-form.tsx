@@ -1,7 +1,7 @@
 "use client";
 
 import { useRequest } from "@/components/api/use-request";
-import { changesIn } from "@/components/form/edits";
+import { changesIn, checksIn } from "@/components/form/edits";
 import { CheckField, FieldGroup, TextAreaField, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf, wholeOf } from "@/components/form/read";
@@ -53,16 +53,18 @@ export function AiForm({ settings, defaults, platform }: AiFormProps) {
     request.send({
       method: "PATCH",
       url: "/api/business/ai",
-      body: changesIn(form, {
-        enabled: data.has("enabled"),
-        assistantName: textOf(data, "assistantName"),
-        tone: textOf(data, "tone"),
-        ...Object.fromEntries(percents.map(([name, percent]) => [name, (percent ?? 0) / 100])),
-        automatedCategories: data.getAll("automatedCategories"),
-        greetingMessage: textOf(data, "greetingMessage"),
-        handoffMessage: textOf(data, "handoffMessage"),
-        fallbackMessage: textOf(data, "fallbackMessage"),
-      }),
+      body: {
+        ...changesIn(form, {
+          enabled: data.has("enabled"),
+          assistantName: textOf(data, "assistantName"),
+          tone: textOf(data, "tone"),
+          ...Object.fromEntries(percents.map(([name, percent]) => [name, (percent ?? 0) / 100])),
+          greetingMessage: textOf(data, "greetingMessage"),
+          handoffMessage: textOf(data, "handoffMessage"),
+          fallbackMessage: textOf(data, "fallbackMessage"),
+        }),
+        automatedCategories: checksIn(form, "automatedCategories"),
+      },
       onDone: () => announce("Robô salvo. Vale a partir da próxima mensagem."),
     });
   };

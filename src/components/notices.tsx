@@ -3,27 +3,42 @@
 import { X } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { useOnLeave } from "@/components/use-on-leave";
 
 const SHOWN_MS = 6_000;
 
-const NoticeContext = createContext<(text: string) => void>(() => {});
+interface NoticeOptions {
+  /** Só some quando a pessoa fecha: para o que ela ainda precisa resolver. */
+  stays?: boolean;
+}
+type Announce = (text: string, options?: NoticeOptions) => void;
 
-/** Diz que algo deu certo: "Serviço salvo.". O que deu errado fica junto de onde aconteceu. */
+const NoticeContext = createContext<Announce>(() => {});
+
+/**
+ * Diz que algo deu certo: "Serviço salvo.". O que deu errado fica junto de onde aconteceu, e só
+ * vem para cá se a pessoa já saiu de lá.
+ */
 export const useAnnounce = () => useContext(NoticeContext);
 
-/** Um aviso por vez, embaixo, sem tomar o lugar de nada. Some sozinho. */
+/** Um aviso por vez, embaixo, sem tomar o lugar de nada. */
 export function NoticeProvider({ children }: { children: React.ReactNode }) {
-  const [notice, setNotice] = useState<{ text: string; count: number } | null>(null);
-  const announce = useCallback(
-    (text: string) => setNotice((last) => ({ text, count: (last?.count ?? 0) + 1 })),
+  const [notice, setNotice] = useState<{ text: string; stays: boolean; count: number } | null>(
+    null,
+  );
+  const announce = useCallback<Announce>(
+    (text, { stays = false } = {}) =>
+      setNotice((last) => ({ text, stays, count: (last?.count ?? 0) + 1 })),
     [],
   );
 
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.stays) return;
     const timer = setTimeout(() => setNotice(null), SHOWN_MS);
     return () => clearTimeout(timer);
   }, [notice]);
+  // Na página pública, o aviso de uma pessoa não espera por quem pegar o aparelho depois.
+  useOnLeave(() => setNotice(null));
 
   return (
     <NoticeContext value={announce}>

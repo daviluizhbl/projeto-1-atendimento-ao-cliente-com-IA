@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { addDaysToDate, instantAt, localDate } from "@/lib/time";
 import { expectNoBarriers } from "./barriers";
 import { bookFor, createBookableBusiness, DAY, hire, TIMEZONE, withDatabase } from "./fixtures";
+import { hold } from "./network";
 import { signIn } from "./sign-in";
 
 // A equipe mexendo na agenda pela tela. As regras são provadas nos testes de integração.
@@ -41,6 +43,7 @@ test("marca, remarca e cancela, e a agenda acompanha sem recarregar", async ({ p
   await dialog(page, "Agendamento").getByRole("button", { name: "Remarcar" }).click();
   const moving = dialog(page, "Remarcar");
   await moving.getByText("15:30", { exact: true }).click();
+  await expectNoBarriers(page, "Remarcar");
   await moving.getByRole("button", { name: "Remarcar" }).click();
   await expect(page.getByText(/^Horário remarcado para .*, às 15:30\.$/)).toBeVisible();
 
@@ -48,6 +51,7 @@ test("marca, remarca e cancela, e a agenda acompanha sem recarregar", async ({ p
   await expect(nina.getByRole("button")).toHaveCount(1);
   await moved.click();
   await dialog(page, "Agendamento").getByRole("button", { name: "Cancelar horário" }).click();
+  await expectNoBarriers(page, "Cancelar o horário");
   await dialog(page, "Cancelar o horário?")
     .getByRole("button", { name: "Cancelar horário" })
     .click();
@@ -89,6 +93,11 @@ test("a semana é de um profissional por vez, e o endereço guarda o que está n
 });
 
 test("voltar pelo navegador fecha o diálogo, e ele não reabre sozinho", async ({ page }) => {
+  // O navegador só avisa que o diálogo fechou no próximo quadro da tela. Em um aparelho lento, a
+  // pessoa já pode ter ido e voltado: aqui, o aviso nem chega.
+  await page.addInitScript(() => {
+    window.addEventListener("close", (event) => event.stopImmediatePropagation(), true);
+  });
   const business = await createBookableBusiness();
   await signIn(page, business.owner);
   await expect(page).toHaveURL("/painel");
@@ -207,14 +216,7 @@ test("sem serviço cadastrado, diz o que falta em vez de uma lista vazia", async
 test("um pedido que termina tarde não fecha o diálogo que veio depois dele", async ({ page }) => {
   const business = await createBookableBusiness();
   await openAgenda(page, business.owner);
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/api/appointments", async (route) => {
-    await held;
-    await route.continue();
-  });
+  const release = await hold(page, "**/api/appointments");
   await page.getByRole("button", { name: "Marcar horário" }).click();
   const booking = dialog(page, "Marcar horário");
   await booking.getByLabel("Nome do cliente").fill("Caio");
@@ -246,6 +248,20 @@ test("a data digitada tecla por tecla chega inteira, e as setas mudam o campo", 
 
   await page.getByRole("link", { name: "Dia seguinte" }).click();
   await expect(field).toHaveValue(addDaysToDate(target, 1));
+
+  // Muita gente escreve só os dois últimos números do ano: 05/05/28 é em 2028.
+  await field.focus();
+  const short = target.slice(2).split("-").toReversed().join("");
+  await page.keyboard.type(short, { delay: 120 });
+  await page.keyboard.press("Tab");
+  await expect(field).toHaveValue(target);
+  await expect(page).toHaveURL(new RegExp(`data=${target}`));
+
+  // E um ano pela metade não fica no campo, dizendo o que a agenda não mostra.
+  await field.focus();
+  await page.keyboard.type(short.slice(0, 4) + "202", { delay: 120 });
+  await field.blur();
+  await expect(field).toHaveValue(target);
 });
 
 test("dentro do diálogo, o foco vai para a etapa nova e volta para quem abriu", async ({
@@ -287,6 +303,7 @@ test("bloquear com gente marcada mostra quem ficou dentro, e dá para voltar atr
   await blocking.getByLabel("Começa às").fill("09:00");
   await blocking.getByLabel("Termina às").fill("12:00");
   await blocking.getByLabel("Motivo").fill("Médico");
+  await expectNoBarriers(page, "Bloquear horário");
   await blocking.getByRole("button", { name: "Bloquear horário" }).click();
 
   const inside = dialog(page, "Bloqueado, com gente marcada");
@@ -316,6 +333,7 @@ test("bloquear com gente marcada mostra quem ficou dentro, e dá para voltar atr
   await inside.getByRole("button", { name: "Fechar" }).click();
 
   await board(page).getByRole("button", { name: "Bloqueado: Médico" }).click();
+  await expectNoBarriers(page, "Horário bloqueado");
   await dialog(page, "Horário bloqueado").getByRole("button", { name: "Remover bloqueio" }).click();
   await expect(page.getByText("Bloqueio removido.")).toBeVisible();
   await expect(board(page).getByRole("button", { name: /^Bloqueado/ })).toHaveCount(0);
@@ -345,14 +363,7 @@ test("depois do horário, a equipe registra a falta e pode corrigir para conclu�
   await expect(fabio.locator("svg")).toHaveCount(1);
   await expect(eva.locator("svg")).toHaveCount(0);
   await eva.click();
-  let release = () => {};
-  const held = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await page.route("**/no-show", async (route) => {
-    await held;
-    await route.continue();
-  });
+  const release = await hold(page, "**/no-show");
   const details = dialog(page, "Agendamento");
   await details.getByRole("button", { name: "Marcar falta" }).click();
   // Só o botão tocado diz que está trabalhando.
@@ -372,8 +383,24 @@ test("depois do horário, a equipe registra a falta e pode corrigir para conclu�
   await eva.click();
   await dialog(page, "Agendamento").getByRole("button", { name: "Mudar a hora do fim" }).click();
   await dialog(page, "Quando terminou?").getByLabel("Terminou às").fill("10:10");
+  await expectNoBarriers(page, "Quando terminou");
   await dialog(page, "Quando terminou?").getByRole("button", { name: "Salvar" }).click();
   await expect(eva).toHaveAccessibleName(/^10:00 Eva, .*, até 10:10/);
+});
+
+test("quem só se conhece pelo WhatsApp, sem nome nem telefone, tem como ser chamado", async ({
+  page,
+}) => {
+  const { owner, tenantId } = await createBookableBusiness();
+  const { id } = await withDatabase((prisma) =>
+    prisma.customer.create({ data: { tenantId, whatsappUserId: randomUUID() } }),
+  );
+  await signIn(page, owner);
+  await expect(page).toHaveURL("/painel");
+  await page.goto(`/painel/clientes/${id}`);
+  await expect(page.getByRole("heading", { name: "Cliente sem nome", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "Marcar horário" }).click();
+  await expect(dialog(page, "Marcar horário")).toContainText("Cliente sem nome");
 });
 
 test("o que o cliente marca pelo link aparece na agenda aberta, sem recarregar", async ({

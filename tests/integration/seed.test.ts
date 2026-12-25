@@ -75,7 +75,7 @@ describe("negócio de exemplo", () => {
     ]);
     const urgent = await readConversation(tenantId, conversations[0]?.id ?? "");
     expect(urgent.handoffReason).toBe("sensitive");
-    expect(urgent.draft).toContain("Sentimos muito");
+    expect(urgent.draft?.text).toContain("Sentimos muito");
     for (const status of ["human", "automated", "closed"] as const) {
       expect(await listConversations(tenantId, { status }), status).toHaveLength(1);
     }

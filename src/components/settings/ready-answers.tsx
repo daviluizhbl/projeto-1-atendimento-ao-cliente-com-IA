@@ -12,6 +12,7 @@ import { useAnnounce } from "@/components/notices";
 import { EmptyState } from "@/components/panel/page";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { useDialog } from "@/components/use-dialog";
 
 interface ReadyAnswer {
   id: string;
@@ -21,9 +22,10 @@ interface ReadyAnswer {
 }
 
 export function ReadyAnswers({ answers }: { answers: ReadyAnswer[] }) {
-  const [open, setOpen] = useState<ReadyAnswer | "new" | null>(null);
+  /** Nulo: uma resposta nova. */
+  const { current, open, close } = useDialog<{ answer: ReadyAnswer | null }>();
   const newAnswer = (
-    <Button onClick={() => setOpen("new")}>
+    <Button onClick={() => open({ answer: null })}>
       <Plus size={20} />
       Nova resposta
     </Button>
@@ -37,7 +39,7 @@ export function ReadyAnswers({ answers }: { answers: ReadyAnswer[] }) {
               <li key={answer.id} className="relative px-2 py-3 transition-colors hover:bg-muted">
                 <button
                   type="button"
-                  onClick={() => setOpen(answer)}
+                  onClick={() => open({ answer })}
                   className="cursor-pointer text-left font-semibold wrap-anywhere -outline-offset-2 after:absolute after:inset-0"
                 >
                   {answer.title}
@@ -59,7 +61,7 @@ export function ReadyAnswers({ answers }: { answers: ReadyAnswer[] }) {
           {newAnswer}
         </EmptyState>
       )}
-      {open && <AnswerDialog answer={open === "new" ? null : open} onClose={() => setOpen(null)} />}
+      {current && <AnswerDialog answer={current.answer} onClose={close} />}
     </div>
   );
 }

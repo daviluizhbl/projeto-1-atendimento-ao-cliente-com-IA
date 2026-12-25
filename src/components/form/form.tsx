@@ -5,7 +5,7 @@ import { createContext, useContext, useEffect, useRef } from "react";
 import type { Failure } from "@/components/api/call-api";
 import type { Problem, Request } from "@/components/api/use-request";
 import { PendingButton } from "@/components/pending-button";
-import { dropEdits, followSaved, noteSent } from "./edits";
+import { dropEdits, followSaved, forgetSent, noteSent } from "./edits";
 
 const ProblemContext = createContext<Problem | null>(null);
 
@@ -44,7 +44,9 @@ export function Form({ request, onSubmit, className, ...props }: FormProps) {
   const ref = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    if (problem) ref.current?.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
+    if (!problem || !ref.current) return;
+    forgetSent(ref.current);
+    ref.current.querySelector<HTMLElement>("[aria-invalid=true]")?.focus();
   }, [problem]);
   // Sem lista de dependências: o que vem do servidor chega pelos campos, e não por aqui.
   useEffect(() => {

@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { formatDayAndTime } from "@/lib/format";
 import { addDaysToDate, instantAt } from "@/lib/time";
-import { AffectedList } from "./affected-list";
+import { AffectedList, useTellIfGone } from "./affected-list";
 import { OwnAgendaNote } from "./own-agenda-note";
 import { canChange, type AgendaSetup } from "./setup";
 import { instantOf } from "./slot-fields";
@@ -43,6 +43,7 @@ export function NewBlockDialog({ setup, date, professionalId, onClose }: NewBloc
   const announce = useAnnounce();
   const request = useRequest();
   const [inside, setInside] = useState<AgendaItem[]>([]);
+  const tellIfGone = useTellIfGone();
   const [who, setWho] = useState(professionalId ?? professionals[0]?.id ?? EVERYONE);
   const [isAllDay, setIsAllDay] = useState(false);
   const [from, setFrom] = useState({ date, time: "" });
@@ -67,8 +68,11 @@ export function NewBlockDialog({ setup, date, professionalId, onClose }: NewBloc
       body: { professionalId: who === EVERYONE ? null : who, startsAt, endsAt, reason },
       schema: created,
       onDone: ({ affected }) => {
-        // O título novo do diálogo já diz que bloqueou.
-        if (affected.length > 0) return setInside(affected);
+        if (affected.length > 0) {
+          // O título novo do diálogo já diz que bloqueou.
+          setInside(affected);
+          return tellIfGone("Horário bloqueado, com horários marcados dentro.");
+        }
         announce("Horário bloqueado.");
         onClose();
       },

@@ -1,7 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { expectNoBarriers } from "./barriers";
-import { createBookableBusiness, linkFromEmail } from "./fixtures";
-import { loseAnswer, newAddress } from "./network";
+import { createBookableBusiness, hire, linkFromEmail } from "./fixtures";
+import { hold, loseAnswer, newAddress } from "./network";
 import { signIn } from "./sign-in";
 
 // Quem entra na equipe, e quem esqueceu a senha: ninguém além da própria pessoa a conhece.
@@ -22,6 +22,7 @@ test("convite: a pessoa escolhe a própria senha e entra só no que é dela", as
   await page.goto("/painel/configuracoes/equipe");
   await page.getByRole("button", { name: "Convidar" }).click();
   const dialog = page.getByRole("dialog", { name: "Convidar para a equipe" });
+  await expectNoBarriers(page, "Convidar para a equipe");
   await dialog.getByLabel("E-mail").fill(email);
   await dialog.getByLabel("Atende como").selectOption("Rita");
   await dialog.getByRole("button", { name: "Enviar convite" }).click();
@@ -65,6 +66,7 @@ test("convite: a pessoa escolhe a própria senha e entra só no que é dela", as
     .getByRole("list", { name: "Quem entra no painel" })
     .getByRole("button", { name: /Rita Alves/ })
     .click();
+  await expectNoBarriers(page, "O acesso de uma pessoa");
   await page.getByLabel("Pode entrar no painel").uncheck();
   await page.getByRole("button", { name: "Salvar acesso" }).click();
   await expect(page.getByText(/^Acesso salvo\./)).toBeVisible();
@@ -121,11 +123,33 @@ test("quem já tem conta aceita o convite com a senha de sempre e troca de negó
   await expect(banner).not.toContainText(here);
 });
 
+test("um convite que demora a sair não fecha o acesso aberto depois dele", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await hire(business);
+  await signIn(page, business.owner);
+  await expect(page).toHaveURL("/painel");
+  await page.goto("/painel/configuracoes/equipe");
+  const release = await hold(page, "**/api/team/invites");
+  await page.getByRole("button", { name: "Convidar" }).click();
+  const invite = page.getByRole("dialog", { name: "Convidar para a equipe" });
+  await invite.getByLabel("E-mail").fill(`convidada-${business.slug}@agendaia.test`);
+  await invite.getByRole("button", { name: "Enviar convite" }).click();
+  await invite.getByRole("button", { name: "Fechar" }).click();
+  await page.getByRole("list", { name: "Quem entra no painel" }).getByRole("button").last().click();
+  const access = page.getByLabel("Pode entrar no painel");
+  await expect(access).toBeChecked();
+  release();
+  await expect(page.getByText("Convite enviado.")).toBeVisible();
+  await expect(access).toBeChecked();
+});
+
 test("senha esquecida: o link do e-mail troca, e a antiga deixa de valer", async ({ page }) => {
   const { owner } = await createBookableBusiness();
   await page.goto("/login");
   await page.getByRole("link", { name: "Esqueci a senha" }).click();
   await expect(page.getByRole("heading", { name: "Esqueci a senha" })).toBeVisible();
+  // Aqui o e-mail é simulado, e a tela não deixa ninguém esperando pelo que não chega.
+  await expect(page.getByText(/^O e-mail desta instalação é de demonstração/)).toBeVisible();
   await page.getByRole("textbox", { name: "E-mail" }).fill(owner);
   await page.getByRole("button", { name: "Enviar link" }).click();
   await expect(page.getByRole("status").filter({ hasText: owner })).toContainText(

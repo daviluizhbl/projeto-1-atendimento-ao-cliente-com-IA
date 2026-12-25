@@ -383,17 +383,23 @@ describe("configurações da IA", () => {
     tone: "direto",
     executeConfidence: 0.9,
     clarifyConfidence: 0.4,
-    automatedCategories: ["agendamento", "cancelamentos"],
+    automatedCategories: { add: [], remove: ["suporte"] },
     greetingMessage: "Oi! Eu sou a Lara.",
     handoffMessage: "",
     fallbackMessage: null,
+  };
+  /** O negócio nasce com agendamento, cancelamentos e suporte por conta do robô. */
+  const saved = {
+    ...settings,
+    automatedCategories: ["agendamento", "cancelamentos"],
+    handoffMessage: null,
   };
 
   it("salva, e a auditoria guarda só o que decide, sem os textos", async () => {
     const { status, body } = await change(saveAi, settings);
     expect(status).toBe(200);
-    expect(body.settings).toEqual({ ...settings, handoffMessage: null });
-    expect(await getAiSettings(business.tenantId)).toEqual({ ...settings, handoffMessage: null });
+    expect(body.settings).toEqual(saved);
+    expect(await getAiSettings(business.tenantId)).toEqual(saved);
     const { after } = await lastAudit();
     expect(after).toMatchObject({ enabled: false, executeConfidence: 0.9 });
     expect(JSON.stringify(after)).not.toContain("Lara");
@@ -431,16 +437,22 @@ describe("configurações da IA", () => {
     await change(saveAi, settings);
     await change(saveAi, { greetingMessage: "Olá!" });
     const { body } = await change(saveAi, { enabled: true });
-    expect(body.settings).toEqual({
-      ...settings,
-      enabled: true,
-      greetingMessage: "Olá!",
-      handoffMessage: null,
-    });
+    expect(body.settings).toEqual({ ...saved, enabled: true, greetingMessage: "Olá!" });
+  });
+
+  it("um assunto mudado em cada tela: os dois ficam", async () => {
+    const subjects = (add: string[], remove: string[]) =>
+      change(saveAi, { automatedCategories: { add, remove } });
+    await subjects([], ["cancelamentos"]);
+    await subjects(["suporte"], ["agendamento"]);
+    const { body } = await subjects(["suporte", "financeiro"], []);
+    expect(body.settings.automatedCategories.toSorted()).toEqual(["financeiro", "suporte"]);
+    const { automatedCategories } = body.settings;
+    expect((await lastAudit()).after).toMatchObject({ automatedCategories });
   });
 
   it("recusa categoria que não existe", async () => {
-    const wrong = { ...settings, automatedCategories: ["fofoca"] };
+    const wrong = { automatedCategories: { add: ["fofoca"], remove: [] } };
     expect((await change(saveAi, wrong)).status).toBe(422);
   });
 });

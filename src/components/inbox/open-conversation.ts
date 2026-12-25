@@ -28,7 +28,7 @@ export interface OpenConversation {
   /** Até quando o WhatsApp entrega uma resposta. */
   replyUntil: Date | null;
   /** O que a IA sugere responder. */
-  draft: string | null;
+  draft: { id: string; text: string } | null;
   messages: ChatMessage[];
 }
 

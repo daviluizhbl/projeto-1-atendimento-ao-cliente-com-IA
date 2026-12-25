@@ -77,15 +77,16 @@ const confidence = z
   .min(0, "Use um número de 0 a 1.")
   .max(1, "Use um número de 0 a 1.");
 
-export const aiSettingsBody = z.strictObject({
+const categories = z.array(z.enum(ConversationCategory, "Categoria inválida."));
+
+const aiSettingsBody = z.strictObject({
   enabled: z.boolean(),
   assistantName: text(40),
   tone: text(120),
   executeConfidence: confidence,
   clarifyConfidence: confidence,
-  automatedCategories: z
-    .array(z.enum(ConversationCategory, "Categoria inválida."))
-    .transform((categories) => [...new Set(categories)]),
+  /** Os assuntos que passam a ser do robô e os que voltam para a equipe, como em `listChanges`. */
+  automatedCategories: z.strictObject({ add: categories, remove: categories }),
   /** Nulas: vale o texto do sistema. */
   greetingMessage: optional(longText(500)),
   handoffMessage: optional(longText(500)),

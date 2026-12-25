@@ -9,7 +9,7 @@ import { CustomerNotices } from "@/components/customers/customer-notices";
 import { BookForCustomer, CustomerVisits } from "@/components/customers/customer-visits";
 import { PanelPage, PanelPageSkeleton, Section } from "@/components/panel/page";
 import { Button } from "@/components/ui/button";
-import { formatDate, formatPhone } from "@/lib/format";
+import { formatContact, formatDate } from "@/lib/format";
 import { localDate } from "@/lib/time";
 import { getCustomer } from "@/server/modules/customers/directory";
 import { loadAgendaSetup } from "../../agenda-setup";
@@ -34,7 +34,6 @@ async function Customer({ params }: { params: IdParams }) {
   const { id, name, phone, createdAt, appointments, conversationId } = customer;
   const today = localDate(new Date(), timezone);
   const { setup } = await loadAgendaSetup(principal, today);
-  const label = [name, phone && formatPhone(phone)].filter(Boolean).join(" · ");
 
   return (
     <AgendaActions setup={setup}>
@@ -50,7 +49,7 @@ async function Customer({ params }: { params: IdParams }) {
                 <Link href={inboxLink({ conversationId })}>Ver conversa</Link>
               </Button>
             )}
-            <BookForCustomer customer={{ id, label }} />
+            <BookForCustomer customer={{ id, label: formatContact(customer) }} />
           </>
         }
       >

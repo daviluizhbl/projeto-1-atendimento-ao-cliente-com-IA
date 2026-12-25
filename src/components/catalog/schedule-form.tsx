@@ -1,10 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import * as z from "zod/mini";
-import { AffectedList } from "@/components/agenda/affected-list";
+import { useAffected } from "@/components/agenda/affected-list";
 import type { AgendaSetup } from "@/components/agenda/setup";
-import { affected, type AgendaItem } from "@/components/api/schemas";
+import { affected } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { Form, SubmitRow } from "@/components/form/form";
 import {
@@ -29,7 +28,7 @@ export function ScheduleForm({ professionalId, schedule, setup }: ScheduleFormPr
   const request = useRequest();
   const shifts = useWeekRows(schedule.shifts);
   const breaks = useWeekRows(schedule.breaks);
-  const [left, setLeft] = useState<AgendaItem[]>([]);
+  const left = useAffected(setup);
 
   const save = () => {
     const [working, resting] = [shifts.read(), breaks.read()];
@@ -44,20 +43,14 @@ export function ScheduleForm({ professionalId, schedule, setup }: ScheduleFormPr
         announce("Horário de trabalho salvo.");
         shifts.forget();
         breaks.forget();
-        setLeft(appointments);
+        left.show("Há horários marcados fora do novo expediente.", appointments);
       },
     });
   };
 
   return (
     <div className="grid gap-6">
-      {left.length > 0 && (
-        <AffectedList
-          appointments={left}
-          setup={setup}
-          reason="Há horários marcados fora do novo expediente."
-        />
-      )}
+      {left.list}
       <Form request={request} onSubmit={save}>
         <WeekEditor
           emptyDay="Não atende"

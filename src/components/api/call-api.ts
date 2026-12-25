@@ -1,5 +1,7 @@
 import * as z from "zod/mini";
-import { reportSessionChanged, screenMember, SESSION_CHANGED } from "./session";
+import { VERSION_HEADER } from "@/lib/app-version";
+import { reportSessionChanged, screenMember, SESSION_CHANGED, VISIT_OVER } from "./session";
+import { noteVersion } from "./version";
 
 const TIMEOUT_MS = 20_000;
 
@@ -70,6 +72,7 @@ export async function callApi<Data>({
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: limit.signal,
     });
+    noteVersion(response.headers.get(VERSION_HEADER));
     content = await readJson(response);
   } catch {
     return { failure: local("offline", OFFLINE) };
@@ -124,7 +127,7 @@ function describeFailure(response: Response, content: unknown): Failure {
       Object.entries(fields).flatMap(([name, [problem]]) => (problem ? [[name, problem]] : [])),
     ),
     details,
-    isConflict: response.status === 409,
+    isConflict: response.status === 409 || code === VISIT_OVER,
   };
 }
 

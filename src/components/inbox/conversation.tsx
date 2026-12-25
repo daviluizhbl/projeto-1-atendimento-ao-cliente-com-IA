@@ -2,14 +2,17 @@
 
 import { CalendarPlus, ChevronLeft } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAgendaActions } from "@/components/agenda/agenda-actions";
 import { useRequest } from "@/components/api/use-request";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { FailureNotice } from "@/components/form/form";
 import { useAnnounce } from "@/components/notices";
 import { PendingButton } from "@/components/pending-button";
 import { Button } from "@/components/ui/button";
-import { formatPhone } from "@/lib/format";
+import { useDialog } from "@/components/use-dialog";
+import { useLostFocus } from "@/components/use-lost-focus";
+import { formatContact, formatPhone } from "@/lib/format";
 import { contactName, PriorityLabel } from "./conversation-list";
 import { History } from "./history";
 import { inboxLink, type InboxPlace } from "./inbox-place";
@@ -34,8 +37,20 @@ export function Conversation({ conversation, memberId, place, timezone, now }: C
   const reading: Reading = { conversation, memberId, seenId };
   const isLate = replyUntil === null || replyUntil <= now;
   const canReply = status !== "closed" && !isLate;
+
+  // Quem encerra pode ser um colega: o campo some no meio da frase, e a pessoa precisa saber.
+  const article = useRef<HTMLElement>(null);
+  const region = useLostFocus(() => article.current);
+  useAnnounceClosing(status);
+
   return (
-    <article aria-labelledby="conversa" className="flex min-h-0 min-w-0 flex-1 flex-col">
+    <article
+      ref={article}
+      {...region}
+      tabIndex={-1}
+      aria-labelledby="conversa"
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       <Link
         href={inboxLink({ ...place, conversationId: undefined })}
         className="-mt-2 -ml-2 inline-flex min-h-11 items-center gap-1 self-start rounded-md pr-3 pl-1 text-muted-foreground hover:text-foreground lg:hidden"
@@ -73,22 +88,37 @@ export function Conversation({ conversation, memberId, place, timezone, now }: C
   );
 }
 
+function useAnnounceClosing(status: OpenConversation["status"]): void {
+  const announce = useAnnounce();
+  const last = useRef(status);
+  useEffect(() => {
+    if (status === "closed" && last.current !== "closed") announce("Conversa encerrada.");
+    last.current = status;
+  }, [status, announce]);
+}
+
 function Heading(reading: Reading) {
   const { conversation, seenId } = reading;
   const { id, status, category, priority, customer, assignedTo, handoffReason } = conversation;
   const { setup, open } = useAgendaActions();
   const announce = useAnnounce();
   const { send, progressOf, problem } = useRequest();
+  const closing = useDialog<object>();
   const mine = isMine(reading);
-  const contact = [customer.name, customer.phone && formatPhone(customer.phone)].filter(Boolean);
 
-  const act = (action: "take" | "release" | "close", done: string) =>
+  const act = (action: "take" | "release" | "close", onDone: () => void) =>
     send({
       action,
       method: "POST",
       url: `/api/conversations/${id}/${action}`,
       body: action === "take" ? undefined : { lastReceivedId: seenId },
-      onDone: () => announce(done),
+      failureNotice: `A conversa com ${contactName(customer)} continua como estava.`,
+      onDone,
+      onFailure: () => {
+        // O que impediu, como uma mensagem que acabou de chegar, está atrás do diálogo.
+        closing.close();
+        return false;
+      },
     });
 
   return (
@@ -135,7 +165,9 @@ function Heading(reading: Reading) {
               variant={status === "waiting_human" ? "default" : "outline"}
               {...progressOf("take")}
               pendingLabel="Assumindo…"
-              onClick={() => act("take", "A conversa é sua. O robô não responde mais.")}
+              onClick={() =>
+                act("take", () => announce("A conversa é sua. O robô não responde mais."))
+              }
             >
               Assumir
             </PendingButton>
@@ -146,7 +178,9 @@ function Heading(reading: Reading) {
               variant="outline"
               {...progressOf("release")}
               pendingLabel="Devolvendo…"
-              onClick={() => act("release", "O robô volta a responder a partir da próxima.")}
+              onClick={() =>
+                act("release", () => announce("O robô volta a responder a partir da próxima."))
+              }
             >
               Devolver ao robô
             </PendingButton>
@@ -156,7 +190,7 @@ function Heading(reading: Reading) {
             variant="outline"
             {...progressOf("close")}
             pendingLabel="Encerrando…"
-            onClick={() => act("close", "Conversa encerrada.")}
+            onClick={() => closing.open({})}
           >
             Encerrar
           </PendingButton>
@@ -167,12 +201,7 @@ function Heading(reading: Reading) {
               onClick={() =>
                 open({
                   kind: "booking",
-                  prefill: {
-                    customer: {
-                      id: customer.id,
-                      label: contact.join(" · ") || contactName(customer),
-                    },
-                  },
+                  prefill: { customer: { id: customer.id, label: formatContact(customer) } },
                 })
               }
             >
@@ -183,6 +212,17 @@ function Heading(reading: Reading) {
         </div>
       )}
       <FailureNotice problem={problem} />
+      {closing.current && (
+        <ConfirmDialog
+          title="Encerrar a conversa?"
+          detail="Se o cliente escrever de novo, começa outra, com o robô."
+          confirmLabel="Encerrar"
+          pendingLabel="Encerrando…"
+          request={{ problem: null, progressOf: () => progressOf("close") }}
+          onConfirm={() => act("close", closing.close)}
+          onClose={closing.close}
+        />
+      )}
     </header>
   );
 }

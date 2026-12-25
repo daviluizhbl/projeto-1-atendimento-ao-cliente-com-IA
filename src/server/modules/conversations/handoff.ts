@@ -89,15 +89,15 @@ export async function findDraft(
   db: TenantDb,
   tenantId: string,
   conversationId: string,
-): Promise<string | null> {
+): Promise<{ id: string; text: string } | null> {
   const mine = { tenantId, conversationId };
   const draft = await db.message.findFirst({
     where: { ...mine, status: "draft" },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-    select: { body: true, createdAt: true },
+    select: { id: true, body: true, createdAt: true },
   });
-  if (!draft) return null;
-  const { createdAt } = draft;
+  if (!draft?.body) return null;
+  const { id, body: text, createdAt } = draft;
   const ignored = await db.message.count({
     where: {
       ...mine,
@@ -105,7 +105,7 @@ export async function findDraft(
       OR: [{ handledAt: null }, { handledAt: { gt: createdAt } }],
     },
   });
-  return ignored === 0 ? draft.body : null;
+  return ignored === 0 ? { id, text } : null;
 }
 
 export const discardDrafts = (db: TenantDb, tenantId: string, conversationId: string) =>

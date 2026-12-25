@@ -1,17 +1,17 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
 import * as z from "zod/mini";
-import { AffectedList } from "@/components/agenda/affected-list";
+import { useAffected } from "@/components/agenda/affected-list";
 import type { AgendaSetup } from "@/components/agenda/setup";
-import { affected, type AgendaItem } from "@/components/api/schemas";
+import { affected } from "@/components/api/schemas";
 import { useRequest } from "@/components/api/use-request";
 import { changesIn, checksIn } from "@/components/form/edits";
 import { CheckField, FieldGroup, TextField } from "@/components/form/fields";
 import { Form, SubmitRow } from "@/components/form/form";
 import { textOf } from "@/components/form/read";
 import { useAnnounce } from "@/components/notices";
+import { useIsHere } from "@/components/use-is-here";
 
 interface ProfessionalFormProps {
   /** Nulo: um profissional novo. */
@@ -29,8 +29,9 @@ const saved = z.object({
 export function ProfessionalForm({ professional, services, setup }: ProfessionalFormProps) {
   const router = useRouter();
   const announce = useAnnounce();
+  const isHere = useIsHere();
   const request = useRequest();
-  const [left, setLeft] = useState<{ reason: string; appointments: AgendaItem[] } | null>(null);
+  const left = useAffected(setup);
 
   const save = (data: FormData, form: HTMLFormElement) => {
     const typed = {
@@ -53,20 +54,23 @@ export function ProfessionalForm({ professional, services, setup }: Professional
       onDone: ({ professional: { id }, affected: appointments = [] }) => {
         if (!professional) {
           announce("Profissional criado. Confira os dias e as horas em que atende.");
-          return router.push(`/painel/profissionais/${id}`);
+          if (isHere()) router.push(`/painel/profissionais/${id}`);
+          return;
         }
         announce("Profissional salvo.");
-        const reason = typed.active
-          ? "Há horários marcados de serviços que esta pessoa não faz mais."
-          : "Há horários marcados com esta pessoa, que saiu de uso.";
-        setLeft(appointments.length > 0 ? { reason, appointments } : null);
+        left.show(
+          typed.active
+            ? "Há horários marcados de serviços que esta pessoa não faz mais."
+            : "Há horários marcados com esta pessoa, que saiu de uso.",
+          appointments,
+        );
       },
     });
   };
 
   return (
     <div className="grid max-w-2xl gap-6">
-      {left && setup && <AffectedList {...left} setup={setup} />}
+      {left.list}
       <Form request={request} onSubmit={save}>
         <TextField
           label="Nome"

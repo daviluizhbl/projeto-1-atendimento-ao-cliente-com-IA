@@ -1,6 +1,13 @@
 import { expect, test } from "@playwright/test";
 import { DEMO_LOGINS } from "../prisma/seed";
-import { createBrokenBusiness, EARLY_SERVICE, EMPTY_BUSINESS_LOGINS } from "./fixtures";
+import {
+  createBookableBusiness,
+  createBrokenBusiness,
+  EARLY_SERVICE,
+  EMPTY_BUSINESS_LOGINS,
+  moveTo,
+  TIMEZONE,
+} from "./fixtures";
 import { signIn } from "./sign-in";
 
 test("a dona vê o negócio, a própria conta e os horários de todos", async ({ page }) => {
@@ -89,6 +96,19 @@ test("painel que quebra no servidor mostra a tela de erro, e tentar de novo o tr
   await business.repair();
   await page.getByRole("button", { name: "Tentar de novo" }).click();
   await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
+});
+
+test("a página pública que quebra também, sem mandar o cliente para o painel", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await moveTo(business, "Fuso/Inexistente");
+  await page.goto(`/agendar/${business.slug}`);
+  const problem = page.getByRole("heading", { name: "Não foi possível abrir esta página" });
+  await expect(problem).toBeFocused();
+  await expect(page.getByRole("link")).toHaveCount(0);
+
+  await moveTo(business, TIMEZONE);
+  await page.getByRole("button", { name: "Tentar de novo" }).click();
+  await expect(page.getByRole("heading", { name: "Que dia e que hora?" })).toBeVisible();
 });
 
 test("endereço que não existe responde 404 e aponta para o painel", async ({ page }) => {

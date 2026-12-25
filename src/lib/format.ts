@@ -44,6 +44,15 @@ export function formatPhone(phone: string): string {
   return area ? `(${area}) ${prefix}-${suffix}` : phone;
 }
 
+interface Contact {
+  name: string | null;
+  phone: string | null;
+}
+
+/** Quem é, em uma linha: "Duda · (11) 98888-7777". Pelo WhatsApp se chega sem nome e sem telefone. */
+export const formatContact = ({ name, phone }: Contact): string =>
+  [name, phone && formatPhone(phone)].filter(Boolean).join(" · ") || "Cliente sem nome";
+
 /** "45 min", "1 h", "1 h 30 min", "2 dias". */
 export function formatDuration(minutes: number): string {
   if (minutes >= DAY_MINUTES && minutes % DAY_MINUTES === 0) {
