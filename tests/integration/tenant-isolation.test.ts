@@ -205,7 +205,7 @@ describe("acesso fora do combinado", () => {
     );
   });
 
-  const REACHED_BY_SYSTEM = ["memberships", "outbox_events", "sessions"];
+  const REACHED_BY_SYSTEM = ["memberships", "messaging_channels", "outbox_events", "sessions"];
   it.each(tenantTables.filter((table) => !REACHED_BY_SYSTEM.includes(table)))(
     "withSystem não alcança %s",
     async (table) => {
@@ -218,6 +218,25 @@ describe("acesso fora do combinado", () => {
       );
     },
   );
+
+  it("withSystem descobre de quem é um número, mas não o lê inteiro nem o altera", async () => {
+    const channels = await withSystem((db) =>
+      db.messagingChannel.findMany({
+        select: { id: true, tenantId: true, provider: true, externalId: true, active: true },
+      }),
+    );
+    const owners = new Set(channels.map(({ tenantId }) => tenantId));
+    expect(owners.has(mine.tenantId) && owners.has(other.tenantId)).toBe(true);
+
+    await expectDatabaseError(
+      withSystem((db) => db.$queryRaw`SELECT display_phone FROM messaging_channels`),
+      PG.permissionDenied,
+    );
+    await expectDatabaseError(
+      withSystem((db) => db.$queryRaw`UPDATE messaging_channels SET active = false`),
+      PG.permissionDenied,
+    );
+  });
 
   it("withSystem sabe quais eventos do outbox pegar, mas não lê o conteúdo nem os altera", async () => {
     const events = await withSystem(

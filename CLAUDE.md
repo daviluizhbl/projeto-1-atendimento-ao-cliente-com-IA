@@ -27,7 +27,7 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 | `docker compose up -d --wait` | Sobe Postgres e Redis |
 | `npm run db:setup` | Aplica migrations, prepara o usuário do app e roda o seed |
 | `npm run dev` | App em http://localhost:3000 |
-| `npm run worker` | Processo que envia lembretes e cuida da lista de espera |
+| `npm run worker` | Processo que atende as conversas, envia lembretes e cuida da lista de espera |
 | `npm run check` | Lint, formatação, tipos, sincronia do schema e testes: rode antes de todo commit |
 | `npm test` | Testes unitários e de integração |
 | `npm run test:unit` / `npm run test:integration` | Um grupo só |
@@ -35,6 +35,8 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 | `npm run db:migrate` | Aplica migrations pendentes |
 | `npm run db:migrate:new -- <nome>` | Cria uma migration a partir do `schema.prisma`, sem aplicar |
 | `npm run db:seed` | Recria o negócio de exemplo |
+| `npm run channel:register -- <slug> <id do número> <telefone>` | Liga um número de WhatsApp a um negócio |
+| `npm run outbox:dead` | Lista o que a fila abandonou; com IDs, devolve à fila |
 
 ## Onde cada coisa mora
 
@@ -70,9 +72,11 @@ O ESLint cobra essas fronteiras.
 ## Agenda e envios
 
 - **Quem lê a agenda para decidir chama `lockAgendas` antes de ler,** na mesma transação. Ler primeiro e travar depois decide com dado velho.
-- **Ordem das travas, sempre a mesma:** chave de idempotência, agendas, linhas (agendamento, cliente, espera). Fora dela, duas transações podem travar uma à outra.
+- **Ordem das travas, sempre a mesma:** chave de idempotência, agendas, linhas (agendamento, cliente, espera), conversa, mensagem. Fora dela, duas transações podem travar uma à outra.
 - **Mudança que libera horário chama `publishRelease`** na mesma transação, ou a lista de espera não fica sabendo.
 - **Todo envio nasce no outbox.** A mensagem é montada na hora de enviar, com os dados daquele momento. A exceção é o código por telefone, que não pode ficar gravado.
+- **Quem grava mensagem ou publica evento de uma conversa trava a conversa antes** (`open-conversation.ts`). É o que mantém as respostas na ordem.
+- **Da conversa, só `carryOut` muda a agenda,** com os dados da pergunta que recebeu o "sim", e grava a resposta na mesma transação.
 - **Rota que cria exige `Idempotency-Key`** (`requestKey`) e grava por `runOnce`, na transação da mudança.
 
 ## Testes
@@ -86,7 +90,11 @@ O ESLint cobra essas fronteiras.
 
 - **Fuso na conexão.** O adapter `pg` do Prisma troca o offset por `+00:00` sem converter. Se a sessão do banco não estiver em UTC, todo horário é gravado errado sem erro nenhum. `platform/db/connection.ts` força UTC: não remova.
 - **Índice parcial com enum.** O Prisma manda o valor como parâmetro (`CAST($1 AS "outbox_status")`), o Postgres não consegue ligá-lo ao `WHERE` do índice e lê a tabela inteira. Nesses casos, escreva a consulta em SQL com o valor literal, como em `outbox/due-events.ts`.
+- **Gravar a mesma linha duas vezes em uma transação trava também a linha que ela referencia.** Na segunda gravação o Postgres confere a chave estrangeira de novo. Trave antes, na ordem combinada, ou grave uma vez só.
 - **Aviso `client.query() ... already executing`.** Vem do próprio Prisma ao carregar relações dentro de uma transação. É inofensivo com o `pg` 8, que está fixado.
+- **O ID de mensagem da Meta (`wamid`) traz o telefone do cliente codificado.** Fica só em `messages`: nunca em log, auditoria ou fila.
+- **Prompt publicado não se edita.** A versão fica gravada em cada `ai_runs`. Mudou o texto, crie a seguinte em `ai/prompts.ts`.
+- **Texto de modelo da Meta** (`messaging/wording.ts`) muda junto com `docs/WHATSAPP.md` e exige nova aprovação em cada conta.
 - **Prisma fixo na versão 7.** Não rode `npx prisma@latest`: o 8 é outro produto, com outra API (ver DECISIONS).
 - **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build, e ler o relógio logo depois do cookie grava erro no log: antes, `await io()` (de `next/cache`), como em `painel/current-principal.ts`.
 - **Playwright fixo em 1.63.0**, a versão que casa com o Chromium pré-instalado no ambiente de nuvem.

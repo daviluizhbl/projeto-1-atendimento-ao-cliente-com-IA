@@ -76,6 +76,10 @@ model TenantSettings {
   cancelMinNoticeMinutes        Int      @default(120) @map("cancel_min_notice_minutes")
   rescheduleMinNoticeMinutes    Int      @default(120) @map("reschedule_min_notice_minutes")
   waitlistOfferMinutes          Int      @default(30) @map("waitlist_offer_minutes")
+  /// Sem oferta da lista de espera neste intervalo, em minutos desde a meia-noite local. Pode
+  /// atravessar a madrugada. Iguais: sem silêncio.
+  quietFromMinute               Int      @default(1320) @map("quiet_from_minute") @db.SmallInt
+  quietUntilMinute              Int      @default(480) @map("quiet_until_minute") @db.SmallInt
   messageRetentionDays          Int      @default(180) @map("message_retention_days")
   inactiveCustomerRetentionDays Int      @default(730) @map("inactive_customer_retention_days")
   updatedAt                     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -318,6 +322,8 @@ model Customer {
   phone          String?
   /// BSUID da Meta: é o que chega quando a pessoa usa nome de usuário em vez de telefone.
   whatsappUserId String?   @map("whatsapp_user_id")
+  /// Pediu para não receber lembretes nem ofertas ("PARAR").
+  optedOutAt     DateTime? @map("opted_out_at") @db.Timestamptz(3)
   anonymizedAt   DateTime? @map("anonymized_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -685,8 +691,18 @@ model Message {
   authorId       String?          @map("author_id") @db.Uuid
   /// Nulo depois do prazo de retenção: o texto some, a linha fica.
   body           String?
-  /// ID da mensagem no provedor. Único: é o que descarta webhook repetido.
+  /// ID da mensagem no provedor. Único: é o que descarta webhook repetido. O da Meta traz o
+  /// telefone do cliente codificado: não vai para log nem para a fila.
   externalId     String?          @map("external_id")
+  /// Recebida: a mensagem que o cliente citou ao responder, com o ID que ela tem no provedor.
+  quotedId       String?          @map("quoted_external_id")
+  /// Quando o provedor aceitou o envio. Só um "sim" posterior a isto responde à mensagem.
+  sentAt         DateTime?        @map("sent_at") @db.Timestamptz(3)
+  /// Recebida: quando a conversa já a levou em conta.
+  handledAt      DateTime?        @map("handled_at") @db.Timestamptz(3)
+  /// Por que não foi entregue, ex.: meta_131026.
+  errorCode      String?          @map("error_code")
+  /// Recebida: a hora em que o cliente escreveu, informada pelo provedor.
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -788,6 +804,11 @@ model OutboxEvent {
   /// se morrer no meio, o evento volta a ficar disponível sozinho.
   availableAt   DateTime     @default(now()) @map("available_at") @db.Timestamptz(3)
   lastError     String?      @map("last_error")
+  /// Eventos com a mesma chave são processados um por vez, na ordem de `sequence`.
+  orderingKey   String?      @map("ordering_key")
+  sequence      BigInt       @default(autoincrement())
+  /// O provedor já aceitou a mensagem deste evento: uma nova tentativa não a manda de novo.
+  sentAt        DateTime?    @map("sent_at") @db.Timestamptz(3)
   /// Da requisição que originou o evento: liga o log do worker ao dela.
   correlationId String?      @map("correlation_id")
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)

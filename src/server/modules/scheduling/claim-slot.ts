@@ -27,7 +27,12 @@ export async function claimSlot<T>(
   work: (db: TenantDb) => Promise<T>,
 ): Promise<T> {
   try {
-    return await withTenant(tenantId, work);
+    return await withTenant(tenantId, work).catch((error: unknown) => {
+      // Duas transações se travaram, e o banco desfez esta. Isso não diz que o horário foi
+      // ocupado: com a outra já adiante, a segunda tentativa relê a agenda e descobre.
+      if (postgresErrorCode(error) !== DEADLOCK) throw error;
+      return withTenant(tenantId, work);
+    });
   } catch (error) {
     if (!lostTheSlot(error)) throw error;
     const alternatives = await withTenant(tenantId, async (db) =>
@@ -39,12 +44,10 @@ export async function claimSlot<T>(
 
 /**
  * A constraint é a última barreira: com a trava e a releitura da agenda, ninguém deveria
- * chegar até ela. Se chegar, ou se duas transações se travarem, a resposta é a mesma.
+ * chegar até ela. Se chegar, a resposta é a mesma.
  */
-function lostTheSlot(error: unknown): boolean {
-  const code = postgresErrorCode(error);
-  return error instanceof SlotTakenError || code === EXCLUSION_VIOLATION || code === DEADLOCK;
-}
+const lostTheSlot = (error: unknown): boolean =>
+  error instanceof SlotTakenError || postgresErrorCode(error) === EXCLUSION_VIOLATION;
 
 export interface Place extends ServiceOffer {
   business: Business;

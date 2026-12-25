@@ -47,7 +47,12 @@ export const storedAppointments = (tenantId: string) =>
   adminDb.appointment.findMany({ where: { tenantId }, orderBy: { id: "asc" } });
 
 export const storedEvents = (tenantId: string, type?: string) =>
-  adminDb.outboxEvent.findMany({ where: { tenantId, type }, orderBy: { id: "asc" } });
+  adminDb.outboxEvent.findMany({
+    where: { tenantId, type },
+    orderBy: { sequence: "asc" },
+    // É bigint, que o JSON não escreve.
+    omit: { sequence: true },
+  });
 
 /** Quem não pode mexer no agendamento é barrado na rota; aqui o acesso já foi conferido. */
 export const allowed = () => {};

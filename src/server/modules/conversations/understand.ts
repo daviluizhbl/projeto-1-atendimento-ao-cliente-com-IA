@@ -1,0 +1,161 @@
+import { findByName, readName } from "@/lib/plain-text";
+import { findWhen, readBareDay, readBareHour, readWhen } from "@/lib/when";
+import type { ConversationCategory } from "@/generated/prisma/enums";
+import type { Interpretation } from "@/server/modules/ai/output";
+import type { PublicCatalog } from "@/server/modules/catalog/public-catalog";
+import { isAnyone, isCommand, readNumber, readTopic, type Topic } from "./keywords";
+import type { Goal, Option, Plan } from "./state";
+
+/** O que o cliente quer agora, venha de palavra-chave, de número de lista ou da IA. */
+export type Meaning =
+  | { kind: "plan"; plan: Plan }
+  /** Diz que vem a um horário marcado. Ainda vai ser perguntado: só o "sim" confirma. */
+  | { kind: "attendance" }
+  | { kind: "prices" }
+  | { kind: "info" }
+  | { kind: "menu" }
+  | { kind: "human" };
+
+export interface Setting {
+  catalog: PublicCatalog;
+  /** O dia em que ele escreveu, no fuso do negócio: "amanhã" conta daqui. */
+  today: string;
+  /** O que ele já vinha fazendo e a última lista que recebeu. */
+  plan?: Plan;
+  options?: Option[];
+}
+
+/** Uma linha entendida por inteiro, sem IA. Nulo se ela diz mais do que se reconhece. */
+export function readLine(setting: Setting, line: string): Meaning | null {
+  const { options, plan } = setting;
+  if (isCommand("menu", line)) return { kind: "menu" };
+  if (isCommand("human", line)) return { kind: "human" };
+
+  const chosen = options?.[(readNumber(line) ?? 0) - 1];
+  if (chosen) return chosen.goal === "human" ? { kind: "human" } : { kind: "plan", plan: chosen };
+
+  const refined = plan && refine(setting, plan, line);
+  if (refined) return { kind: "plan", plan: refined };
+  const topic = readTopic(line);
+  return topic && meaningOf(topic, plan);
+}
+
+export const meaningOf = (topic: Topic, plan: Plan | undefined): Meaning =>
+  topic === "prices" || topic === "info"
+    ? { kind: topic }
+    : { kind: "plan", plan: continueOrRestart(topic, plan) };
+
+/** Quem muda de assunto começa do zero: o dia de um horário não vale para o outro. */
+const continueOrRestart = (goal: Goal, plan: Plan | undefined): Plan =>
+  plan?.goal === goal ? plan : { goal };
+
+/** O que a linha acrescenta ao plano: um dia, uma hora, um serviço, um profissional. */
+function refine({ catalog, today }: Setting, plan: Plan, line: string): Plan | null {
+  // Com a lista de agendamentos na tela, "quinta" é qual deles, e não o dia novo.
+  if (plan.goal !== "book" && !(plan.goal === "reschedule" && plan.appointmentId)) return null;
+
+  const when = readWhen(line, today);
+  if (when) return { ...plan, ...when };
+  if (!plan.date) {
+    const date = readBareDay(line, today);
+    if (date) return { ...plan, date };
+  } else if (!plan.time) {
+    const time = readBareHour(line);
+    if (time) return { ...plan, time };
+  }
+
+  // "Corte amanhã às 15h" diz tudo de uma vez.
+  const { rest, ...cited } = findWhen(line, today);
+  const service = plan.goal === "book" && readName(catalog.services, rest);
+  if (service) return { ...plan, ...cited, serviceId: service.id };
+  if (plan.serviceId && plan.professionalId === undefined && isAnyone(rest)) {
+    return { ...plan, ...cited, professionalId: null };
+  }
+  const professional = readName(teamOf(catalog, plan), rest);
+  return professional && { ...plan, ...cited, professionalId: professional.id };
+}
+
+/** Quem faz o serviço escolhido ou, sem um, a equipe toda. */
+function teamOf({ services }: PublicCatalog, { serviceId }: Plan) {
+  const chosen = services.filter(({ id }) => !serviceId || id === serviceId);
+  const team = chosen.flatMap(({ professionals }) => professionals);
+  return [...new Map(team.map((professional) => [professional.id, professional])).values()];
+}
+
+export interface Limits {
+  executeConfidence: number;
+  clarifyConfidence: number;
+  automatedCategories: ConversationCategory[];
+}
+
+export type Verdict =
+  | { kind: "clear"; meaning: Meaning }
+  /** Não dá para ter certeza: perguntar de novo, sem mudar nada. */
+  | { kind: "unsure" }
+  /** É assunto de gente, por mais certa que a IA esteja. */
+  | { kind: "human"; reason: "sensitive" | "requested" | "not_automated" | "low_confidence" };
+
+const PEOPLE_ONLY: Interpretation["intent"][] = ["complaint", "billing"];
+
+/** O que fazer com o que a IA entendeu. Ela sugere, e quem decide são estas regras. */
+export function judge(
+  { intent, category, confidence, needs_human: needsHuman, entities }: Interpretation,
+  { executeConfidence, clarifyConfidence, automatedCategories }: Limits,
+  setting: Setting,
+): Verdict {
+  if (intent === "human_handoff") return { kind: "human", reason: "requested" };
+  if (needsHuman || PEOPLE_ONLY.includes(intent)) return { kind: "human", reason: "sensitive" };
+  if (!automatedCategories.includes(category)) return { kind: "human", reason: "not_automated" };
+  if (confidence < clarifyConfidence) return { kind: "human", reason: "low_confidence" };
+  if (confidence < executeConfidence) return { kind: "unsure" };
+
+  const plan = (goal: Goal): Verdict => ({
+    kind: "clear",
+    meaning: { kind: "plan", plan: planFrom(setting, goal, entities) },
+  });
+  switch (intent) {
+    case "book":
+    case "ask_availability":
+      return plan("book");
+    case "reschedule":
+    case "cancel":
+      return plan(intent);
+    case "confirm_attendance":
+      return { kind: "clear", meaning: { kind: "attendance" } };
+    case "ask_price":
+      return { kind: "clear", meaning: { kind: "prices" } };
+    case "ask_info":
+      return { kind: "clear", meaning: { kind: "info" } };
+    // As duas primeiras já foram para a equipe, lá em cima.
+    case "complaint":
+    case "billing":
+    case "other":
+      return { kind: "unsure" };
+  }
+}
+
+/** Nome que a IA citou só vale se existir no cadastro. O que não existe é perguntado. */
+function planFrom(
+  { catalog, plan: current }: Setting,
+  goal: Goal,
+  { service_name, professional_name, date, time }: Interpretation["entities"],
+): Plan {
+  const plan: Plan = {
+    ...continueOrRestart(goal, current),
+    ...(service_name && { serviceId: findByName(catalog.services, service_name)?.id }),
+  };
+  return {
+    ...plan,
+    ...(professional_name && {
+      professionalId: isAnyone(professional_name)
+        ? null
+        : findByName(teamOf(catalog, plan), professional_name)?.id,
+    }),
+    ...(date && { date }),
+    ...(time && { time }),
+  };
+}
+
+/** A categoria em que cada pedido entra, para o negócio poder deixar algum só com a equipe. */
+export const categoryOf = ({ goal }: Plan): ConversationCategory =>
+  goal === "cancel" ? "cancelamentos" : "agendamento";

@@ -7,6 +7,20 @@ const TARGETS = {
   worker: { database: "agendaia_worker", redisIndex: 3, APP_URL: "http://localhost:3000" },
 };
 
+/** Vence o .env de quem programa: nenhum teste manda mensagem, gasta token ou usa chave real. */
+const NO_REAL_SERVICE = {
+  WHATSAPP_APP_SECRET: "segredo-so-dos-testes",
+  WHATSAPP_VERIFY_TOKEN: "verificacao-so-dos-testes",
+  WHATSAPP_ACCESS_TOKEN: "",
+  AI_PROVIDER: "fake",
+  AI_MODEL: "",
+  AI_PROMPT_VERSION: "",
+  AI_INPUT_PRICE_PER_MTOK: "",
+  AI_OUTPUT_PRICE_PER_MTOK: "",
+  ANTHROPIC_API_KEY: "",
+  OPENAI_API_KEY: "",
+};
+
 export type IsolatedEnv = ReturnType<typeof isolatedEnv>;
 
 /** Os servidores do .env, em outro banco: nenhum teste toca nos dados de desenvolvimento. */
@@ -19,6 +33,7 @@ export function isolatedEnv(target: keyof typeof TARGETS) {
     DATABASE_URL: withPath("DATABASE_URL", database),
     DATABASE_ADMIN_URL: withPath("DATABASE_ADMIN_URL", database),
     REDIS_URL: withPath("REDIS_URL", String(redisIndex)),
+    ...NO_REAL_SERVICE,
   };
 }
 

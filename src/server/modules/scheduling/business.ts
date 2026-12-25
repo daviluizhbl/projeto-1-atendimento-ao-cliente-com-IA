@@ -10,6 +10,9 @@ export interface Business {
   cancelMinNoticeMinutes: number;
   rescheduleMinNoticeMinutes: number;
   waitlistOfferMinutes: number;
+  /** Sem oferta da lista de espera entre um e outro. Minutos desde a meia-noite local. */
+  quietFromMinute: number;
+  quietUntilMinute: number;
 }
 
 /** Lido na transação de cada pedido: mudar uma política vale já para o próximo. */
@@ -21,6 +24,8 @@ export async function loadBusiness(db: TenantDb, tenantId: string): Promise<Busi
       cancelMinNoticeMinutes: true,
       rescheduleMinNoticeMinutes: true,
       waitlistOfferMinutes: true,
+      quietFromMinute: true,
+      quietUntilMinute: true,
       tenant: { select: { timezone: true, status: true } },
     },
   });

@@ -5,12 +5,15 @@ import type { TenantDb } from "@/server/platform/db";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import {
   createAppointment,
-  describeAppointment,
+  finishChange,
   requireFewUpcoming,
   rulesFor,
+  type Afterwards,
   type AppointmentSummary,
 } from "./appointments";
+import { publishChange } from "./change-notice";
 import { assignHost, claimSlot, lockPlace } from "./claim-slot";
+import { PriceChangedError } from "./errors";
 
 export interface Booking {
   tenantId: string;
@@ -22,6 +25,9 @@ export interface Booking {
   startsAt: Date;
   /** Quem será atendido. */
   customer: CustomerChoice;
+  /** O preço que a pessoa viu antes de confirmar. Se já for outro, não marca. */
+  expectedPriceCents?: number;
+  afterwards?: Afterwards;
 }
 
 /** Marca um horário. Com a mesma chave, repetir o pedido devolve o mesmo agendamento. */
@@ -35,7 +41,7 @@ export function bookAppointment(
   return claimSlot(tenantId, wish, now, async (db) => {
     const request = { serviceId, professionalId, startsAt, customer };
     const id = await runOnce(db, { tenantId, ...key, request }, now, () => book(db, booking, now));
-    return describeAppointment(db, tenantId, id);
+    return finishChange(db, tenantId, id, booking.afterwards);
   });
 }
 
@@ -49,7 +55,9 @@ export async function book(db: TenantDb, booking: Booking, now: Date): Promise<s
   const customerId = await resolveCustomer(db, tenantId, booking.customer);
   if (wish.bookedBy === "customer") await requireFewUpcoming(db, tenantId, customerId, now);
   const { service } = place;
-  return createAppointment(
+  const { expectedPriceCents = service.priceCents } = booking;
+  if (service.priceCents !== expectedPriceCents) throw new PriceChangedError();
+  const id = await createAppointment(
     db,
     // Quem marca pela primeira vez só passa a existir agora.
     actor.type === "customer" ? { ...actor, id: customerId } : actor,
@@ -65,4 +73,6 @@ export async function book(db: TenantDb, booking: Booking, now: Date): Promise<s
     },
     now,
   );
+  await publishChange(db, tenantId, actor, id, "booked");
+  return id;
 }

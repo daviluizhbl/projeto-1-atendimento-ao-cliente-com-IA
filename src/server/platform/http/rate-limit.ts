@@ -42,7 +42,15 @@ export async function countUse(limit: RateLimit, key: string): Promise<void> {
     await rateLimiter(limit).consume(key);
   } catch (rejection) {
     if (rejection instanceof Error) throw rejection;
-    const { msBeforeNext } = rejection as RateLimiterRes;
-    throw new RateLimitedError(Math.max(1, Math.ceil(msBeforeNext / 1000)));
+    throw limitedBy(rejection as RateLimiterRes);
   }
 }
+
+/** Recusa quem já esgotou o limite, sem contar mais um uso. */
+export async function requireRoom(limit: RateLimit, key: string): Promise<void> {
+  const usage = await rateLimiter(limit).get(key);
+  if (usage && usage.remainingPoints <= 0) throw limitedBy(usage);
+}
+
+const limitedBy = ({ msBeforeNext }: RateLimiterRes): RateLimitedError =>
+  new RateLimitedError(Math.max(1, Math.ceil(msBeforeNext / 1000)));

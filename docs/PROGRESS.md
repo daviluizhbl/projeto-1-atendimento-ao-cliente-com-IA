@@ -1,13 +1,13 @@
 # Progresso
 
-**Fase atual:** 2, Backend da agenda. Pronta, esperando o merge do PR em `main`.
-**Próxima:** 3, IA, WhatsApp e fila. Começa depois do merge.
+**Fase atual:** 3, IA, WhatsApp e fila. Pronta, esperando o merge do PR em `main`.
+**Próxima:** 4, Painel e página pública. Começa depois do merge.
 
 | Fase | Situação |
 | --- | --- |
 | 1. Fundação | concluída em 24/12/2026 |
-| 2. Backend da agenda | concluída em 24/12/2026, aguardando merge |
-| 3. IA, WhatsApp e fila | não iniciada |
+| 2. Backend da agenda | concluída em 24/12/2026 |
+| 3. IA, WhatsApp e fila | concluída em 24/12/2026, aguardando merge |
 | 4. Painel e página pública | não iniciada |
 | 5. Qualidade | não iniciada |
 | 6. Entrega | não iniciada |
@@ -16,71 +16,86 @@
 
 **Fase 1:** banco com proteção contra conflito e isolamento entre negócios, login com três papéis, painel com a agenda do dia (só leitura), barbearia de exemplo, `/health` e CI.
 
-**Fase 2,** tudo pela API, ainda sem telas novas:
+**Fase 2,** pela API: horários livres, marcar, remarcar, cancelar, bloqueios, turnos, lista de espera e lembretes, para o painel e para a página pública.
 
-- **Horários livres:** cruza funcionamento, feriados, turnos, pausas, bloqueios, o que já está marcado, os intervalos do serviço e a antecedência. Acerta expediente que vira a meia-noite e mudança de horário de verão.
-- **Marcar, remarcar e cancelar,** cada um em uma transação, com prazo para o cliente, auditoria e histórico. Dois pedidos para o mesmo horário: um grava, o outro recebe alternativas.
-- **Bloqueios e turnos,** que mostram quais atendimentos já marcados foram atingidos.
-- **Lista de espera:** o horário que abre é oferecido a uma pessoa por vez, por ordem de chegada, com prazo para responder. Três avisos seguidos sem resposta encerram a espera.
-- **Lembretes,** enviados por um processo separado (`npm run worker`) que tenta de novo quando falha.
-- **Página pública e painel:** rotas com limite de requisições, proteção contra clique duplo e, para o cliente, código por telefone no lugar de cadastro.
+**Fase 3,** pela conversa e pela API, ainda sem telas novas:
 
-Como funciona está em [ARCHITECTURE](ARCHITECTURE.md#como-um-horário-é-marcado); o porquê de cada escolha, em [DECISIONS](DECISIONS.md#agenda-espera-e-envios).
+- **Webhook da Meta:** confere a assinatura, reconhece mensagem repetida e guarda a mensagem junto com o pedido de resposta.
+- **Conversa que agenda, remarca e cancela.** Entende menu, número da lista, serviço, profissional, dia e hora. Antes de gravar, mostra o resumo e espera o "sim".
+- **IA** para o que as palavras-chave não resolvem: Anthropic, OpenAI ou `fake`. Resposta fora do schema é tentada de novo e, na segunda, a conversa vai para a equipe.
+- **Atendimento humano:** ver as conversas, assumir, responder, revisar o rascunho da IA, devolver ao robô e encerrar.
+- **Fila:** uma resposta por vez em cada conversa, novas tentativas com espera crescente e, no fim, uma lista do que foi abandonado, que dá para reenviar.
+- **Avisos:** o cliente fica sabendo quando a equipe marca, remarca ou cancela. PARAR desliga lembretes e vagas, e vaga não é oferecida de madrugada.
 
-## Como a Fase 2 foi verificada
+Como funciona está em [ARCHITECTURE](ARCHITECTURE.md#como-uma-conversa-funciona); o porquê de cada escolha, em [DECISIONS](DECISIONS.md#conversa-whatsapp-e-ia).
+
+## Como a Fase 3 foi verificada
 
 | O quê | Resultado |
 | --- | --- |
-| Testes unitários e de integração, com Postgres e Redis reais | 612 passam, em 42 arquivos |
-| Testes contra o build de produção, por HTTP e no navegador | 36 passam |
-| 2, 10 e 100 clientes pedindo o mesmo horário ao mesmo tempo, pela API | um marca; os outros recebem 409 com alternativas |
-| 20 pedidos simultâneos por HTTP, no build de produção | um marca, 19 recebem alternativas |
-| Marcar ao mesmo tempo que remarcar, bloquear, trocar turno ou aceitar oferta | nunca sobra conflito, e nenhuma trava a outra |
-| Conflito e impasse provocados no próprio banco (`23P01` e `40P01`) | viram "horário ocupado", sem deixar rastro |
-| Worker morto à força antes de enviar, depois de enviar e antes de gravar | nada se perde; nada se repete no banco; o reenvio leva a mesma chave |
-| Redis fora ou apagado no meio | os eventos esperam no banco e saem quando ele volta |
-| Um negócio usando os IDs de outro em cada rota, em cada tabela e no worker | não lê, não altera e não recebe pista de que existem |
-| Caos, fora da suíte: 3.556 operações aleatórias simultâneas, com 14 workers mortos no meio | nenhum impasse, nenhum erro 500, nenhum dado contraditório no fim |
-| 165 proteções quebradas de propósito, uma por vez | todas acusadas por algum teste |
-| Motor de horários contra uma versão ingênua, minuto a minuto | iguais em 200 agendas sorteadas |
-| 330 mil eventos na tabela do worker | a varredura de cada segundo lê 3 blocos |
+| Testes unitários e de integração, com Postgres e Redis reais | 1.208 passam, em 62 arquivos |
+| Testes contra o build de produção, por HTTP e no navegador | 40 passam |
+| Conversa simulada, do "oi" ao fim, com e sem IA | agenda, remarca e cancela, e só depois do "sim" |
+| "Ok", 👍, "sim" escrito antes do resumo, atrasado, repetido ou dito à atendente | não marca nada |
+| Horário ocupado ou preço alterado entre o resumo e o "sim" | nada é gravado; a pessoa vê as alternativas ou o preço novo |
+| Duas pessoas dizendo "sim" ao mesmo horário | uma fica com ele, a outra recebe alternativas |
+| Cliente que some e volta | continua de onde estava ou, depois de duas horas, recomeça |
+| IA com 100% de certeza, em cada uma das intenções | nada muda na agenda |
+| IA que inventa campo, devolve texto solto, recusa, demora ou cai | nada chega à agenda; vai para o menu ou para a equipe |
+| Mensagem repetida pela Meta, até ao mesmo tempo | entra uma vez |
+| Assinatura errada ou ausente | 401, e nada é guardado |
+| Worker morto à força depois do "sim" do cliente | marca uma vez, e a pessoa é avisada uma vez |
+| Redis fora | a mensagem fica guardada, e a equipe lê e responde |
+| Servidores que imitam a Meta, a Anthropic e a OpenAI | pedidos, recusas e erros no formato da documentação |
+| 40 pessoas escrevendo ao mesmo tempo (e 120, cada uma com dois cadastros que viram um no meio da conversa), com mensagem repetida, equipe interferindo, envio falhando e worker morrendo (fora da suíte) | nada se perde nem se repete; toda mudança na agenda tem um "sim" antes e um aviso depois |
+| 74 regras quebradas de propósito, uma por vez (fora da suíte) | todas acusadas por algum teste |
 
-**Revisão independente.** Um segundo agente, só com leitura, revisou a fase inteira. Não achou falha crítica nem grave: nenhum caminho para conflito de horário, vazamento entre negócios ou perda de evento. Achou regras erradas na lista de espera, e tudo o que pedia código foi corrigido com um teste que falhava antes:
+**Revisão independente.** O agente `revisor-qa-seguranca`, que só lê, passou pelo código duas vezes. Na primeira, apontou 19 pontos: 18 foram resolvidos, cada defeito com um teste que falhava antes, e um ficou de fora de propósito (cliente cadastrado sem o nono dígito antes desta fase, o que só existe em banco de desenvolvimento). Na segunda, não achou nada grave: três defeitos leves, corrigidos do mesmo jeito, e um limite, que está na lista abaixo.
 
-- marcar com um profissional encerrava a espera por outro;
-- quem aceitava e perdia a disputa, ou nem era avisado, contava como quem recusou;
-- quem não respondia recebia ofertas sem fim;
-- repetir um pedido depois de confirmar o telefone de novo marcava duas vezes;
-- código que não saía gastava o limite do telefone.
+O teste com muita gente também achou três defeitos, já corrigidos: alguém podia ficar com o horário sem ser avisado se o worker morresse no meio; dois avisos simultâneos da mesma pessoa davam erro; e juntar dois cadastros enquanto o robô respondia à mesma pessoa podia travar os dois, e a Meta tinha de mandar a mensagem de novo.
+
+A verificação das fases anteriores está nos PRs delas.
 
 ## O que não foi testado
 
-- **WhatsApp de verdade.** Todo envio passa por um provedor simulado, que não manda nada. Nenhum lembrete, oferta ou código chegou a um telefone.
-- **Se o provedor descarta mensagem repetida.** O reenvio leva a mesma chave, mas quem a respeita é o provedor. Isso só se confirma com a Meta, na Fase 3.
+- **WhatsApp de verdade.** Nenhuma mensagem chegou a um telefone. O adapter segue a documentação da Meta e só falou com um servidor de imitação.
+- **IA de verdade.** O prompt nunca rodou em um modelo: não se sabe quanto ele acerta, demora nem custa. A avaliação com mensagens rotuladas (`npm run eval`) é da Fase 5.
+- **Se a Meta aprova os sete modelos de mensagem** como estão.
 - **Produção de verdade.** Nada rodou em servidor com HTTPS e proxy na frente. Os limites por IP dependem de `TRUSTED_PROXY_COUNT` certo.
-- **Carga contínua.** Só picos: até 300 pedidos simultâneos para um horário, respondidos em até 2,8 segundos nesta máquina. O teste de carga é da Fase 5.
+- **Carga contínua.** Só picos. O teste de carga é da Fase 5.
 - **Worker fora do ambiente de desenvolvimento.** Ele roda com `tsx`; empacotá-lo é da Fase 6.
 - **Outros navegadores e sistemas.** Só Chromium em Linux.
 
 ## O que falta
 
-Tudo o que não está em "O que existe": telas de marcar e de configurar, página pública, WhatsApp, IA e inbox. A ordem está no [ROADMAP](ROADMAP.md).
+Tudo o que não está em "O que existe": telas de marcar, de configurar e de atender, e página pública. A ordem está no [ROADMAP](ROADMAP.md).
 
-Limites conhecidos da Fase 2:
+Limites conhecidos da conversa:
 
-- **Marcar, remarcar e cancelar não avisam ninguém.** Hoje só saem lembrete, oferta da lista de espera e código (Fase 3).
-- **Oferta pode sair de madrugada,** se alguém cancelar de madrugada, e quem dorme durante três delas sai da lista (Fase 3).
+- **Ninguém é avisado quando o robô chama a equipe.** É preciso consultar `GET /api/conversations` (Fase 4).
+- **Conversa assumida fica com a equipe** até alguém devolvê-la ou encerrá-la, mesmo que o cliente só volte meses depois.
+- **O robô só sabe preços e horário de funcionamento.** Quem insiste em perguntar o endereço ou a forma de pagamento acaba com a equipe (Fase 4).
+- **Uma mensagem pode sair duas vezes** se o worker morrer logo depois de enviá-la e o aviso de entrega da Meta levar mais de um minuto.
+- **Quem troca de número de WhatsApp** aparece como outra pessoa.
+- **Áudio, imagem e mensagem editada não são lidos.** O robô pede para escrever de novo.
+- **O que já estava na fila sai,** mesmo que alguém assuma a conversa naquele instante.
+- **Mensagem paga não tem teto por negócio,** só por pessoa e por IP (Fase 5).
+
+Limites que vêm da Fase 2:
+
 - **Atendimento não muda para concluído nem falta.** Um horário que já passou continua como "Confirmado" (Fase 4).
-- **Evento que falhou de vez só aparece no log,** não no `/health` (Fase 4). Se for o prazo de uma oferta, aquela espera fica parada até o fim do período.
+- **O que a fila abandonou não gera alerta:** aparece no log e em `npm run outbox:dead` (Fase 4). Se for o prazo de uma oferta, aquela espera fica parada até o fim do período.
 - **Fila de espera enorme.** Com cerca de 600 pessoas esperando o mesmo profissional e um mês inteiro abrindo de uma vez, distribuir as ofertas passa do tempo de uma transação, e ninguém é avisado.
-- **Enxurrada de pedidos.** 200 conexões insistindo sem parar deixam o painel segundos mais lento, até em uma rota que não existe. Essa barreira é do proxy (Fase 6).
+- **Enxurrada de pedidos.** 200 conexões insistindo sem parar deixam o painel segundos mais lento, até em uma rota que não existe. No webhook, avisos falsos que chegam juntos são lidos por inteiro, até 4 MB cada, antes de o limite por IP agir. Essa barreira é do proxy (Fase 6).
 - **Eventos concluídos, chaves e códigos vencidos se acumulam** no banco até a limpeza automática (Fase 5).
 
 A agenda do painel não se atualiza sozinha: é preciso recarregar.
 
 ## Bloqueios
 
-Nenhum para a Fase 3, que será construída e testada com adapters `fake`. Para ligar de verdade, só quem é dono da conta consegue providenciar:
+Nenhum para a Fase 4. Para ligar o WhatsApp e a IA de verdade, só quem é dono das contas consegue providenciar:
 
-- Acesso ao WhatsApp Cloud API na Meta e os modelos de mensagem aprovados.
+- A conta do WhatsApp na Meta, com o número de cada negócio, os sete modelos de mensagem aprovados e uma forma de pagamento.
 - Uma chave de API da Anthropic ou da OpenAI.
+
+O passo a passo está em [WHATSAPP](WHATSAPP.md).

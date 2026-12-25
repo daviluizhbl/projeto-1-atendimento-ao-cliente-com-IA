@@ -26,7 +26,8 @@ export async function createBusiness(overrides: Partial<Prisma.TenantCreateInput
     data: {
       slug: `negocio-${unique()}`,
       name: "Negócio de teste",
-      settings: { create: {} },
+      // Muitos testes usam o relógio de verdade e rodam a qualquer hora: sem silêncio noturno.
+      settings: { create: { quietFromMinute: 0, quietUntilMinute: 0 } },
       aiSettings: { create: {} },
       ...overrides,
     },
@@ -91,10 +92,10 @@ export async function createOpenBusiness(options: OpenBusinessOptions = {}) {
       { tenantId, minutesBefore: 2 * 60 },
     ],
   });
-  await adminDb.messagingChannel.create({
+  const channel = await adminDb.messagingChannel.create({
     data: { tenantId, provider: "fake", externalId: `canal-${unique()}` },
   });
-  return { ...business, service, team };
+  return { ...business, service, team, channel };
 }
 
 /** Mais um cliente do negócio, com telefone próprio. */

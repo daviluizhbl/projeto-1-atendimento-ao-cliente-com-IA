@@ -5,7 +5,7 @@ import { withTenant, type TenantDb } from "@/server/platform/db";
 import { NotFoundError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import { lockAgendas } from "../agenda-data";
-import { describeAppointment, type AppointmentSummary } from "../appointments";
+import { finishChange, type Afterwards, type AppointmentSummary } from "../appointments";
 import { book } from "../book";
 import { claimSlot } from "../claim-slot";
 import { SlotUnavailableError } from "../errors";
@@ -23,12 +23,24 @@ interface Answer {
   authorize: (entry: { customerId: string }) => void;
 }
 
+interface Acceptance extends Answer {
+  source: AppointmentSource;
+  /** O preço que estava na oferta. Se já for outro, não marca. */
+  expectedPriceCents?: number;
+  afterwards?: Afterwards;
+}
+
+interface Refusal extends Answer {
+  /** O que gravar na mesma transação. */
+  afterwards?: (db: TenantDb) => Promise<void>;
+}
+
 /**
  * Aceitar passa pelo agendamento normal: a oferta não reserva o horário. Se alguém o marcou
  * antes, a pessoa volta para a lista e recebe outras opções.
  */
 export async function acceptOffer(
-  { tenantId, offerId, actor, authorize, source }: Answer & { source: AppointmentSource },
+  { tenantId, offerId, actor, authorize, source, expectedPriceCents, afterwards }: Acceptance,
   key: RequestKey,
   now = new Date(),
 ): Promise<AppointmentSummary> {
@@ -36,22 +48,27 @@ export async function acceptOffer(
   const { professionalId, startsAt, entry } = offer;
   authorize(entry);
 
-  const { serviceId, customerId } = entry;
+  const { serviceId } = entry;
   const wish = { serviceId, professionalId, startsAt, bookedBy: "customer" as const };
   try {
     return await claimSlot(tenantId, wish, now, async (db) => {
       const id = await runOnce(db, { tenantId, ...key, request: { offerId } }, now, async () => {
-        // A agenda antes da espera: a mesma ordem de quem distribui as ofertas.
+        // Agenda, cliente e espera: a ordem de quem distribui as ofertas e de quem junta cadastros.
         await lockAgendas(db, [professionalId]);
+        await db.$executeRaw`
+          SELECT 1 FROM customers
+          WHERE tenant_id = ${tenantId}::uuid AND id = ${entry.customerId}::uuid
+          FOR NO KEY UPDATE`;
         const { pendingOffer, ...current } = await lockEntry(db, tenantId, entry.id);
         if (pendingOffer?.id !== offerId || pendingOffer.expiresAt <= now) {
           throw new OfferClosedError();
         }
         await settleOffer(db, offer, "accepted", actor);
         await closeEntry(db, { ...current, pendingOffer: null }, "booked", actor, now);
-        return book(db, { tenantId, actor, source, ...wish, customer: { id: customerId } }, now);
+        const customer = { id: current.customerId };
+        return book(db, { tenantId, actor, source, ...wish, customer, expectedPriceCents }, now);
       });
-      return describeAppointment(db, tenantId, id);
+      return finishChange(db, tenantId, id, afterwards);
     });
   } catch (error) {
     if (error instanceof SlotUnavailableError) {
@@ -63,7 +80,7 @@ export async function acceptOffer(
 
 /** Recusa a oferta e continua na lista, à espera de outro horário. */
 export function declineOffer(
-  { tenantId, offerId, actor, authorize }: Answer,
+  { tenantId, offerId, actor, authorize, afterwards }: Refusal,
   now = new Date(),
 ): Promise<void> {
   return withTenant(tenantId, async (db) => {
@@ -71,6 +88,7 @@ export function declineOffer(
     authorize(offer.entry);
     const ended = await endOffer(db, offer, "declined", actor, now);
     if (!ended) throw new OfferClosedError();
+    await afterwards?.(db);
   });
 }
 
@@ -83,6 +101,51 @@ export async function expireOffer(
 ): Promise<void> {
   await endOffer(db, await findOffer(db, tenantId, offerId), "expired", SYSTEM, now);
 }
+
+/** A oferta como se conta a quem a recebeu, com o preço de agora. */
+export const describeOffer = (tenantId: string, id: string) =>
+  withTenant(tenantId, async (db) => {
+    const { entry, status, ...offer } = await db.waitlistOffer.findFirstOrThrow({
+      where: { tenantId, id },
+      select: {
+        status: true,
+        startsAt: true,
+        expiresAt: true,
+        professional: { select: { id: true, name: true } },
+        entry: { select: { service: { select: { id: true, name: true, priceCents: true } } } },
+      },
+    });
+    return { ...offer, isOpen: status === "pending", service: entry.service };
+  });
+
+/** A oferta que o cliente recebeu e ainda pode responder, fora a que ele responde agora. */
+export const findOpenOffer = (
+  tenantId: string,
+  customerId: string,
+  now: Date,
+  answeredId?: string,
+) =>
+  withTenant(tenantId, async (db) => {
+    const offer = await db.waitlistOffer.findFirst({
+      where: {
+        tenantId,
+        id: { not: answeredId },
+        status: "pending",
+        notifiedAt: { not: null },
+        expiresAt: { gt: now },
+        entry: { customerId, status: "offered" },
+      },
+      orderBy: { expiresAt: "asc" },
+      select: {
+        id: true,
+        expiresAt: true,
+        entry: { select: { service: { select: { priceCents: true } } } },
+      },
+    });
+    if (!offer) return null;
+    const { id: offerId, expiresAt, entry } = offer;
+    return { offerId, expiresAt, priceCents: entry.service.priceCents };
+  });
 
 type Offer = Awaited<ReturnType<typeof findOffer>>;
 

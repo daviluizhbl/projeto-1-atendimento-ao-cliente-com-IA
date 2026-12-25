@@ -5,7 +5,6 @@ import { findPostgresError } from "@/server/platform/db/errors";
 export const PG = {
   permissionDenied: "42501",
   exclusionViolation: "23P01",
-  deadlock: "40P01",
   foreignKeyViolation: "23503",
   checkViolation: "23514",
   uniqueViolation: "23505",

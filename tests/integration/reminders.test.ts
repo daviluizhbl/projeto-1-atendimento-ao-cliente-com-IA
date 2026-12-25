@@ -47,14 +47,16 @@ describe("lembretes", () => {
       professionalName: professional.name,
       startsAt: STARTS_AT,
     };
+    const from = business.channel.externalId;
     const to = { phone: customer.phone, whatsappUserId: null };
     expect(await processEvents(tenantId, DAY_BEFORE)).toEqual([
-      { to, idempotencyKey: expect.any(String), content },
+      { from, to, idempotencyKey: expect.any(String), content },
     ]);
     expect(await remindersOf(id)).toEqual([sentAt(DAY_BEFORE), SCHEDULED]);
 
     expect(await processEvents(tenantId, TWO_HOURS_BEFORE)).toEqual([
       {
+        from,
         to,
         idempotencyKey: expect.any(String),
         content: { ...content, asksForConfirmation: false },

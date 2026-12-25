@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Redis } from "ioredis";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addDaysToDate, localDate } from "@/lib/time";
+import { addDaysToDate, instantAt, localDate } from "@/lib/time";
 import { startWorker, type RunningWorker, type WorkerOptions } from "@/worker/start-worker";
 import {
   addMinutes,
@@ -16,6 +16,7 @@ import {
   createCustomer,
   createOpenBusiness,
 } from "../support/fixtures";
+import { startChat } from "../support/conversation";
 import { recordingProvider } from "../support/outbox";
 import { at } from "../support/scheduling";
 
@@ -51,7 +52,7 @@ async function clearQueue(): Promise<void> {
 
 interface ProcessOptions {
   /** Onde ele para e fica esperando ser morto. */
-  hangsAt?: "antes de enviar" | "depois de enviar" | "antes do commit";
+  hangsAt?: "antes de enviar" | "depois de enviar" | "antes do commit" | "depois de mudar a agenda";
   sendMs?: number;
 }
 
@@ -100,7 +101,7 @@ const notes = (): Note[] =>
     .filter(Boolean)
     .map((line) => JSON.parse(line) as Note);
 
-/** As entregas na visão do provedor, que descarta a chave repetida. */
+/** O que o provedor recebeu, com repetição, e quantas mensagens diferentes há nisso. */
 const deliveries = () => {
   const attempts = notes().flatMap(({ delivered }) => delivered ?? []);
   return { attempts, unique: new Set(attempts) };
@@ -192,7 +193,7 @@ describe("worker morto no meio", () => {
     expect(await remindersOf(tenantId)).toEqual([{ status: "sent", _count: 1 }]);
   });
 
-  it("depois de enviar: a repetição leva a mesma chave, e o provedor a descarta", async () => {
+  it("depois de enviar e antes de anotar: sai de novo, com a mesma chave", async () => {
     const tenantId = await createDueReminders(1);
     const victim = await spawnWorker({ hangsAt: "depois de enviar" });
     await waitUntilHung();
@@ -227,25 +228,64 @@ describe("worker morto no meio", () => {
     expect(deliveries().attempts).toHaveLength(2);
   });
 
-  it("várias vezes seguidas, em pontos quaisquer: tudo sai, e nada sai em dobro", async () => {
-    const count = 80;
-    const tenantId = await createDueReminders(count);
-    for (const survivesMs of [60, 130, 210, 340]) {
-      const victim = await spawnWorker({ sendMs: 40 });
-      await sleep(survivesMs);
-      await kill(victim);
-    }
-    // Só vale se alguém morreu mesmo com trabalho na mão e ainda havia o que fazer.
-    const interrupted = { tenantId, status: "processing" as const };
-    expect(await adminDb.outboxEvent.count({ where: interrupted })).toBeGreaterThan(0);
+  it("depois do sim do cliente: marca uma vez, e ele fica sabendo uma vez", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId } = business;
+    const day = addDaysToDate(localDate(new Date(), "America/Sao_Paulo"), 2);
+    // No passado, para o relógio da conversa não correr à frente do relógio do worker.
+    const chat = startChat(business, { startsAt: addMinutes(new Date(), -5) });
+    const [, month, date] = day.split("-");
+    expect(await chat.say("quero marcar", `dia ${date}/${month} às 10h`)).toContain(
+      "Posso marcar? Responda SIM ou NÃO.",
+    );
+    await chat.write("sim");
+
+    const victim = await spawnWorker({ hangsAt: "depois de mudar a agenda" });
+    await waitUntilHung();
+    await kill(victim);
+    const appointments = () => adminDb.appointment.findMany({ where: { tenantId } });
+    expect(await appointments()).toHaveLength(1);
+    expect(deliveries().attempts).toEqual([]);
 
     await spawnWorker();
     await waitUntilDone(tenantId);
-    expect(await adminDb.outboxEvent.count({ where: { tenantId, attempts: { gt: 1 } } })).not.toBe(
-      0,
-    );
+    expect(await appointments()).toMatchObject([
+      { startsAt: instantAt(day, 600, "America/Sao_Paulo"), status: "confirmed" },
+    ]);
+    expect(deliveries().attempts).toHaveLength(1);
+    expect((await chat.stored()).messages.at(-1)).toMatchObject({
+      status: "sent",
+      body: expect.stringContaining("Marcado: Corte com Rita"),
+    });
+  });
+
+  it("várias vezes seguidas: tudo sai, e só se repete o que estava saindo na hora", async () => {
+    const count = 80;
+    const tenantId = await createDueReminders(count);
+    const interrupted = () =>
+      adminDb.outboxEvent.count({ where: { tenantId, status: "processing" } });
+    for (const survivesMs of [60, 130, 210, 340]) {
+      const victim = await spawnWorker({ sendMs: 40 });
+      await sleep(survivesMs);
+      // Em uma máquina ocupada, o tempo acima pode não dar nem para ele começar.
+      await vi.waitFor(async () => expect(await interrupted()).toBeGreaterThan(0), TIMEOUT);
+      await kill(victim);
+    }
+    // Só vale se alguém morreu mesmo com trabalho na mão e ainda havia o que fazer.
+    expect(await interrupted()).toBeGreaterThan(0);
+
+    await spawnWorker();
+    await waitUntilDone(tenantId);
     expect(await remindersOf(tenantId)).toEqual([{ status: "sent", _count: count }]);
-    expect(deliveries().unique.size).toBe(count);
+    const events = await adminDb.outboxEvent.findMany({ where: { tenantId } });
+    expect(events.some(({ attempts }) => attempts > 1)).toBe(true);
+    // Uma tentativa a mais só existe se um worker morreu com o evento na mão.
+    const { attempts: delivered } = deliveries();
+    const unexplained = events.filter(({ id, attempts }) => {
+      const times = delivered.filter((key) => key === id).length;
+      return times < 1 || times > attempts;
+    });
+    expect(unexplained).toEqual([]);
   });
 
   it("o mesmo evento derruba três workers, e o quarto ainda consegue pegá-lo", async () => {

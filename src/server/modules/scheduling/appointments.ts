@@ -43,12 +43,21 @@ export const isActive = (status: AppointmentStatus): boolean => ACTIVE.includes(
 /** Só gente da equipe passa por cima da grade e dos prazos do negócio. */
 export const rulesFor = (actor: Actor): BookedBy => (actor.type === "user" ? "staff" : "customer");
 
-export const describeAppointment = (
+/** O que gravar na transação que muda o agendamento, para que um não valha sem o outro. */
+export type Afterwards = (db: TenantDb, appointment: AppointmentSummary) => Promise<void>;
+
+/** Fecha uma mudança: devolve o agendamento como ficou, e grava antes o que entra junto. */
+export async function finishChange(
   db: TenantDb,
   tenantId: string,
   id: string,
-): Promise<AppointmentSummary> =>
-  db.appointment.findUniqueOrThrow({ where: { tenantId_id: { tenantId, id } }, select: SUMMARY });
+  afterwards?: Afterwards,
+): Promise<AppointmentSummary> {
+  const where = { tenantId_id: { tenantId, id } };
+  const appointment = await db.appointment.findUniqueOrThrow({ where, select: SUMMARY });
+  await afterwards?.(db, appointment);
+  return appointment;
+}
 
 /** Os próximos horários de um cliente. */
 const upcoming = (tenantId: string, customerId: string, now: Date) => ({

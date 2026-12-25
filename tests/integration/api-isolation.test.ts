@@ -5,6 +5,12 @@ import { POST as cancel } from "@/app/api/appointments/[id]/cancel/route";
 import { POST as reschedule } from "@/app/api/appointments/[id]/reschedule/route";
 import { GET as listAppointments, POST as book } from "@/app/api/appointments/route";
 import { GET as availability } from "@/app/api/availability/route";
+import { POST as closeChat } from "@/app/api/conversations/[id]/close/route";
+import { POST as reply } from "@/app/api/conversations/[id]/messages/route";
+import { POST as releaseChat } from "@/app/api/conversations/[id]/release/route";
+import { GET as readChat } from "@/app/api/conversations/[id]/route";
+import { POST as takeChat } from "@/app/api/conversations/[id]/take/route";
+import { GET as listChats } from "@/app/api/conversations/route";
 import {
   GET as readSchedule,
   PUT as saveSchedule,
@@ -79,7 +85,30 @@ async function createTarget(phone: string) {
       expiresAt: endsAt,
     },
   });
-  return { ...business, customer, appointment, reminder, timeBlock, entry, offer };
+  const conversation = await adminDb.conversation.create({
+    data: { tenantId, channelId: business.channel.id, customerId: customer.id },
+  });
+  const message = await adminDb.message.create({
+    data: {
+      tenantId,
+      conversationId: conversation.id,
+      direction: "outbound",
+      status: "queued",
+      authorType: "system",
+      body: "Olá!",
+    },
+  });
+  return {
+    ...business,
+    customer,
+    appointment,
+    reminder,
+    timeBlock,
+    entry,
+    offer,
+    conversation,
+    message,
+  };
 }
 
 /** Tudo o que o banco guarda de um negócio, tabela por tabela. */
@@ -207,6 +236,32 @@ describe("o dono de um negócio com os IDs de outro", () => {
       "tirar alguém da espera de lá",
       () => asOwner(leave, "DELETE", { params: { id: theirs.entry.id } }),
     ],
+    [
+      "ler uma conversa de lá",
+      () => asOwner(readChat, "GET", { params: { id: theirs.conversation.id } }),
+    ],
+    [
+      "assumir uma conversa de lá",
+      () => asOwner(takeChat, "POST", { params: { id: theirs.conversation.id } }),
+    ],
+    [
+      "responder a um cliente de lá",
+      () =>
+        asOwner(reply, "POST", { params: { id: theirs.conversation.id }, body: { text: "Oi" } }),
+    ],
+    ...(
+      [
+        ["devolver ao robô", releaseChat],
+        ["encerrar", closeChat],
+      ] as const
+    ).map(([action, route]): [string, () => Promise<Answer>] => [
+      `${action} uma conversa de lá`,
+      () =>
+        asOwner(route, "POST", {
+          params: { id: theirs.conversation.id },
+          body: { lastReceivedId: null },
+        }),
+    ]),
   ])("não consegue %s: 404, e nada muda lá", async (_, attempt) => {
     const before = await snapshot(theirs.tenantId);
     const { status, body } = await attempt();
@@ -220,8 +275,21 @@ describe("o dono de um negócio com os IDs de outro", () => {
       (await asOwner(listAppointments, "GET", { query: day })).body.appointments,
       (await asOwner(listBlocks, "GET", { query: day })).body.blocks,
       (await asOwner(listWaiting, "GET")).body.entries,
+      (await asOwner(listChats, "GET")).body.conversations,
     ].map((items: { id: string }[]) => items.map(({ id }) => id));
-    expect(lists).toEqual([[mine.appointment.id], [mine.timeBlock.id], [mine.entry.id]]);
+    expect(lists).toEqual([
+      [mine.appointment.id],
+      [mine.timeBlock.id],
+      [mine.entry.id],
+      [mine.conversation.id],
+    ]);
+    // O ponto de partida da página também não serve para espiar o outro lado.
+    const after = { after: theirs.conversation.id };
+    expect((await asOwner(listChats, "GET", { query: after })).body.conversations).toEqual([]);
+    const before = { before: theirs.message.id };
+    const params = { id: mine.conversation.id };
+    const history = await asOwner(readChat, "GET", { params, query: before });
+    expect(history.body.conversation.messages).toEqual([]);
 
     const query = { ...day, professionalId: theirs.professional.id };
     const filtered = await asOwner(listAppointments, "GET", { query });
@@ -301,10 +369,23 @@ it("a mesma chave de idempotência em dois negócios são dois pedidos", async (
 });
 
 it("evento do worker com os IDs de outro negócio não alcança nada lá", async () => {
+  // O que os testes de cima geraram aqui não interessa.
+  await processEvents(mine.tenantId, new Date());
+  const { id: eventId } = await adminDb.outboxEvent.create({
+    data: {
+      tenantId: theirs.tenantId,
+      type: "message.queued",
+      payload: { messageId: theirs.message.id },
+      dedupeKey: "de lá",
+      status: "done",
+    },
+  });
   const before = await snapshot(theirs.tenantId);
   const { from, until } = window;
   const [reminderId, offerId, entryId] = [theirs.reminder.id, theirs.offer.id, theirs.entry.id];
   const professionalId = theirs.professional.id;
+  const [appointmentId, conversationId] = [theirs.appointment.id, theirs.conversation.id];
+  const failure = { eventId, code: "meta_131026", unreachable: true };
   await withTenant(mine.tenantId, (db) =>
     publish(db, mine.tenantId, [
       { type: "reminder.due", subject: "x", payload: { reminderId } },
@@ -313,6 +394,10 @@ it("evento do worker com os IDs de outro negócio não alcança nada lá", async
       { type: "waitlist.offer_expired", subject: "x", payload: { offerId } },
       { type: "waitlist.returned", subject: "x", payload: { entryId } },
       { type: "waitlist.entry_expired", subject: "x", payload: { entryId } },
+      { type: "appointment.changed", subject: "x", payload: { appointmentId, change: "booked" } },
+      { type: "conversation.received", subject: "x", payload: { conversationId } },
+      { type: "message.queued", subject: "x", payload: { messageId: theirs.message.id } },
+      { type: "delivery.failed", subject: "x", payload: failure },
     ]),
   );
   expect(await processEvents(mine.tenantId, new Date())).toEqual([]);

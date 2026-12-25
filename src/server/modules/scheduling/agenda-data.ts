@@ -38,12 +38,16 @@ export const occupying = ({ start, end }: InstantRange) => ({
   blockedUntil: { gt: start },
 });
 
-/** As agendas no estado atual, com o necessário para marcar qualquer horário do período. */
+/**
+ * As agendas no estado atual, com o necessário para marcar qualquer horário do período. O que
+ * o agendamento `except` ocupa conta como livre.
+ */
 export async function loadAgendas(
   db: TenantDb,
   { tenantId, timezone }: Business,
   professionalIds: readonly string[],
   { from, to }: DateSpan,
+  except?: string,
 ): Promise<Agenda[]> {
   const dates = reachableDates(from, to);
   const [firstDate = from, lastDate = to] = [dates.at(0), dates.at(-1)];
@@ -76,7 +80,12 @@ export async function loadAgendas(
     select: { professionalId: true, startsAt: true, endsAt: true },
   });
   const appointments = await db.appointment.findMany({
-    where: { ...ofProfessionals, status: { in: OCCUPYING }, ...occupying(period) },
+    where: {
+      ...ofProfessionals,
+      ...(except && { id: { not: except } }),
+      status: { in: OCCUPYING },
+      ...occupying(period),
+    },
     select: { professionalId: true, blockedFrom: true, blockedUntil: true },
   });
 

@@ -12,7 +12,14 @@ export interface Actor {
 export const SYSTEM: Actor = { type: "system", id: null };
 
 interface AuditedChange {
-  entityType: "appointment" | "time_block" | "professional" | "waitlist_entry" | "waitlist_offer";
+  entityType:
+    | "appointment"
+    | "time_block"
+    | "professional"
+    | "waitlist_entry"
+    | "waitlist_offer"
+    | "customer"
+    | "conversation";
   entityId: string;
   action: string;
   /** Só IDs e campos de agenda: nome, telefone e texto livre ficam na própria tabela. */

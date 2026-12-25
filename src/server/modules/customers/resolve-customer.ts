@@ -11,10 +11,12 @@ export async function resolveCustomer(
   choice: CustomerChoice,
 ): Promise<string> {
   if ("id" in choice) {
-    const known = await db.customer.findUnique({
-      where: { tenantId_id: { tenantId, id: choice.id }, anonymizedAt: null },
-      select: { id: true },
-    });
+    // Se ele está virando outro cadastro neste instante, espera e lê o que ficou. NO KEY UPDATE
+    // desde já: pedir mais força depois, para gravar um PARAR, travaria com quem o está juntando.
+    const [known] = await db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM customers
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${choice.id}::uuid AND anonymized_at IS NULL
+      FOR NO KEY UPDATE`;
     if (!known) throw new NotFoundError("Não encontramos este cliente.");
     return known.id;
   }

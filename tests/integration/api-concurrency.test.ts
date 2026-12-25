@@ -36,6 +36,12 @@ const wanted = ({ service }: OpenBusinessFixture, clock: string) => ({
   customerName: "Alguém",
 });
 
+/** Quem espera demais por uma conexão recebe 503, e insiste com a mesma chave. */
+async function insist(ask: () => Promise<Answer>): Promise<Answer> {
+  const answer = await ask();
+  return answer.status === 503 ? insist(ask) : answer;
+}
+
 /** Um 201 por vaga; os demais recebem alternativas de verdade, sem o horário disputado. */
 function expectWinners(answers: Answer[], winners: number, disputed: string) {
   const won = answers.filter(({ status }) => status === 201);
@@ -54,9 +60,10 @@ describe("pedidos simultâneos para o mesmo horário", () => {
   it.each([2, 10, 100])("de %i clientes, exatamente um consegue", async (count) => {
     const business = await createOpenBusiness();
     const people = await visitors(business, count);
+    const body = wanted(business, "10:00");
     const answers = await Promise.all(
-      people.map((who) =>
-        call(bookByCustomer, "POST", { ...who, body: wanted(business, "10:00") }),
+      people.map((who, index) =>
+        insist(() => call(bookByCustomer, "POST", { ...who, key: `pedido-${index}`, body })),
       ),
     );
     expectWinners(answers, 1, slot("10:00"));

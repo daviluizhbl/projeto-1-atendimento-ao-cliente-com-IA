@@ -4,7 +4,7 @@
  */
 import { appendFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
-import { handlers } from "@/worker/handlers";
+import { createHandlers } from "@/worker/handlers";
 import { startWorker } from "@/worker/start-worker";
 
 const { WORKER_NOTES = "", WORKER_HANGS_AT, WORKER_SEND_MS = "0" } = process.env;
@@ -18,7 +18,10 @@ async function hangAt(point: string): Promise<void> {
   await new Promise(() => {});
 }
 
+const handlers = createHandlers(null);
 const release = handlers["agenda.released"].finish;
+const converse = handlers["conversation.received"].work;
+if (!converse) throw new Error("As conversas não têm quem as trate.");
 
 startWorker({
   sweepMs: 50,
@@ -40,6 +43,13 @@ startWorker({
       async finish(db, event, sent) {
         await release?.(db, event, sent);
         await hangAt("antes do commit");
+      },
+    },
+    "conversation.received": {
+      async work(event) {
+        const save = await converse(event);
+        await hangAt("depois de mudar a agenda");
+        return save;
       },
     },
   },

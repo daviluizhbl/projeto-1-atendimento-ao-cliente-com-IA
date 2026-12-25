@@ -56,10 +56,10 @@ it("a constraint pega quem gravou sem reler a agenda, e a resposta traz alternat
   expect(await storedAppointments(tenantId)).toHaveLength(1);
 });
 
-it("em um impasse entre duas transações, a desfeita não deixa rastro e traz alternativas", async () => {
+it("em um impasse entre duas transações, a desfeita não deixa rastro e tenta de novo", async () => {
   const { business, tenantId, first, last } = await createPair();
 
-  let booking: Promise<unknown> | undefined;
+  let booking: ReturnType<typeof bookFor> | undefined;
   await adminDb.$transaction(async (tx) => {
     // Assim quem descobre o impasse é quem está marcando, um segundo depois de parar.
     await tx.$executeRaw`SET LOCAL deadlock_timeout = '10s'`;
@@ -68,12 +68,15 @@ it("em um impasse entre duas transações, a desfeita não deixa rastro e traz a
     booking = bookFor(business);
     booking.catch(() => undefined);
     await untilBlocking(tx);
+    // Só passa daqui quando o banco desfaz a outra, que já tinha esta.
     await tx.$executeRaw`SELECT app.lock_agenda(${first}::uuid)`;
   });
 
-  expect(await refusalOf(booking)).toBe(PG.deadlock);
-  expect(await storedAppointments(tenantId)).toEqual([]);
-  expect(await storedEvents(tenantId)).toEqual([]);
+  const { id } = (await booking) ?? {};
+  expect(await storedAppointments(tenantId)).toMatchObject([{ id }]);
+  // Os dois lembretes de um agendamento só.
+  const type = "reminder.due";
+  expect(await storedEvents(tenantId)).toMatchObject([{ type }, { type }]);
 });
 
 it("quem quer um horário que está sendo liberado espera a remarcação e fica com ele", async () => {

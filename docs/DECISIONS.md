@@ -147,7 +147,7 @@ Os cabeçalhos já proíbem embutir o painel em outro site, enviar formulário p
 
 ### 25. Limite de 100 kB no corpo das requisições
 
-**Por quê:** `request.json()` lê tudo antes de validar, então um corpo gigante ocuparia a memória do processo. A leitura para no limite. O webhook do WhatsApp (Fase 3) lê o corpo bruto para conferir a assinatura e terá limite próprio.
+**Por quê:** `request.json()` lê tudo antes de validar, então um corpo gigante ocuparia a memória do processo. A leitura para no limite. O webhook do WhatsApp lê o corpo bruto para conferir a assinatura e tem limite próprio, de 4 MB: a Meta manda até 3.
 
 ## Acesso e dados pessoais
 
@@ -169,7 +169,7 @@ O negócio só liga e desliga o canal que já é dele.
 Basta um entre nome, telefone e ID do WhatsApp (`whatsapp_user_id`).
 
 **Por quê:** quem adota nome de usuário no WhatsApp pode chegar ao webhook [sem telefone, só com um ID da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids). Exigir telefone perderia o pedido. E no balcão há quem dê só o nome.
-**Custo aceito:** a mesma pessoa pode virar dois cadastros, um por telefone e outro pelo ID. A Fase 3 decide como juntá-los.
+**Custo aceito:** a mesma pessoa pode virar dois cadastros, um por telefone e outro pelo ID. A decisão 49 diz como os dois viram um.
 
 ### 29. Desativar encerra as sessões, por gatilho no banco
 
@@ -265,4 +265,93 @@ Na página pública, seis dígitos mandados pelo canal do negócio abrem uma vis
 
 ### 40. Na página pública, o "sim" é o pedido de marcar
 
-**Por quê:** a regra é nunca escrever na agenda sem o cliente confirmar o resumo. Na página, o resumo é a tela e o "sim" é o botão, que manda o pedido. A tela da Fase 4 precisa mostrar serviço, profissional, dia, hora e preço antes dele. No WhatsApp, o resumo e a resposta são mensagens (Fase 3).
+**Por quê:** a regra é nunca escrever na agenda sem o cliente confirmar o resumo. Na página, o resumo é a tela e o "sim" é o botão, que manda o pedido. A tela da Fase 4 precisa mostrar serviço, profissional, dia, hora e preço antes dele. No WhatsApp, o resumo e a resposta são mensagens (decisão 42).
+
+## Conversa, WhatsApp e IA
+
+### 41. As palavras-chave vêm antes da IA
+
+O robô lê sozinho menu, número de lista, serviço, profissional, dia e hora. A IA só recebe o que sobrou.
+
+**Por quê:** a resposta é imediata, não custa nada e é sempre a mesma. E o caminho que atende com a IA fora do ar é o de todo dia, então não quebra sem ninguém notar.
+**Custo aceito:** são regras em português, que alguém precisa ajustar quando aparecer um jeito novo de falar.
+
+### 42. Só o "sim" escrito depois do resumo autoriza gravar
+
+A resposta precisa ser inteira um "sim", ter sido escrita depois de o resumo chegar e responder a ele: vale a mensagem que a pessoa citou ou, sem citar nenhuma, a última que tinha chegado. Quem a lê é código, nunca a IA. "Ok" e 👍 não valem.
+
+**Por quê:** um "sim" atrasado, repetido ou dito à atendente marcaria o que a pessoa não leu. Perguntar de novo custa uma mensagem; marcar errado custa um cliente.
+**Custo aceito:** quem responde "ok", ou a um lembrete que ficou para trás na conversa, é perguntado outra vez. E a comparação depende do relógio do servidor, que precisa de sincronização automática (NTP).
+
+### 43. O turno decide fora da transação
+
+Lê, decide e só então trava a conversa e grava. Se algo mudou no meio, recomeça. Quando a resposta muda a agenda, a mudança e o aviso a quem pediu entram na mesma transação.
+
+**Por quê:** a IA pode levar meio minuto, e uma transação aberta esse tempo todo prenderia conexão e travas. Já a mudança e o aviso não podem se separar: se o worker morresse entre um e outro e a pessoa escrevesse outra coisa, ela ficaria marcada sem saber.
+**Descartado:** esperar alguns segundos para juntar mensagens seguidas. Atrasaria todo mundo, e o turno já lê tudo o que chegou até ele começar.
+**Custo aceito:** quem escreve a frase em três pedaços pode receber resposta ao primeiro. E quem escreve no instante em que um lembrete está saindo para ele espera dez segundos: só depois de anotado o envio se sabe a que o "sim" responde.
+
+### 44. Quem evita mensagem repetida somos nós
+
+Completa a decisão 34: a Meta não tem chave de idempotência. `sent_at` impede que uma mensagem aceita saia de novo. Se o worker morrer antes de anotá-lo, quem anota é o aviso de entrega, que traz a nossa chave de volta.
+
+**Custo aceito:** a mensagem ainda sai duas vezes se o aviso não chegar antes da nova tentativa, que espera um minuto.
+
+### 45. Recusa definitiva não é repetida
+
+Os códigos da Meta em que insistir não adianta vão direto a `dead`. Se o problema é a pessoa, e não a mensagem, ela também sai da lista de espera. Código desconhecido conta como passageiro.
+
+**Por quê:** tentar 12 vezes um número sem WhatsApp só atrasa o aviso à equipe, e na lista de espera ele prenderia a vaga dos outros.
+
+### 46. O webhook só recusa quem não é a Meta
+
+Assinatura errada recebe 401 e gasta limite. Aviso de número desconhecido, desligado ou de negócio suspenso recebe 200 e é ignorado. Só o que não pôde ser guardado responde 500.
+
+**Por quê:** a Meta repete por dias o que não recebe 200, e pôr limite nela perderia mensagem de cliente. Um item ilegível também não derruba os outros do mesmo aviso.
+**Custo aceito:** o que se escreve a um negócio suspenso não fica guardado.
+
+### 47. PARAR cala o que o negócio manda por conta própria
+
+Lembrete, vaga e aviso de horário marcado. A pessoa também sai da lista de espera, porque não haveria como avisá-la. RECEBER desfaz.
+
+**Por quê:** quem não acha a saída bloqueia o número, e bloqueio demais faz a Meta limitar os envios dele.
+**O que continua:** a resposta a quem escreve e o aviso de mudança ou cancelamento feito pela equipe. Calar isso faria a pessoa perder a viagem.
+
+### 48. Silêncio à noite só para as ofertas
+
+Das 22h às 8h, e cada negócio pode mudar.
+
+**Por quê:** a oferta sai no minuto em que alguém cancela. De madrugada, acordaria quem espera, e quem dormisse durante três delas sairia da lista.
+**Lembrete não espera,** porque segurá-lo poderia fazê-lo chegar tarde.
+**Custo aceito:** um atendimento às 7h gera o lembrete de duas horas às 5h.
+
+### 49. Dois cadastros da mesma pessoa viram um
+
+Quando a Meta manda o telefone e o ID juntos, e cada um estava em um cadastro, o que só tinha o ID entra no outro, com agendamentos, esperas e conversas. Se havia uma conversa aberta em cada um, continua a mais recente, onde está a última pergunta. O PARAR dado em um vale para o que fica. Se ele tem outro telefone, são duas pessoas, e só o ID muda de dono.
+
+**Por quê:** resolve o que a decisão 28 deixou em aberto. O telefone fica porque é por ele que a página pública e a equipe procuram.
+**O robô nunca pede telefone:** o ID basta para conversar, marcar e lembrar.
+**Custo aceito:** quem troca de número ganha outro ID na Meta, e os dois cadastros continuam separados.
+
+### 50. Quem responde assume a conversa
+
+Encerrar ou devolver ao robô exige ter visto a última mensagem do cliente.
+
+**Por quê:** robô e pessoa respondendo juntos confundem, e a mensagem que chegasse no instante do clique ficaria sem resposta.
+**Custo aceito:** a conversa assumida fica com a equipe até alguém devolvê-la ou encerrá-la. O robô não volta sozinho.
+
+### 51. Nenhum modelo de IA por padrão
+
+`AI_MODEL` é obrigatório com um provedor de verdade. O prompt fica no código, com versão, e cada chamada grava as duas coisas em `ai_runs`.
+
+**Por quê:** modelo muda de preço e de comportamento. A escolha precisa ser de alguém, com os números da avaliação da Fase 5.
+**Como se fala com eles:** SDK oficial, nenhuma ferramenta, saída presa ao schema pelo provedor e conferida de novo pelo Zod. Recusa e resposta cortada contam como saída inválida.
+**Limites:** 15 segundos por tentativa, duas tentativas e 60 chamadas por dia em cada conversa.
+**Custo aceito:** o circuit breaker é de cada worker. Compartilhá-lo só faz diferença com dezenas deles.
+
+### 52. Número de WhatsApp e evento abandonado se resolvem por comando
+
+`npm run channel:register` e `npm run outbox:dead`, com o dono do banco.
+
+**Por quê:** cadastrar número é ação da plataforma (decisão 27), e ela ainda não tem painel. O comando serve a quem instala e não abre caminho nenhum no app.
+**Um número ativo por negócio:** lembrete e aviso precisam saber por onde sair.

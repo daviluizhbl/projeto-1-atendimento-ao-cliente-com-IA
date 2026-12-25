@@ -103,7 +103,7 @@ async function readInput<Params, Query, Body>(
       ? validate(schemas.query, Object.fromEntries(new URL(request.url).searchParams))
       : (undefined as Query),
     body: schemas.body
-      ? validate(schemas.body, parseJson(await readLimitedText(request)))
+      ? validate(schemas.body, parseJson(await readText(request)))
       : (undefined as Body),
   };
 }
@@ -120,17 +120,19 @@ function validate<Data>(schema: z.ZodType<Data>, received: unknown): Data {
   return result.data;
 }
 
+const readText = async (request: Request): Promise<string> =>
+  new TextDecoder().decode(await readLimitedBody(request, MAX_BODY_BYTES));
+
 /** Para de ler no limite: um corpo gigante não pode ocupar a memória do processo. */
-async function readLimitedText(request: Request): Promise<string> {
-  const decoder = new TextDecoder();
-  let text = "";
+export async function readLimitedBody(request: Request, maxBytes: number): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
   let size = 0;
   for await (const chunk of request.body ?? []) {
     size += chunk.byteLength;
-    if (size > MAX_BODY_BYTES) throw new BodyTooLargeError();
-    text += decoder.decode(chunk, { stream: true });
+    if (size > maxBytes) throw new BodyTooLargeError();
+    chunks.push(chunk);
   }
-  return text + decoder.decode();
+  return Buffer.concat(chunks);
 }
 
 function parseJson(text: string): unknown {
