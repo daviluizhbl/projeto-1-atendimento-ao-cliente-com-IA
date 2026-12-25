@@ -73,3 +73,9 @@ export function instantAt(date: string, minuteOfDay: number, timezone: string): 
 // TZDate se comporta como Date, mas imprime e compara no próprio fuso. Fora daqui só
 // circulam instantes comuns.
 const toInstant = (date: Date): Date => new Date(date.getTime());
+
+/** O que o relógio local marca, em minutos desde a meia-noite. */
+export function minuteOfDay(instant: Date, timezone: string): number {
+  const local = new TZDate(instant, timezone);
+  return local.getHours() * 60 + local.getMinutes();
+}

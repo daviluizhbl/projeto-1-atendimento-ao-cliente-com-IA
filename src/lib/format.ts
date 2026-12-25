@@ -37,3 +37,32 @@ export const formatPrice = (cents: number): string =>
     .format(cents / 100)
     // O Intl separa com espaço inquebrável, que não casa com o que se digita ou se busca.
     .replace(/\s/g, " ");
+
+/** Telefone brasileiro como se escreve: "(11) 98888-7777". Os outros ficam como vieram. */
+export function formatPhone(phone: string): string {
+  const [, area, prefix, suffix] = /^\+55(\d{2})(\d{4,5})(\d{4})$/.exec(phone) ?? [];
+  return area ? `(${area}) ${prefix}-${suffix}` : phone;
+}
+
+/** "45 min", "1 h", "1 h 30 min", "2 dias". */
+export function formatDuration(minutes: number): string {
+  if (minutes >= DAY_MINUTES && minutes % DAY_MINUTES === 0) {
+    const days = minutes / DAY_MINUTES;
+    return days === 1 ? "1 dia" : `${days} dias`;
+  }
+  const [hours, rest] = [Math.floor(minutes / 60), minutes % 60];
+  if (hours === 0) return `${rest} min`;
+  return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+const DAY_MINUTES = 24 * 60;
+
+/** Minutos desde a meia-noite: 540 vira "09:00". */
+export const formatMinute = (minute: number): string =>
+  [Math.floor(minute / 60), minute % 60].map((part) => String(part).padStart(2, "0")).join(":");
+
+/** Data AAAA-MM-DD, sem fuso: é um dia do calendário, e não um instante. */
+export const formatDate = (date: string, style: "long" | "short" = "long"): string =>
+  style === "long"
+    ? formatDay(new Date(`${date}T12:00:00Z`), "UTC")
+    : formatShortDay(new Date(`${date}T12:00:00Z`), "UTC");

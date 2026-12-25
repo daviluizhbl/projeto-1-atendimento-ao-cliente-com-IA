@@ -1,0 +1,63 @@
+"use client";
+
+import { cn } from "cn";
+import { X } from "lucide-react";
+import { useId, useLayoutEffect, useRef } from "react";
+import { Button } from "./button";
+
+interface DialogProps {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+  className?: string;
+}
+
+/**
+ * O `<dialog>` do navegador: ele prende o foco, cala o que ficou atrás e devolve o foco ao
+ * fechar. Aberto enquanto estiver montado. No celular sobe do rodapé, perto do polegar.
+ *
+ * Tocar fora não fecha: em um formulário pela metade, seria perder o que já foi digitado.
+ */
+function Dialog({ title, onClose, children, className }: DialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  // De layout: o foco só volta a quem abriu se o fechamento vier antes de o elemento sumir.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      // Fechado pelo navegador, no segundo Esc seguido, ou porque a página saiu de cena: o Next
+      // a guarda escondida, e ao voltar o diálogo não pode reabrir sozinho.
+      onClose={({ currentTarget: dialog }) => {
+        if (!dialog.open && dialog.isConnected) onClose();
+      }}
+      className={cn(
+        "m-auto max-h-[92dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-xl bg-background p-0 text-foreground shadow-[0_1.5rem_4rem_-1rem_oklch(0.25_0.035_262/0.5)] backdrop:bg-foreground/45 motion-safe:transition-[opacity,translate] motion-safe:duration-200 motion-safe:ease-out max-sm:mb-0 max-sm:max-w-none max-sm:rounded-b-none motion-safe:starting:translate-y-6 motion-safe:starting:opacity-0",
+        className,
+      )}
+    >
+      <header className="sticky top-0 z-10 flex items-center gap-3 border-b bg-background py-2 pr-2 pl-5">
+        <h2 id={titleId} className="min-w-0 flex-1 text-lg font-bold text-balance">
+          {title}
+        </h2>
+        <Button variant="ghost" size="icon" aria-label="Fechar" onClick={onClose}>
+          <X size={20} />
+        </Button>
+      </header>
+      <div className="px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">{children}</div>
+    </dialog>
+  );
+}
+
+export { Dialog };

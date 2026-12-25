@@ -26,6 +26,8 @@
   --highlight: oklch(0.9 0.17 98);
   --highlight-foreground: oklch(0.25 0.035 262);
   --destructive: oklch(0.52 0.19 27);
+  /* Tinta diluída: um horário marcado, no quadro da agenda. */
+  --booked: oklch(0.87 0.04 262);
   --border: oklch(0.9 0.01 262);
   --input: oklch(0.62 0.025 262);
   --ring: oklch(0.25 0.035 262);
@@ -43,6 +45,7 @@
   --color-highlight: var(--highlight);
   --color-highlight-foreground: var(--highlight-foreground);
   --color-destructive: var(--destructive);
+  --color-booked: var(--booked);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);

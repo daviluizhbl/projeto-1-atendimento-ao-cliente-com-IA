@@ -18,7 +18,8 @@ describe("requestLogin", () => {
   });
 
   it("credencial errada: a mensagem do servidor fica junto da senha", async () => {
-    respondWith(refusal(401, { message: "E-mail ou senha incorretos." }));
+    const code = "invalid_credentials";
+    respondWith(refusal(401, { code, message: "E-mail ou senha incorretos." }));
     expect(await attempt()).toEqual({ password: "E-mail ou senha incorretos." });
   });
 
