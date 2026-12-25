@@ -251,6 +251,12 @@ export async function createBusinessWithEverything(): Promise<BusinessFixture> {
       latencyMs: 10,
     },
   });
+  await adminDb.readyAnswer.create({
+    data: { tenantId, title: "Estacionamento", keywords: ["estacionamento"], answer: "Temos." },
+  });
+  await adminDb.memberInvite.create({
+    data: { tenantId, email: `${unique()}@exemplo.test`, role: "staff", expiresAt: endsAt },
+  });
   await adminDb.outboxEvent.create({
     data: { tenantId, type: "appointment.created", payload: {}, dedupeKey: unique() },
   });

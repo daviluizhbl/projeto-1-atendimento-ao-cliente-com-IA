@@ -205,7 +205,10 @@ describe("acesso fora do combinado", () => {
     );
   });
 
-  const REACHED_BY_SYSTEM = ["memberships", "messaging_channels", "outbox_events", "sessions"];
+  const REACHED_BY_SYSTEM = [
+    ...["member_invites", "memberships", "messaging_channels"],
+    ...["outbox_events", "sessions", "tenant_slugs"],
+  ];
   it.each(tenantTables.filter((table) => !REACHED_BY_SYSTEM.includes(table)))(
     "withSystem não alcança %s",
     async (table) => {

@@ -28,17 +28,21 @@ enum TenantStatus {
 }
 
 model Tenant {
-  id        String       @id @default(uuid(7)) @db.Uuid
+  id             String       @id @default(uuid(7)) @db.Uuid
   /// Identificador no link público de agendamento.
-  slug      String       @unique
-  name      String
-  phone     String?
+  slug           String       @unique
+  name           String
+  phone          String?
+  /// O robô responde com estes dois quando perguntam, e a página pública os mostra.
+  address        String?
+  paymentMethods String?      @map("payment_methods")
   /// Fuso IANA. Toda regra de "hoje" e de horário local parte daqui.
-  timezone  String       @default("America/Sao_Paulo")
-  status    TenantStatus @default(active)
-  createdAt DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+  timezone       String       @default("America/Sao_Paulo")
+  status         TenantStatus @default(active)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  slugs                TenantSlug[]
   settings             TenantSettings?
   aiSettings           AiSettings?
   businessHours        BusinessHour[]
@@ -50,6 +54,7 @@ model Tenant {
   services             Service[]
   professionalServices ProfessionalService[]
   memberships          Membership[]
+  memberInvites        MemberInvite[]
   customers            Customer[]
   phoneVerifications   PhoneVerification[]
   appointments         Appointment[]
@@ -62,10 +67,24 @@ model Tenant {
   conversations        Conversation[]
   messages             Message[]
   aiRuns               AiRun[]
+  readyAnswers         ReadyAnswer[]
   outboxEvents         OutboxEvent[]
   idempotencyKeys      IdempotencyKey[]
 
   @@map("tenants")
+}
+
+/// Todo endereço público que um negócio já teve. O antigo continua dele, porque o QR code
+/// impresso não muda. Quem grava é um gatilho em tenants.
+model TenantSlug {
+  slug      String   @id
+  tenantId  String   @map("tenant_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("tenant_slugs")
 }
 
 /// Políticas de agenda e de retenção, aplicadas pelo backend.
@@ -140,6 +159,7 @@ model Professional {
   timeBlocks      TimeBlock[]
   services        ProfessionalService[]
   membership      Membership?
+  memberInvites   MemberInvite[]
   appointments    Appointment[]
   waitlistEntries WaitlistEntry[]
   waitlistOffers  WaitlistOffer[]
@@ -252,9 +272,26 @@ model User {
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  memberships Membership[]
+  memberships    Membership[]
+  passwordResets PasswordReset[]
 
   @@map("users")
+}
+
+/// Pedido de senha nova. Global como o usuário: não é de nenhum negócio.
+model PasswordReset {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  /// SHA-256 do que vai no link, como em sessions.
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("password_resets")
 }
 
 enum MemberRole {
@@ -291,6 +328,29 @@ model Membership {
   @@unique([tenantId, professionalId])
   @@index([userId])
   @@map("memberships")
+}
+
+/// Convite para a equipe. O vínculo só nasce quando a própria pessoa aceita.
+model MemberInvite {
+  id                  String     @id @default(uuid(7)) @db.Uuid
+  tenantId            String     @map("tenant_id") @db.Uuid
+  /// Em minúsculas, como em users (garantido por CHECK).
+  email               String
+  role                MemberRole
+  professionalId      String?    @map("professional_id") @db.Uuid
+  canViewAllSchedules Boolean    @default(false) @map("can_view_all_schedules")
+  /// SHA-256 do que vai no link. Nulo até o e-mail sair, porque o link nasce no envio.
+  tokenHash           String?    @unique @map("token_hash")
+  expiresAt           DateTime   @map("expires_at") @db.Timestamptz(3)
+  acceptedAt          DateTime?  @map("accepted_at") @db.Timestamptz(3)
+  revokedAt           DateTime?  @map("revoked_at") @db.Timestamptz(3)
+  createdAt           DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant       Tenant        @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  professional Professional? @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
+
+  @@map("member_invites")
 }
 
 /// Sessão do painel. O cookie leva o token; aqui só fica o SHA-256 dele.
@@ -778,6 +838,25 @@ model AiSettings {
   @@map("ai_settings")
 }
 
+/// O que o robô responde sozinho quando uma destas palavras aparece, ex.: estacionamento.
+/// Endereço e formas de pagamento têm campo próprio em tenants.
+model ReadyAnswer {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  /// Como a equipe a reconhece na lista.
+  title     String
+  /// Sem acento e em minúsculas, como o texto em que são procuradas.
+  keywords  String[]
+  answer    String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, title])
+  @@map("ready_answers")
+}
+
 // ─────────────────────────────── Confiabilidade ───────────────────────────────
 
 enum OutboxStatus {
@@ -813,6 +892,8 @@ model OutboxEvent {
   correlationId String?      @map("correlation_id")
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   processedAt   DateTime?    @map("processed_at") @db.Timestamptz(3)
+  /// Abandonado, e alguém da equipe já viu e decidiu não reenviar.
+  dismissedAt   DateTime?    @map("dismissed_at") @db.Timestamptz(3)
 
   tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
 

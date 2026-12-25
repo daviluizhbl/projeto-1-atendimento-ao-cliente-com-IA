@@ -2,16 +2,24 @@ import { Prisma } from "@/generated/prisma/client";
 import { OverloadedError } from "../errors";
 import { getPrisma } from "./client";
 
-/** Tudo o que pertence a um negócio. Sessão fica de fora: só o login mexe nela. */
-export type TenantDb = Omit<Prisma.TransactionClient, "session">;
+/** Tudo o que pertence a um negócio. Sessão e senha ficam de fora: só o login mexe nelas. */
+export type TenantDb = Omit<Prisma.TransactionClient, "session" | "passwordReset">;
 
 /**
- * O que se pode consultar antes de saber qual é o negócio. O SQL é para a varredura do outbox,
- * e nem com ele se vai além do que o papel agendaia_system pode ler.
+ * O que se alcança antes de saber qual é o negócio. O SQL é para a varredura do outbox e para
+ * travar linhas, e nem com ele se vai além do que o papel agendaia_system pode.
  */
 export type SystemDb = Pick<
   Prisma.TransactionClient,
-  "tenant" | "user" | "membership" | "session" | "messagingChannel" | "$queryRaw"
+  | "tenant"
+  | "tenantSlug"
+  | "user"
+  | "membership"
+  | "memberInvite"
+  | "session"
+  | "passwordReset"
+  | "messagingChannel"
+  | "$queryRaw"
 >;
 
 /**
@@ -28,7 +36,7 @@ export function withTenant<T>(tenantId: string, work: (db: TenantDb) => Promise<
   });
 }
 
-/** Para o que vem antes de conhecer o negócio: sessão, link público, webhook e outbox. */
+/** Para o que vem antes de conhecer o negócio: login, convite, link público, webhook e outbox. */
 export function withSystem<T>(work: (db: SystemDb) => Promise<T>): Promise<T> {
   return transaction(async (tx) => {
     await tx.$queryRaw`SELECT set_config('role', 'agendaia_system', true)`;

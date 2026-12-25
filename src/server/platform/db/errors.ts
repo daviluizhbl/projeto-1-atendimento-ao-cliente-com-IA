@@ -1,3 +1,5 @@
+import { ValidationError } from "../errors";
+
 interface PostgresError {
   originalCode: string;
   originalMessage?: string;
@@ -18,3 +20,25 @@ export function findPostgresError(error: unknown): PostgresError | undefined {
 /** Ex.: "23P01" quando a constraint de exclusão recusa a linha. */
 export const postgresErrorCode = (error: unknown): string | undefined =>
   findPostgresError(error)?.originalCode;
+
+const UNIQUE_VIOLATION = "23505";
+
+export const isDuplicate = (error: unknown): boolean =>
+  postgresErrorCode(error) === UNIQUE_VIOLATION;
+
+/**
+ * O que já existe volta como erro do campo, e não como falha nossa. Envolve a transação inteira:
+ * quem conferisse antes de gravar ainda perderia para outro pedido no mesmo instante.
+ */
+export async function refuseDuplicate<T>(
+  field: string,
+  problem: string,
+  work: Promise<T>,
+): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    if (isDuplicate(error)) throw new ValidationError({ [field]: [problem] });
+    throw error;
+  }
+}
