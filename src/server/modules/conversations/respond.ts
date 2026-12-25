@@ -17,6 +17,7 @@ import {
   type Offered,
   type Tell,
 } from "./answers";
+import { findFacts, readFacts, tell, type Fact } from "./facts";
 import { advance, isRefusal, menu, type Desk, type Reply } from "./flow";
 import type { Handoff } from "./handoff";
 import {
@@ -306,23 +307,48 @@ const handOff = ({ settings }: Turn, handoff: Handoff): Outcome => ({
   handoff,
 });
 
+/** Antes do resto, o que ela perguntou sobre o negócio. */
+const withFacts = (facts: readonly Fact[], outcome: Outcome): Outcome =>
+  facts.length === 0
+    ? outcome
+    : { ...outcome, text: [tell(facts), outcome.text].filter(Boolean).join("\n\n") };
+
+/** O que cada linha diz sem precisar da IA. Nulo na que diz mais do que se reconhece. */
+function readLines({ spoken, facts, ...turn }: Turn): {
+  meanings: (Meaning | null)[];
+  asked: Fact[];
+} {
+  let setting: Setting = turn;
+  const asked: Fact[] = [];
+  const meanings = spoken.flatMap(({ text }) => {
+    const meaning = readLine(setting, text);
+    if (meaning?.kind === "plan") setting = { ...setting, plan: meaning.plan };
+    const cited = meaning ? [] : readFacts(facts, text);
+    asked.push(...cited);
+    return cited.length > 0 ? [] : [meaning];
+  });
+  return { meanings, asked };
+}
+
 /** O que ela quer: pelas palavras-chave e, se elas não bastarem, pela IA. */
 async function followMessage(
   turn: Turn,
   said: string,
   interpret: Interpret | null,
 ): Promise<Outcome> {
-  const { desk, conversation, settings, last, spoken } = turn;
-  let setting: Setting = turn;
-  const meanings = spoken.map(({ text }) => {
-    const meaning = readLine(setting, text);
-    if (meaning?.kind === "plan") setting = { ...setting, plan: meaning.plan };
-    return meaning;
-  });
+  const { desk, conversation, settings, last } = turn;
+  const { meanings, asked: questions } = readLines(turn);
   const wantsPerson = meanings.find((meaning) => meaning?.kind === "human");
   if (wantsPerson) return act(turn, wantsPerson);
   const known = meanings.findLast((meaning) => meaning !== null);
-  if (known && !meanings.includes(null)) return act(turn, known);
+  if (!meanings.includes(null)) {
+    return known ? withFacts(questions, await act(turn, known)) : resume(turn, tell(questions));
+  }
+
+  const facts = findFacts(turn.facts, said);
+  /** Sem mais nada que se entenda: o que ela perguntou basta, se foi isso. */
+  const answerOr = (otherwise: () => Promise<Outcome>): Promise<Outcome> =>
+    facts.length > 0 ? resume(turn, tell(facts)) : otherwise();
 
   const asked =
     interpret && settings.enabled
@@ -340,17 +366,19 @@ async function followMessage(
     case "unavailable": {
       const topic = guessTopic(said);
       const guess = known ?? (topic && meaningOf(topic, turn.plan));
-      return guess ? act(turn, guess) : miss(turn);
+      return guess ? withFacts(facts, await act(turn, guess)) : answerOr(() => miss(turn));
     }
     case "understood": {
       const { category, priority, draft_reply: draft } = asked.interpretation;
       const insight = { category, priority, draft };
       const verdict = judge(asked.interpretation, settings, turn);
       if (verdict.kind === "human") return handOff(turn, { ...insight, reason: verdict.reason });
-      if (verdict.kind === "unsure") return miss(turn, undefined, insight);
-      // Pode ter sido sobre o endereço ou outra coisa que não sabemos. Se insistir, é com gente.
-      if (verdict.meaning.kind === "info") return miss(turn, await describeHours(desk), insight);
-      return act(turn, verdict.meaning, insight);
+      if (verdict.kind === "unsure") return answerOr(() => miss(turn, undefined, insight));
+      if (verdict.meaning.kind === "info" && guessTopic(said) !== "info") {
+        // Pode ter sido sobre algo que não sabemos. Se insistir, é com gente.
+        return answerOr(async () => miss(turn, await describeHours(desk), insight));
+      }
+      return withFacts(facts, await act(turn, verdict.meaning, insight));
     }
   }
 }

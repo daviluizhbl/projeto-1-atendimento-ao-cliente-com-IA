@@ -109,6 +109,43 @@ describe("ver as conversas", () => {
     expect((await call(list, "GET", { cookie: session, query: { status: "x" } })).status).toBe(422);
   });
 
+  it("as que esperam pela equipe vêm pela prioridade e, depois, por quem espera há mais tempo", async () => {
+    const { tenantId, channel } = await createOpenBusiness();
+    const session = await signIn(tenantId, { role: "owner" });
+    const start = new Date("2027-03-01T12:00:00Z");
+    const arrivals = [
+      ["baixa", "financeiro", 0],
+      ["media", "agendamento", 1],
+      ["alta", "suporte", 3],
+      ["alta", "agendamento", 2],
+    ] as const;
+    for (const [priority, category, minute] of arrivals) {
+      const { id: customerId } = await adminDb.customer.create({
+        data: { tenantId, name: `${priority} ${minute}` },
+      });
+      const data = { tenantId, channelId: channel.id, customerId, priority, category };
+      const lastMessageAt = addMinutes(start, minute);
+      await adminDb.conversation.create({
+        data: { ...data, status: "waiting_human", lastMessageAt },
+      });
+    }
+    const namesWhere = async (query: Record<string, string>) => {
+      const { body } = await call(list, "GET", { cookie: session, query });
+      return body.conversations.map(
+        ({ customer }: { customer: { name: string } }) => customer.name,
+      );
+    };
+    const waitingOnes = { status: "waiting_human" };
+    expect(await namesWhere(waitingOnes)).toEqual(["alta 2", "alta 3", "media 1", "baixa 0"]);
+    expect(await namesWhere({ ...waitingOnes, category: "agendamento" })).toEqual([
+      "alta 2",
+      "media 1",
+    ]);
+    expect(await namesWhere({ priority: "alta" })).toEqual(["alta 3", "alta 2"]);
+    const wrong = { cookie: session, query: { category: "fofoca" } };
+    expect((await call(list, "GET", wrong)).status).toBe(422);
+  });
+
   it("de 50 em 50, sem pular nem repetir, mesmo com horários iguais", async () => {
     const own = await createOpenBusiness();
     const session = await signIn(own.tenantId, { role: "owner" });
@@ -141,6 +178,7 @@ describe("ver as conversas", () => {
     expect(conversation).toMatchObject({
       id,
       status: "waiting_human",
+      handoffReason: "sensitive",
       draft: DRAFT,
       customer: { phone: chat.phone },
       messages: [

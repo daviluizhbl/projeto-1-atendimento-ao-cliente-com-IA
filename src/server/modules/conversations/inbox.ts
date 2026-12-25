@@ -1,7 +1,10 @@
 import { addHours } from "date-fns";
-import type { ConversationStatus, MessageStatus } from "@/generated/prisma/enums";
+import { z } from "zod";
+import type { MessageStatus } from "@/generated/prisma/enums";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { NotFoundError } from "@/server/platform/errors";
+import { HANDOFF_REASONS, type HandoffReason } from "./handoff";
+import type { inboxQuery } from "./input";
 
 // O que a equipe vê das conversas.
 
@@ -26,15 +29,26 @@ const SUMMARY = {
 const describeMember = (member: { id: string; user: { name: string } } | null) =>
   member && { id: member.id, name: member.user.name };
 
-/** Da mais recente à mais antiga, sem as encerradas, salvo se forem elas as pedidas. */
+const LATEST_FIRST = [{ lastMessageAt: "desc" as const }, { id: "desc" as const }];
+/** Primeiro as de prioridade alta; entre iguais, quem espera há mais tempo. */
+const MOST_URGENT_FIRST = [
+  { priority: "asc" as const },
+  { lastMessageAt: "asc" as const },
+  { id: "asc" as const },
+];
+
+/**
+ * Da mais recente à mais antiga, sem as encerradas, salvo se forem elas as pedidas. As que
+ * esperam pela equipe vêm na ordem em que convém atender.
+ */
 export function listConversations(
   tenantId: string,
-  { status, after }: { status?: ConversationStatus; after?: string } = {},
+  { status, category, priority, after }: z.infer<typeof inboxQuery> = {},
 ) {
   return withTenant(tenantId, async (db) => {
     const conversations = await db.conversation.findMany({
-      where: { tenantId, status: status ?? { not: "closed" } },
-      orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+      where: { tenantId, status: status ?? { not: "closed" }, category, priority },
+      orderBy: status === "waiting_human" ? MOST_URGENT_FIRST : LATEST_FIRST,
       take: PAGE,
       ...(after && { cursor: { tenantId_id: { tenantId, id: after } }, skip: 1 }),
       select: SUMMARY,
@@ -110,6 +124,9 @@ export function readConversation(tenantId: string, id: string, before?: string) 
     return {
       ...conversation,
       assignedTo: describeMember(conversation.assignedTo),
+      /** Por que o robô chamou a equipe, enquanto alguém ainda não assumiu. */
+      handoffReason:
+        conversation.status === "waiting_human" ? await findHandoffReason(db, tenantId, id) : null,
       /** Vai de volta em quem encerra ou devolve: prova que a última mensagem foi vista. */
       lastReceivedId: await findLastReceivedId(db, tenantId, id),
       /** Até quando o WhatsApp entrega uma resposta. */
@@ -123,6 +140,26 @@ export function readConversation(tenantId: string, id: string, before?: string) 
       })),
     };
   });
+}
+
+const handedOver = z.object({ reason: z.enum(HANDOFF_REASONS) });
+
+async function findHandoffReason(
+  db: TenantDb,
+  tenantId: string,
+  conversationId: string,
+): Promise<HandoffReason | null> {
+  const last = await db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "conversation",
+      entityId: conversationId,
+      action: "handed_over",
+    },
+    orderBy: { createdAt: "desc" },
+    select: { after: true },
+  });
+  return handedOver.safeParse(last?.after).data?.reason ?? null;
 }
 
 /** Pela ordem de chegada: a Meta pode entregar hoje, sem ninguém ter lido, algo de ontem. */

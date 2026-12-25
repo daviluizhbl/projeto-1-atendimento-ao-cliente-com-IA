@@ -83,6 +83,32 @@ export function replyToCustomer(
   );
 }
 
+/** Quem cuidava delas perdeu o acesso: voltam a esperar por alguém da equipe. */
+export async function leaveConversations(
+  db: TenantDb,
+  { tenantId, memberId, actor }: { tenantId: string; memberId: string; actor: Actor },
+): Promise<void> {
+  const mine = { tenantId, assignedToId: memberId, status: "human" as const };
+  const left = await db.conversation.findMany({
+    where: mine,
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+  for (const { id } of left) {
+    const { status, assignedToId } = await lockConversation(db, tenantId, id);
+    if (status !== "human" || assignedToId !== memberId) continue;
+    const after = { status: "waiting_human", assignedToId: null } as const;
+    await db.conversation.update({ where: { tenantId_id: { tenantId, id } }, data: after });
+    await recordAudit(db, tenantId, actor, {
+      entityType: "conversation",
+      entityId: id,
+      action: "left",
+      before: { status, assignedToId },
+      after,
+    });
+  }
+}
+
 async function assign(
   db: TenantDb,
   { tenantId, id, status, assignedToId }: Conversation,

@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { plain } from "@/lib/plain-text";
+import { factsOf, findFacts, readFacts, tell, type Fact } from "./facts";
+
+const business = {
+  name: "Barbearia do Largo",
+  phone: null,
+  timezone: "America/Sao_Paulo",
+  cancelMinNoticeMinutes: 0,
+  rescheduleMinNoticeMinutes: 0,
+};
+const parking: Fact = {
+  keywords: ["estacionamento", "vaga para carro"].map(plain),
+  answer: "Temos convênio com o estacionamento ao lado.",
+};
+const wifi: Fact = { keywords: ["Wi-Fi"].map(plain), answer: "A senha está no balcão." };
+
+const address = "Rua das Flores, 10";
+const paymentMethods = "dinheiro, Pix e cartão";
+const facts = factsOf({ ...business, address, paymentMethods }, [parking, wifi]);
+const answered = (found: Fact[]) => found.map(({ answer }) => answer);
+const ADDRESS = `Nosso endereço: ${address}`;
+const PAYMENT = `Formas de pagamento: ${paymentMethods}`;
+
+describe("o que a linha inteira pergunta", () => {
+  it.each([
+    ["Qual o endereço?", [ADDRESS]],
+    ["onde vocês ficam", [ADDRESS]],
+    ["Onde fica?", [ADDRESS]],
+    ["Vocês aceitam Pix?", [PAYMENT]],
+    ["quais as formas de pagamento?", [PAYMENT]],
+    ["posso pagar com cartão?", [PAYMENT]],
+    ["qual o endereço e as formas de pagamento", [ADDRESS, PAYMENT]],
+    ["Têm estacionamento?", [parking.answer]],
+    ["tem estacionamentos aí?", [parking.answer]],
+    ["tem wifi?", [wifi.answer]],
+    ["Vocês têm Wi-Fi", [wifi.answer]],
+  ])("%s", (line, expected) => {
+    expect(answered(readFacts(facts, line))).toEqual(expected);
+  });
+
+  it.each([
+    "o endereço que me passaram estava errado",
+    "quero cancelar porque não aceitam cartão",
+    "posso pagar depois?",
+    "corte amanhã às 15h",
+    "wifinho",
+    "",
+  ])("%s diz outra coisa, ou diz mais que isso", (line) => {
+    expect(readFacts(facts, line)).toEqual([]);
+  });
+});
+
+describe("o que a frase cita", () => {
+  it("acha a palavra no meio de outro pedido", () => {
+    const said = "quero marcar um corte, e vocês têm estacionamento?";
+    expect(answered(findFacts(facts, said))).toEqual([parking.answer]);
+  });
+
+  it("não confunde palavra parecida", () => {
+    expect(findFacts(facts, "pixel, cartaozinho e enderecado")).toEqual([]);
+  });
+
+  it("não responde sobre pagamento a quem quer o dinheiro de volta", () => {
+    expect(findFacts(facts, "quero meu dinheiro de volta")).toEqual([]);
+  });
+
+  it("o que o negócio não cadastrou continua sem resposta", () => {
+    const bare = factsOf({ ...business, address: null, paymentMethods: null }, []);
+    expect(findFacts(bare, "qual o endereço? aceitam pix?")).toEqual([]);
+  });
+});
+
+it("junta no máximo duas respostas, sem repetir texto", () => {
+  expect(tell([parking, parking, wifi])).toBe(`${parking.answer}\n\n${wifi.answer}`);
+  expect(answered(findFacts(facts, "endereço, pix, wifi e estacionamento"))).toHaveLength(2);
+});

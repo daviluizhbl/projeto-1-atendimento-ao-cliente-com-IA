@@ -3,18 +3,23 @@ import { recordAudit, SYSTEM, type Actor } from "@/server/modules/audit/record-a
 import type { TenantDb } from "@/server/platform/db";
 import type { Conversation } from "./open-conversation";
 
+/** Por que o robô parou. Vai para a auditoria: é código, não o que o cliente escreveu. */
+export const HANDOFF_REASONS = [
+  "requested",
+  "sensitive",
+  "not_automated",
+  "low_confidence",
+  "not_understood",
+  "invalid_output",
+  "too_many_replies",
+  "turn_failed",
+  "delivery_failed",
+] as const;
+
+export type HandoffReason = (typeof HANDOFF_REASONS)[number];
+
 export interface Handoff {
-  /** Por que o robô parou. Vai para a auditoria: é código, não o que o cliente escreveu. */
-  reason:
-    | "requested"
-    | "sensitive"
-    | "not_automated"
-    | "low_confidence"
-    | "not_understood"
-    | "invalid_output"
-    | "too_many_replies"
-    | "turn_failed"
-    | "delivery_failed";
+  reason: HandoffReason;
   category?: ConversationCategory;
   priority?: ConversationPriority;
   /** O que a IA responderia. Fica para a equipe revisar, e só sai se alguém mandar. */

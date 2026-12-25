@@ -2,6 +2,7 @@ import { subHours } from "date-fns";
 import { localDate } from "@/lib/time";
 import { describeCatalog } from "@/server/modules/catalog/public-catalog";
 import { withTenant } from "@/server/platform/db";
+import { factsOf } from "./facts";
 import type { Desk } from "./flow";
 import { isCommand, readCourtesy } from "./keywords";
 import { findConversation } from "./open-conversation";
@@ -57,11 +58,16 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
       recentReplies: await db.message.count({
         where: { ...sent, authorType: "system", createdAt: { gt: subHours(now, 1) } },
       }),
+      readyAnswers: await db.readyAnswer.findMany({
+        where: { tenantId },
+        orderBy: { title: "asc" },
+        select: { keywords: true, answer: true },
+      }),
     };
   });
   if (!found) return null;
 
-  const { conversation, unread, last, lastRead, quoted } = found;
+  const { conversation, unread, last, lastRead, quoted, readyAnswers } = found;
   const catalog = await describeCatalog(tenantId);
   const desk: Desk = {
     tenantId,
@@ -85,6 +91,7 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     ...found,
     desk,
     catalog,
+    facts: factsOf(catalog.business, readyAnswers),
     /** PARAR ou RECEBER, se ela pediu. Vale o último. */
     preference: written.map(preferenceIn).findLast(Boolean),
     /** O resto do que ela escreveu. */
