@@ -24,6 +24,25 @@ const cookieFor = (slug: string): string => `agendaia_customer_${slug}`;
 export const visitorCookie = ({ slug }: PublicBusiness, token: string): string =>
   serializeCookie(cookieFor(slug), token, VISIT_MS / 1000);
 
+export const expiredVisitorCookie = ({ slug }: PublicBusiness): string =>
+  serializeCookie(cookieFor(slug), "", 0);
+
+/** Encerra a visita: quem pegar o aparelho depois não marca nem vê nada em nome da pessoa. */
+export async function endVisit(
+  { tenantId, slug }: PublicBusiness,
+  headers: Headers,
+  now = new Date(),
+): Promise<void> {
+  const token = readCookie(headers, cookieFor(slug));
+  if (!token) return;
+  await withTenant(tenantId, (db) =>
+    db.phoneVerification.updateMany({
+      where: { tenantId, sessionTokenHash: sha256(token), sessionExpiresAt: { gt: now } },
+      data: { sessionExpiresAt: now },
+    }),
+  );
+}
+
 export async function findVisitor(
   { tenantId, slug }: PublicBusiness,
   headers: Headers,

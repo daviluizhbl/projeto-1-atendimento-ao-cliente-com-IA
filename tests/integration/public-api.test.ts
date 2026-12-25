@@ -54,6 +54,8 @@ describe("catálogo do link público", () => {
       business: {
         name: "Negócio de teste",
         phone: null,
+        address: null,
+        paymentMethods: null,
         timezone: "America/Sao_Paulo",
         cancelMinNoticeMinutes: 120,
         rescheduleMinNoticeMinutes: 120,
