@@ -371,7 +371,7 @@ describe("aviso de entrega", () => {
       deliver(
         statusWebhook(
           channel.externalId,
-          ...reported.map((update) => ({ id: "wamid.1", key, ...update })),
+          ...reported.map((update) => ({ id: "wamid.1", key, at: NOW, ...update })),
         ),
       );
     const messageNow = () => adminDb.message.findUniqueOrThrow({ where: { id: key } });

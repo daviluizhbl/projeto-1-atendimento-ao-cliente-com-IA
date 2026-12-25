@@ -130,7 +130,7 @@ Com os dois processos no ar, do seu telefone:
 | Responde 200, e nada acontece | O log avisa "webhook de um número que não atende ninguém": repita o passo 3 com o ID certo |
 | A mensagem entra, e a resposta não sai | O worker está parado (`/health` mostra a fila em `down`) ou o envio falha: veja Configurações, Situação |
 
-No painel, Configurações, Situação mostra o que o sistema desistiu de enviar. Corrigida a causa, dá para tentar de novo por ali. `npm run outbox:dead` lista o de todos os negócios, com o [código da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes), e `npm run outbox:dead -- ID` devolve à fila. Os códigos mais comuns:
+No painel, Configurações, Situação mostra o que o sistema desistiu de enviar e o que a Meta aceitou e depois não entregou. Corrigida a causa, dá para tentar de novo por ali. `npm run outbox:dead` lista o de todos os negócios, com o [código da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes), e `npm run outbox:dead -- ID` devolve à fila. Os códigos mais comuns:
 
 | Código | Quer dizer |
 | --- | --- |

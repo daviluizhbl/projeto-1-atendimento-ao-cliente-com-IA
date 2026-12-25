@@ -98,4 +98,16 @@ describe("o que a fila desistiu de processar", () => {
     expect(await retryDeadEvents(adminDb, ids)).toBe(0);
     expect(await chat.receive()).toEqual([]);
   });
+
+  it("não traz de volta o que o negócio já deixou para lá", async () => {
+    const { tenantId } = await createOpenBusiness();
+    const { id } = await adminDb.outboxEvent.create({
+      data: {
+        ...{ tenantId, type: "agenda.released", payload: {}, dedupeKey: "parado" },
+        ...{ status: "dead", dismissedAt: new Date() },
+      },
+    });
+    expect((await listDeadEvents(adminDb)).map((event) => event.id)).not.toContain(id);
+    expect(await retryDeadEvents(adminDb, [id])).toBe(0);
+  });
 });

@@ -1,19 +1,26 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { GET as alerts } from "@/app/api/alerts/route";
 import { POST as handle } from "@/app/api/stuck-events/route";
-import { listStuckEvents } from "@/server/modules/outbox/stuck-events";
+import { closeConversation, replyToCustomer } from "@/server/modules/conversations/staff-actions";
+import { DeliveryError } from "@/server/modules/messaging/provider";
+import { handleStuckEvents, listStuckEvents } from "@/server/modules/outbox/stuck-events";
+import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { signIn } from "../support/api";
+import { startChat, type Chat } from "../support/conversation";
 import {
   addMinutes,
   adminDb,
   appointmentData,
   createMember,
   createOpenBusiness,
+  uniquePhone,
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { call, sessionCookieFor } from "../support/http";
 import { processEvents } from "../support/outbox";
-import { at } from "../support/scheduling";
+import { allowed, at, bookFor, newRequest, NOW, staffActor } from "../support/scheduling";
+import { deliver } from "../support/webhook";
+import { statusWebhook } from "../support/whatsapp";
 
 let business: OpenBusinessFixture;
 let cookie: string;
@@ -145,6 +152,240 @@ describe("envios que a fila abandonou", () => {
     const { event } = await abandonedAppointment();
     const staff = await signIn(business.tenantId, { role: "staff" });
     expect((await act("dismiss", [event.id], staff)).status).toBe(403);
+  });
+});
+
+/** A Meta recusa o que se manda, e a fila desiste na primeira tentativa. */
+const refusing = () => ({
+  name: "fake" as const,
+  send: () => Promise.reject(new DeliveryError("meta_131000", "refused")),
+});
+
+/** O que o clique em "Tentar de novo" faz, no relógio do teste. */
+const retry = (ids: string[], now: Date) =>
+  handleStuckEvents(business.tenantId, { action: "retry", ids }, staffActor(), now);
+
+const stuckIds = async () => (await listStuckEvents(business.tenantId)).events.map(({ id }) => id);
+
+describe("tentar de novo uma resposta de conversa", () => {
+  /** Alguém escreveu, e a resposta do robô não saiu. */
+  async function createUnanswered() {
+    const chat = startChat(business);
+    await chat.write("agendar");
+    await chat.receive({ resolveProvider: refusing });
+    return chat;
+  }
+
+  /** Um minuto depois do que já foi dito, alguém da equipe responde. */
+  async function reply(chat: Chat, text: string): Promise<void> {
+    const { tenantId } = business;
+    chat.wait(1);
+    const { id: conversationId, messages } = await chat.stored();
+    const { membership } = await createMember(tenantId, { role: "admin" });
+    const received = messages.filter(({ direction }) => direction === "inbound");
+    await replyToCustomer(
+      {
+        ...{ tenantId, conversationId, text },
+        actor: staffActor(membership.id),
+        lastReceivedId: received.at(-1)?.id ?? null,
+      },
+      newRequest(),
+      chat.now(),
+    );
+  }
+
+  async function close(chat: Chat): Promise<void> {
+    const { tenantId } = business;
+    const { id: conversationId, messages } = await chat.stored();
+    const lastReceivedId = messages.find(({ direction }) => direction === "inbound")?.id ?? null;
+    const actor = staffActor();
+    await closeConversation({ tenantId, conversationId, actor, lastReceivedId });
+  }
+
+  it("se nada veio depois dela, sai", async () => {
+    const chat = await createUnanswered();
+    await retry(await stuckIds(), chat.now());
+    expect(await chat.receive()).toEqual([expect.stringContaining("Para que dia?")]);
+    expect(await stuckIds()).toEqual([]);
+  });
+
+  it.each<[string, (chat: Chat) => unknown]>([
+    ["o cliente escreveu depois", (chat) => chat.say("esquece, já resolvi")],
+    [
+      "a equipe respondeu depois",
+      async (chat) => {
+        await reply(chat, "Oi! Já vejo para você.");
+        await chat.receive();
+      },
+    ],
+    ["a conversa foi encerrada", close],
+    // O robô já esqueceu o que perguntava, e os horários que listou podem ter ido embora.
+    ["é do robô e tem mais de duas horas", (chat) => chat.wait(121)],
+  ])("%s: não sai mais", async (_, move) => {
+    const chat = await createUnanswered();
+    const [stuck = ""] = await stuckIds();
+    await move(chat);
+    await retry([stuck], chat.now());
+    expect(await chat.receive()).toEqual([]);
+    expect(await adminDb.message.findUniqueOrThrow({ where: { id: stuck } })).toMatchObject({
+      status: "failed",
+    });
+    expect(await stuckIds()).toEqual([]);
+  });
+
+  it("não segura a resposta nova que espera na fila", async () => {
+    const chat = await createUnanswered();
+    await reply(chat, "Oi! Já vejo para você.");
+    await retry(await stuckIds(), chat.now());
+    expect(await chat.receive()).toEqual(["Oi! Já vejo para você."]);
+  });
+
+  it("as da equipe saem mesmo horas depois, na ordem em que foram escritas", async () => {
+    const chat = startChat(business);
+    await chat.say("oi");
+    for (const text of ["Temos às 15h.", "Serve para você?"]) {
+      await reply(chat, text);
+      await chat.receive({ resolveProvider: refusing });
+    }
+    chat.wait(300);
+    await retry((await stuckIds()).reverse(), chat.now());
+    expect(await chat.receive()).toEqual(["Temos às 15h.", "Serve para você?"]);
+    expect(await stuckIds()).toEqual([]);
+  });
+});
+
+describe("tentar de novo um aviso", () => {
+  const cancel = (appointmentId: string) =>
+    cancelAppointment(
+      { tenantId: business.tenantId, appointmentId, actor: staffActor(), authorize: allowed },
+      NOW,
+    );
+
+  it("cancelado por engano e marcado de novo: não diz que foi cancelado", async () => {
+    const { tenantId } = business;
+    const { id } = await bookFor(business);
+    await cancel(id);
+    await processEvents(tenantId, NOW, { resolveProvider: refusing });
+    await bookFor(business, { actor: staffActor() });
+    expect(await processEvents(tenantId, addMinutes(NOW, 1))).toMatchObject([
+      { content: { change: "booked" } },
+    ]);
+    await retry(await stuckIds(), addMinutes(NOW, 2));
+    expect(await processEvents(tenantId, addMinutes(NOW, 2))).toEqual([]);
+  });
+
+  it("o horário já passou: não sai nada", async () => {
+    const { tenantId } = business;
+    const { id } = await bookFor(business);
+    await processEvents(tenantId, addMinutes(at("10:00"), -120), { resolveProvider: refusing });
+    await cancel(id);
+    await processEvents(tenantId, addMinutes(at("10:00"), -60), { resolveProvider: refusing });
+    const stuck = (await listStuckEvents(tenantId)).events;
+    expect(stuck.map(({ type }) => type).sort()).toEqual(["appointment.changed", "reminder.due"]);
+    await retry(await stuckIds(), at("10:30"));
+    expect(await processEvents(tenantId, at("10:30"))).toEqual([]);
+    expect(await stuckIds()).toEqual([]);
+  });
+});
+
+describe("a Meta aceitou e depois avisou que não entregou", () => {
+  const fail = (key: string, failedAt: Date) =>
+    deliver(
+      statusWebhook(business.channel.externalId, {
+        ...{ id: `wamid.${key}`, key, status: "failed", code: 131026 },
+        at: failedAt,
+      }),
+    );
+  const historyNow = () =>
+    adminDb.message.findMany({
+      where: { tenantId: business.tenantId },
+      orderBy: { createdAt: "asc" },
+    });
+
+  it("o cancelamento aparece para a equipe, e sai de novo com o telefone corrigido", async () => {
+    const { tenantId, customer } = business;
+    const { id: appointmentId, startsAt } = await bookFor(business);
+    await cancelAppointment(
+      { tenantId, appointmentId, actor: staffActor(), authorize: allowed },
+      NOW,
+    );
+    const [notice] = await processEvents(tenantId);
+    const key = notice?.idempotencyKey ?? "";
+    await fail(key, NOW);
+    await processEvents(tenantId, addMinutes(NOW, 1));
+    expect(await listStuckEvents(tenantId)).toMatchObject({
+      total: 1,
+      events: [
+        {
+          ...{ id: key, type: "appointment.changed", change: "cancelled", startsAt },
+          errorCode: "meta_131026",
+          customer: { id: customer.id },
+        },
+      ],
+    });
+    expect((await call(alerts, "GET", { cookie })).body).toMatchObject({ stuckEvents: 1 });
+
+    const phone = uniquePhone();
+    await adminDb.customer.update({ where: { id: customer.id }, data: { phone } });
+    await retry([key], addMinutes(NOW, 2));
+    expect(await processEvents(tenantId, addMinutes(NOW, 2))).toMatchObject([
+      { to: { phone }, content: { change: "cancelled" } },
+    ]);
+    // O mesmo aviso no histórico, e não dois.
+    expect(await historyNow()).toMatchObject([
+      { id: key, status: "sent", errorCode: null, sentAt: addMinutes(NOW, 2) },
+    ]);
+    expect(await stuckIds()).toEqual([]);
+
+    // A Meta repete o primeiro aviso: já se tratou dele. A falha nova volta para a lista.
+    await fail(key, NOW);
+    await processEvents(tenantId, addMinutes(NOW, 3));
+    expect(await stuckIds()).toEqual([]);
+    await fail(key, addMinutes(NOW, 3));
+    await processEvents(tenantId, addMinutes(NOW, 4));
+    expect(await stuckIds()).toEqual([key]);
+    expect(await historyNow()).toMatchObject([{ status: "failed", errorCode: "meta_131026" }]);
+  });
+
+  it("o lembrete também, e deixado para lá não volta", async () => {
+    const { tenantId } = business;
+    await bookFor(business);
+    const dayBefore = addMinutes(at("10:00"), -24 * 60);
+    const [reminder] = await processEvents(tenantId, dayBefore);
+    const key = reminder?.idempotencyKey ?? "";
+    await fail(key, dayBefore);
+    await processEvents(tenantId, addMinutes(dayBefore, 1));
+    expect(await stuckIds()).toEqual([key]);
+    await act("dismiss", [key]);
+    await fail(key, addMinutes(dayBefore, 1));
+    await processEvents(tenantId, addMinutes(dayBefore, 2));
+    expect(await stuckIds()).toEqual([]);
+  });
+
+  it("o aviso chega com a fila já parada: tentar de novo manda de verdade", async () => {
+    const chat = startChat(business);
+    await chat.write("agendar");
+    await chat.receive({ resolveProvider: refusing });
+    const [key = ""] = await stuckIds();
+    // Repetido, como a Meta faz.
+    for (let time = 0; time < 2; time += 1) {
+      await fail(key, NOW);
+      await chat.receive();
+    }
+    await retry([key], chat.now());
+    expect(await chat.receive()).toHaveLength(1);
+  });
+
+  it("desistiu, mas tinha saído: tentar de novo só acerta o registro", async () => {
+    const chat = startChat(business);
+    await chat.write("agendar");
+    await chat.receive({ resolveProvider: refusing });
+    const [key = ""] = await stuckIds();
+    const sent = { id: "wamid.saiu", key, status: "sent", at: NOW };
+    await deliver(statusWebhook(business.channel.externalId, sent));
+    await retry([key], chat.now());
+    expect(await chat.receive()).toEqual([]);
+    expect((await chat.stored()).messages.at(-1)).toMatchObject({ status: "sent", sentAt: NOW });
   });
 });
 

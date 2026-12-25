@@ -170,7 +170,7 @@ function AlertBanner({ waiting, unanswered, stuck, trouble }: AlertBannerProps) 
             )}
             {stuck > 0 && (
               <Alert href="/painel/configuracoes/situacao" action="Ver">
-                {stuck === 1 ? "1 envio não saiu." : `${stuck} envios não saíram.`}
+                {stuck === 1 ? "1 envio não chegou." : `${stuck} envios não chegaram.`}
               </Alert>
             )}
           </div>

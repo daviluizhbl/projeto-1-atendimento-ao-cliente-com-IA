@@ -1,3 +1,5 @@
+import { addHours } from "date-fns";
+import type { ActorType, ConversationStatus, MessageStatus } from "@/generated/prisma/enums";
 import { clip } from "@/lib/plain-text";
 import type { Actor } from "@/server/modules/audit/record-audit";
 import { MAX_TEXT } from "@/server/modules/messaging/provider";
@@ -9,6 +11,7 @@ import type {
   ReceivedEvent,
 } from "@/server/modules/outbox/process-event";
 import type { TenantDb } from "@/server/platform/db";
+import { ANSWER_HOURS } from "./flow";
 import { handOver } from "./handoff";
 import { lockConversation } from "./open-conversation";
 
@@ -68,18 +71,26 @@ export const publishQueued = (
 
 type QueuedMessage = ReceivedEvent<{ messageId: string }>;
 
-/** Nulo se a mensagem foi descartada na fila ou se não há mais por onde mandá-la. */
+/**
+ * Nulo se a mensagem foi descartada na fila, se não há mais por onde mandá-la ou se alguém
+ * reenviou uma que já não responde a nada.
+ */
 export async function composeMessage(
   db: TenantDb,
-  { tenantId, payload }: QueuedMessage,
+  { tenantId, payload, now }: QueuedMessage,
 ): Promise<Draft | null> {
-  const { status, body, conversation } = await db.message.findUniqueOrThrow({
+  const message = await db.message.findUniqueOrThrow({
     where: { tenantId_id: { tenantId, id: payload.messageId } },
     select: {
+      tenantId: true,
+      conversationId: true,
       status: true,
+      authorType: true,
       body: true,
+      createdAt: true,
       conversation: {
         select: {
+          status: true,
           channelId: true,
           customer: { select: { phone: true, whatsappUserId: true } },
           tenant: { select: { status: true } },
@@ -87,12 +98,43 @@ export async function composeMessage(
       },
     },
   });
-  // `failed` volta a sair se alguém reenviar o evento abandonado.
-  const isPending = status === "queued" || status === "failed";
+  const { status, body, conversation } = message;
   const { channelId, customer, tenant } = conversation;
-  if (!isPending || body === null || tenant.status !== "active") return null;
+  const isDue =
+    status === "queued" || (status === "failed" && (await isLastWord(db, message, now)));
+  if (!isDue || body === null || tenant.status !== "active") return null;
   const destination = await findDestination(db, tenantId, customer, channelId);
   return destination && { ...destination, content: { kind: "text", text: body } };
+}
+
+/** O que os dois lados disseram, ou que já está saindo. */
+const SAID: MessageStatus[] = ["received", "queued", "sent", "delivered", "read"];
+
+interface FailedMessage {
+  tenantId: string;
+  conversationId: string;
+  authorType: ActorType;
+  createdAt: Date;
+  conversation: { status: ConversationStatus };
+}
+
+/**
+ * Se uma resposta que falhou ainda é a última palavra. Depois de outra mensagem, ela responderia
+ * a um assunto que já passou. E a do robô envelhece sozinha: os horários que ela lista mudam, e
+ * ele mesmo esquece o que perguntou.
+ */
+async function isLastWord(
+  db: TenantDb,
+  { tenantId, conversationId, authorType, createdAt, conversation }: FailedMessage,
+  now: Date,
+): Promise<boolean> {
+  if (conversation.status === "closed") return false;
+  if (authorType === "system" && addHours(createdAt, ANSWER_HOURS) <= now) return false;
+  const newer = await db.message.findFirst({
+    where: { tenantId, conversationId, status: { in: SAID }, createdAt: { gt: createdAt } },
+    select: { id: true },
+  });
+  return newer === null;
 }
 
 export async function settleMessage(

@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
+import type { AppointmentChangeKind } from "@/server/modules/messaging/provider";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { idList } from "@/server/platform/http/fields";
 import { EVENTS, type EventType } from "./events";
 
-// O que a fila desistiu de fazer, para a equipe decidir: tentar de novo ou deixar para lá.
+// O que a fila desistiu de fazer, ou o provedor aceitou e não entregou, para a equipe decidir:
+// tentar de novo ou deixar para lá.
 
 const SHOWN = 50;
 
@@ -24,6 +26,8 @@ export interface StuckEvent {
   conversationId: string | null;
   /** O horário marcado a que se refere. */
   startsAt: Date | null;
+  /** O que a equipe fez com ele, se era disso que o aviso falava. */
+  change: AppointmentChangeKind | null;
 }
 
 /** Os mais antigos primeiro. `total` conta também os que não couberam na lista. */
@@ -54,7 +58,8 @@ export async function countStuckEvents(db: TenantDb, tenantId: string): Promise<
 
 /**
  * Tentar de novo devolve à fila com todas as tentativas, e quem processa decide com os dados de
- * agora: um lembrete de ontem não sai. Deixar para lá só tira da lista. Diz quantos mudaram.
+ * agora: lembrete de ontem não sai, nem resposta de uma conversa que já seguiu. Deixar para lá só
+ * tira da lista. Diz quantos mudaram.
  */
 export const handleStuckEvents = (
   tenantId: string,
@@ -89,9 +94,9 @@ interface StuckRow {
   createdAt: Date;
 }
 
-type About = Pick<StuckEvent, "customer" | "conversationId" | "startsAt">;
+type About = Pick<StuckEvent, "customer" | "conversationId" | "startsAt" | "change">;
 
-const UNKNOWN: About = { customer: null, conversationId: null, startsAt: null };
+const UNKNOWN: About = { customer: null, conversationId: null, startsAt: null, change: null };
 const CUSTOMER = { select: { id: true, name: true } } as const;
 
 const isKnown = (type: string): type is EventType => type in EVENTS;
@@ -107,7 +112,10 @@ async function describe(
   const ids = EVENTS[type].safeParse(payload).data;
   if (!ids) return UNKNOWN;
 
-  if ("appointmentId" in ids) return aboutAppointment(db, tenantId, ids.appointmentId);
+  if ("appointmentId" in ids) {
+    const { appointmentId, change } = ids;
+    return { ...(await aboutAppointment(db, tenantId, appointmentId)), change };
+  }
   if ("reminderId" in ids) {
     const reminder = await db.reminder.findFirst({ where: { tenantId, id: ids.reminderId } });
     return reminder ? aboutAppointment(db, tenantId, reminder.appointmentId) : UNKNOWN;

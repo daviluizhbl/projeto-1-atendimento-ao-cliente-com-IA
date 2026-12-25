@@ -86,19 +86,21 @@ async function recordNotice(
   if (content.kind === "text" || content.kind === "verification_code") return;
 
   const conversation = await lockOpenConversation(db, { tenantId, channelId, customerId });
-  await db.message.create({
-    data: {
-      id,
-      tenantId,
-      conversationId: conversation.id,
-      direction: "outbound",
-      status: "sent",
-      authorType: "system",
-      body: wordingOf(content).text,
-      externalId,
-      sentAt,
-      createdAt: sentAt,
-    },
+  const message = {
+    conversationId: conversation.id,
+    direction: "outbound",
+    status: "sent",
+    authorType: "system",
+    body: wordingOf(content).text,
+    externalId,
+    sentAt,
+    createdAt: sentAt,
+  } as const;
+  await db.message.upsert({
+    where: { tenantId_id: { tenantId, id } },
+    create: { ...message, id, tenantId },
+    // Não tinha chegado, e alguém mandou de novo: no histórico, é o mesmo aviso.
+    update: { ...message, errorCode: null },
   });
   await db.conversation.update({
     where: { tenantId_id: { tenantId, id: conversation.id } },

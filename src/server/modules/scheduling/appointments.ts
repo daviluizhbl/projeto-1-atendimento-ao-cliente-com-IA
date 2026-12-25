@@ -36,7 +36,7 @@ export const SUMMARY = {
 } as const;
 
 /** Ainda vão acontecer: podem ser remarcados e cancelados. */
-const ACTIVE: AppointmentStatus[] = ["pending_confirmation", "confirmed"];
+export const ACTIVE: AppointmentStatus[] = ["pending_confirmation", "confirmed"];
 
 export const isActive = (status: AppointmentStatus): boolean => ACTIVE.includes(status);
 

@@ -133,7 +133,7 @@ Quatro camadas. Esquecer um filtro, ou o próprio `withTenant`, não vaza dado:
 | Ver a agenda de todos | sim | sim | só com permissão |
 | Alterar a agenda de todos | sim | sim | não |
 | Serviços, profissionais e horários | sim | sim | não |
-| Dados e políticas do negócio, envios que não saíram | sim | sim | não |
+| Dados e políticas do negócio, envios que não chegaram | sim | sim | não |
 | Equipe do painel | sim | sim | não |
 | Cadastro de clientes | sim | sim | não |
 | Inbox de atendimentos | sim | sim | não |
@@ -184,7 +184,7 @@ O que precisa acontecer depois de uma mudança vira uma linha em `outbox_events`
 | `conversation.received` | Assim que o cliente escreve | Um turno da conversa: entende, decide e grava a resposta |
 | `message.queued` | Assim que há uma resposta, do robô ou da equipe | Envia |
 | `appointment.changed` | Assim que a equipe marca, remarca ou cancela | Avisa o cliente, se ainda for verdade e o horário não tiver passado |
-| `delivery.failed` | Quando a Meta diz que não entregou o que tinha aceitado | Marca a mensagem e desfaz o que o envio deu como certo |
+| `delivery.failed` | Quando a Meta diz que não entregou o que tinha aceitado | Marca a mensagem, desfaz o que o envio deu como certo e leva o evento original a `dead` |
 | `agenda.released` | Assim que algo deixa de ocupar a agenda, fora do horário de silêncio | Oferece o horário a quem espera |
 | `waitlist.offered` | Assim que a oferta é criada | Avisa o cliente e anota que o aviso saiu |
 | `waitlist.offer_expired` | No prazo da oferta | Encerra e passa ao próximo |
@@ -197,7 +197,9 @@ O que precisa acontecer depois de uma mudança vira uma linha em `outbox_events`
 - **Uma de cada vez, na ordem.** Eventos com a mesma `ordering_key` esperam o anterior terminar. É assim que uma conversa tem um turno por vez e a segunda resposta não sai antes da primeira.
 - **No envio, ao menos uma vez.** A Meta não descarta mensagem repetida, então quem cuida disso somos nós. Aceito o envio, `sent_at` fica no evento, e nenhuma tentativa o repete. Se o processo morrer antes de anotar, quem anota é o aviso de entrega da Meta, que devolve a nossa chave. Só sai duas vezes se a nova tentativa chegar antes do aviso.
 - **Falhou?** Tenta de novo em 10 segundos, dobrando a espera até 10 minutos. São 12 tentativas, cerca de uma hora. Depois o evento vira `dead`, com erro no log.
-- **Não adianta insistir?** Número sem WhatsApp, modelo não aprovado ou janela de 24 horas fechada vão direto a `dead` (`messaging/whatsapp/error-codes.ts`). `npm run outbox:dead` lista o que parou e, com o ID, devolve à fila.
+- **Não adianta insistir?** Número sem WhatsApp, modelo não aprovado ou janela de 24 horas fechada vão direto a `dead` (`messaging/whatsapp/error-codes.ts`).
+- **Não chegou, a equipe vê.** O painel avisa no menu e lista em Configurações, Situação, tanto o que a fila abandonou quanto o que a Meta aceitou e depois não entregou. `npm run outbox:dead` lista o de todos os negócios.
+- **Tentar de novo não manda coisa velha.** Quem processa confere tudo outra vez. Uma resposta de conversa só sai se ainda for a última palavra; a do robô, só por duas horas, o tempo em que ele lembra do que perguntou. O aviso de cancelamento não sai se a pessoa já foi marcada de novo para a mesma hora.
 
 A mensagem é montada na hora de enviar, com os dados daquele momento. Lembrete de horário cancelado, oferta já respondida e negócio suspenso não geram envio.
 
@@ -301,7 +303,7 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `POST /appointments/{id}/confirm`, `/complete` e `/no-show` | Confirma a presença; conclui, na hora prevista ou antes; marca falta |
 | `GET` e `POST /time-blocks`, `DELETE /time-blocks/{id}` | Bloqueios |
 | `GET` e `POST /waitlist`, `DELETE /waitlist/{id}` | Lista de espera |
-| `GET /alerts` | Quantas conversas esperam pela equipe, quantas alguém assumiu e estão sem resposta, e quantos envios não saíram. Vem nulo para quem não cuida disso |
+| `GET /alerts` | Quantas conversas esperam pela equipe, quantas alguém assumiu e estão sem resposta, e quantos envios não chegaram. Vem nulo para quem não cuida disso |
 
 **Cadastros e configurações** (`/api`), só para dono e administração. As listas não têm rota: a página as lê no servidor.
 

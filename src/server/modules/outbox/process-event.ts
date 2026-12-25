@@ -208,7 +208,8 @@ async function recordFailure(
 
 /**
  * O provedor tinha aceitado a mensagem de um evento e depois avisou que ela não chegou: desfaz
- * o que o envio tinha dado como certo.
+ * o que o envio tinha dado como certo, e o evento passa a contar entre os abandonados. Para quem
+ * esperava a mensagem, dá no mesmo que ela não ter saído.
  */
 export async function undoDelivery(
   db: TenantDb,
@@ -217,9 +218,16 @@ export async function undoDelivery(
 ): Promise<void> {
   const { eventId, ...failure } = payload;
   const event = await db.outboxEvent.findFirst({ where: { tenantId, id: eventId } });
-  if (!event || event.status === "dead") return;
+  if (!event) return;
+  const { status } = event;
   // O aviso chegou antes de o worker anotar o envio. Fica para a próxima tentativa.
-  if (event.status !== "done") throw new UnfinishedEventError();
+  if (status !== "done" && status !== "dead") throw new UnfinishedEventError();
+  await db.outboxEvent.updateMany({
+    where: { tenantId, id: eventId, status },
+    // Sem `sentAt`, tentar de novo manda de novo.
+    data: { status: "dead", lastError: failure.code, sentAt: null },
+  });
+  if (status === "dead") return;
   const readable = open({ ...event, now }, handlers);
   await readable?.handler.abandon?.(db, readable.received, failure);
 }

@@ -26,11 +26,13 @@ export async function recordDeliveryUpdate(
   await withTenant(tenantId, async (db) => {
     const event = await db.outboxEvent.findFirst({
       where: { tenantId, id },
-      select: { sentAt: true },
+      select: { status: true, sentAt: true },
     });
     if (!event) return;
-    // Saiu, mesmo que o worker tenha morrido antes de anotar: não pode sair de novo.
-    if (!event.sentAt) {
+    // Saiu, mesmo que o worker tenha morrido antes de anotar: não pode sair de novo. A não ser
+    // que a fila já tenha desistido e ela falhou mesmo: aí, tentar de novo precisa mandá-la.
+    const isKnownFailure = status === "failed" && event.status === "dead";
+    if (!event.sentAt && !isKnownFailure) {
       await db.outboxEvent.updateMany({
         where: { tenantId, id, sentAt: null },
         data: { sentAt: at },
@@ -38,7 +40,9 @@ export async function recordDeliveryUpdate(
     }
     if (status === "failed") {
       const failure = { eventId: id, code: code ?? "unknown", unreachable };
-      await publish(db, tenantId, [{ type: "delivery.failed", payload: failure, subject: id }]);
+      // A Meta repete o aviso com a mesma hora. Com outra, é a falha de um novo envio.
+      const subject = `${id}:${at.getTime()}`;
+      await publish(db, tenantId, [{ type: "delivery.failed", payload: failure, subject }]);
       return;
     }
     await db.message.updateMany({

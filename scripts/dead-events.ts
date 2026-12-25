@@ -4,11 +4,14 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { createPrismaClient } from "@/server/platform/db/connection";
 
 // O que a fila desistiu de processar, depois da última tentativa ou porque insistir não adianta.
+// Fica de fora o que o próprio negócio já deixou para lá.
+
+const STUCK = { status: "dead", dismissedAt: null } as const;
 
 /** Do mais antigo ao mais novo. Só IDs e códigos: nada aqui diz quem é o cliente. */
 export const listDeadEvents = (prisma: PrismaClient) =>
   prisma.outboxEvent.findMany({
-    where: { status: "dead" },
+    where: STUCK,
     orderBy: { sequence: "asc" },
     select: {
       id: true,
@@ -25,7 +28,7 @@ export const listDeadEvents = (prisma: PrismaClient) =>
  */
 export async function retryDeadEvents(prisma: PrismaClient, ids: string[]): Promise<number> {
   const { count } = await prisma.outboxEvent.updateMany({
-    where: { id: { in: ids }, status: "dead" },
+    where: { id: { in: ids }, ...STUCK },
     data: { status: "pending", attempts: 0, availableAt: new Date() },
   });
   return count;

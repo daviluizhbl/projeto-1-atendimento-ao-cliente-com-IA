@@ -318,7 +318,7 @@ test("quem pediu para parar deixa de ser avisado", async ({ page }) => {
   await expect(button(page, "Parar de avisar")).toBeVisible();
 });
 
-test("envio que não saiu acende o aviso, e só some quando alguém decide", async ({ page }) => {
+test("envio que não chegou acende o aviso, e só some quando alguém decide", async ({ page }) => {
   const business = await createBookableBusiness();
   await withDatabase((prisma) =>
     prisma.outboxEvent.create({
@@ -333,12 +333,43 @@ test("envio que não saiu acende o aviso, e só some quando alguém decide", asy
     }),
   );
   await open(page, business.owner, "/painel");
-  await expect(page.getByText("1 envio não saiu.")).toBeVisible();
+  await expect(page.getByText("1 envio não chegou.")).toBeVisible();
   await page.getByRole("link", { name: "Ver", exact: true }).click();
-  await expect(page.getByRole("list", { name: "Envios que não saíram" })).toContainText(
+  await expect(page.getByRole("list", { name: "Envios que não chegaram" })).toContainText(
     "Oferta do horário que abriu",
   );
   await button(page, "Deixar para lá: Oferta do horário que abriu").click();
   await expect(page.getByText("Nenhum. Está tudo em dia.")).toBeVisible();
-  await expect(page.getByText("1 envio não saiu.")).toHaveCount(0);
+  await expect(page.getByText("1 envio não chegou.")).toHaveCount(0);
+});
+
+test("cancelamento que não chegou: diz de quem é, por quê, e dá para tentar de novo", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  const { tenantId } = business;
+  const startsAt = instantAt(DAY, 10 * 60, TIMEZONE);
+  await bookFor(business, { startsAt, customer: "João Batista", status: "cancelled" });
+  await withDatabase(async (prisma) => {
+    const { id: appointmentId } = await prisma.appointment.findFirstOrThrow({
+      where: { tenantId },
+    });
+    await prisma.outboxEvent.create({
+      data: {
+        ...{ tenantId, type: "appointment.changed", dedupeKey: randomUUID(), status: "dead" },
+        payload: { appointmentId, change: "cancelled" },
+        lastError: "meta_131026",
+      },
+    });
+  });
+  await open(page, business.owner, "/painel/configuracoes/situacao");
+  const stuck = page.getByRole("list", { name: "Envios que não chegaram" });
+  await expect(stuck).toContainText("Aviso de horário cancelado");
+  await expect(stuck).toContainText(/João Batista · horário de .*10:00/);
+  await expect(stuck).toContainText(
+    "Este número não tem WhatsApp. Confira o telefone no cadastro.",
+  );
+  await button(page, "Tentar de novo: Aviso de horário cancelado").click();
+  await expect(page.getByText(/^De volta à fila\./)).toBeVisible();
+  await expect(page.getByText("Nenhum. Está tudo em dia.")).toBeVisible();
 });

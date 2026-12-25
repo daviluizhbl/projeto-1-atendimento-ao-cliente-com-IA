@@ -28,8 +28,8 @@ async function Status() {
   return (
     <SettingsPage title="Situação">
       <Section
-        title="Envios que não saíram"
-        detail="O sistema tentou várias vezes e desistiu. Ao tentar de novo, ele confere antes se ainda faz sentido: lembrete de ontem não sai."
+        title="Envios que não chegaram"
+        detail="O sistema tentou várias vezes e desistiu, ou o WhatsApp avisou que não entregou. Ao tentar de novo, ele confere antes se ainda faz sentido: lembrete de ontem não sai, nem resposta de uma conversa que já seguiu."
       >
         <StuckEvents events={events} total={total} timezone={tenant.timezone} />
       </Section>

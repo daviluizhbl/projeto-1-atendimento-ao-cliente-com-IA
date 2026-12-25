@@ -91,7 +91,7 @@ async function Settings() {
             <LinkRow
               href="/painel/configuracoes/situacao"
               title="Situação"
-              detail="O que está ligado e os envios que não saíram"
+              detail="O que está ligado e os envios que não chegaram"
             />
           </LinkList>
         </Section>

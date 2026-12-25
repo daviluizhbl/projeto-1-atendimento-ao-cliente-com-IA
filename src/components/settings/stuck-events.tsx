@@ -16,7 +16,15 @@ interface StuckEvent {
   customer: { id: string; name: string | null } | null;
   conversationId: string | null;
   startsAt: Date | null;
+  change: "booked" | "rescheduled" | "cancelled" | null;
 }
+
+/** Quem não soube do cancelamento faz a viagem à toa: a lista precisa dizer qual aviso era. */
+const CHANGE_LABELS = {
+  booked: "Aviso de horário marcado",
+  rescheduled: "Aviso de horário remarcado",
+  cancelled: "Aviso de horário cancelado",
+};
 
 /** As chaves são as de `outbox/events.ts`. */
 const TYPE_LABELS: Record<string, string> = {
@@ -30,6 +38,16 @@ const TYPE_LABELS: Record<string, string> = {
   "conversation.received": "Resposta do robô",
   "message.queued": "Mensagem da conversa",
   "delivery.failed": "Registro de uma falha de entrega",
+};
+
+const labelOf = ({ type, change }: StuckEvent): string =>
+  change ? CHANGE_LABELS[change] : (TYPE_LABELS[type] ?? type);
+
+/** Só o que a equipe pode resolver. As chaves são as de `messaging/whatsapp/error-codes.ts`. */
+const REASONS: Record<string, string> = {
+  meta_131026: "Este número não tem WhatsApp. Confira o telefone no cadastro.",
+  meta_130403: "A pessoa bloqueou o WhatsApp do negócio.",
+  meta_131047: "Passaram mais de 24 horas da última mensagem do cliente.",
 };
 
 interface StuckEventsProps {
@@ -52,15 +70,11 @@ export function StuckEvents({ events, total, timezone }: StuckEventsProps) {
           retryLabel="Tentar todos de novo"
         />
       )}
-      <ul role="list" aria-label="Envios que não saíram" className="divide-y border-y">
+      <ul role="list" aria-label="Envios que não chegaram" className="divide-y border-y">
         {events.map((event) => (
           <li key={event.id} className="grid gap-2 py-3">
             <Description event={event} timezone={timezone} />
-            <StuckActions
-              ids={[event.id]}
-              about={TYPE_LABELS[event.type] ?? event.type}
-              retryLabel="Tentar de novo"
-            />
+            <StuckActions ids={[event.id]} about={labelOf(event)} retryLabel="Tentar de novo" />
           </li>
         ))}
       </ul>
@@ -74,10 +88,11 @@ export function StuckEvents({ events, total, timezone }: StuckEventsProps) {
 }
 
 function Description({ event, timezone }: { event: StuckEvent; timezone: string }) {
-  const { type, errorCode, createdAt, customer, conversationId, startsAt } = event;
+  const { errorCode, createdAt, customer, conversationId, startsAt } = event;
+  const reason = errorCode && REASONS[errorCode];
   return (
     <div>
-      <p className="font-semibold">{TYPE_LABELS[type] ?? type}</p>
+      <p className="font-semibold">{labelOf(event)}</p>
       <p className="wrap-anywhere">
         {customer && (
           <Link
@@ -92,6 +107,7 @@ function Description({ event, timezone }: { event: StuckEvent; timezone: string 
         {customer && startsAt && " · "}
         {startsAt && `horário de ${formatDayAndTime(startsAt, timezone)}`}
       </p>
+      {reason && <p>{reason}</p>}
       <p className="text-sm text-muted-foreground">
         Desde {formatDayAndTime(createdAt, timezone)}
         {errorCode && ` · código ${errorCode}`}

@@ -427,10 +427,12 @@ Completa a decisão 40. Se o preço mudou, nada é marcado, e o resumo volta com
 
 ### 62. O que a fila abandonou se resolve no painel
 
-Substitui essa parte da decisão 52. Em Configurações, Situação, dono e administração veem o que não saiu e para quem era, e tentam de novo ou deixam para lá. O comando continua, para quem cuida da instalação.
+Substitui essa parte da decisão 52. Em Configurações, Situação, dono e administração veem o que não chegou e para quem era, e tentam de novo ou deixam para lá. O comando continua, para quem cuida da instalação.
 
 **Por quê:** quem sente falta do lembrete é o negócio, não quem instalou o sistema.
-**Tentar de novo não manda coisa velha:** quem processa decide com os dados daquele momento.
+**O que a Meta aceitou e depois não entregou entra na mesma lista.** Quem não soube do cancelamento faz a viagem à toa do mesmo jeito.
+**Tentar de novo não manda coisa velha:** quem processa decide com os dados daquele momento. Resposta de conversa só sai se ninguém escreveu depois dela.
+**Custo aceito:** um cliente sem WhatsApp gera um item por aviso. A lista diz que o problema é o número, e corrigir o telefone no cadastro resolve os próximos.
 
 ### 63. Formulário manda só o que mudou
 

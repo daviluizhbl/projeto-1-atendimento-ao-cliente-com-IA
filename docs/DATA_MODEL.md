@@ -145,9 +145,9 @@ erDiagram
 
 | Tabela | Garante |
 | --- | --- |
-| `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento o marca como `processing` e empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura. Termina em `done` ou, depois da última tentativa, em `dead` |
+| `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento o marca como `processing` e empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura. Termina em `done` ou em `dead`: depois da última tentativa, quando insistir não adianta, ou se a Meta avisa mais tarde que não entregou |
 | `outbox_events.ordering_key` e `sequence` | Dos eventos com a mesma chave, só o primeiro inacabado é processado: as respostas de uma conversa saem na ordem |
-| `outbox_events.sent_at` | O provedor já aceitou a mensagem: uma nova tentativa não a manda de novo. O ID do evento é o da mensagem e a chave que volta no aviso de entrega |
+| `outbox_events.sent_at` | O provedor já aceitou a mensagem: uma nova tentativa não a manda de novo. Volta a ser nulo se ele avisar depois que não a entregou. O ID do evento é o da mensagem e a chave que volta no aviso de entrega |
 | `outbox_events.dismissed_at` | A equipe viu o evento abandonado e deixou para lá: ele sai do aviso do painel, e a linha fica |
 | `idempotency_keys` | Clique duplo ou retry devolve o que a primeira vez criou, em vez de repetir a ação. Guarda o hash do pedido e o ID criado, por 24 horas |
 | `messages.external_id` único | Webhook repetido é descartado |
