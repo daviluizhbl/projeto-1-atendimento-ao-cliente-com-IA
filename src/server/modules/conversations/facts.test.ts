@@ -57,6 +57,12 @@ describe("o que a frase cita", () => {
     expect(answered(findFacts(facts, said))).toEqual([parking.answer]);
   });
 
+  it("o que a equipe escreveu vem antes do que está no cadastro", () => {
+    const howToArrive = { keywords: ["endereco"], answer: "Fica no térreo da galeria." };
+    const known = factsOf({ ...business, address, paymentMethods }, [howToArrive]);
+    expect(answered(findFacts(known, "qual o endereço?"))).toEqual([howToArrive.answer, ADDRESS]);
+  });
+
   it("não confunde palavra parecida", () => {
     expect(findFacts(facts, "pixel, cartaozinho e enderecado")).toEqual([]);
   });

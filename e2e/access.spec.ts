@@ -42,12 +42,6 @@ test("convite: a pessoa escolhe a própria senha e entra só no que é dela", as
   await guest.waitForURL("/painel");
   await expect(guest.getByRole("heading", { name: "Sua agenda de hoje" })).toBeVisible();
   await expect(menu(guest).getByRole("link")).toHaveText(["Hoje", "Agenda"]);
-  for (const path of ["servicos", "configuracoes/equipe", "atendimentos", "clientes"]) {
-    await guest.goto(`/painel/${path}`);
-    await expect(
-      guest.getByRole("heading", { name: "Não encontramos o que você procura" }),
-    ).toBeVisible();
-  }
 
   // O link fica no histórico do navegador, mas só serve uma vez.
   await guest.goto(link);

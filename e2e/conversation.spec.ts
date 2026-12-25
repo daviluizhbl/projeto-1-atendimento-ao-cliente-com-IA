@@ -127,16 +127,19 @@ test.describe("com o worker no ar", () => {
     test.slow();
     const { owner, slug } = await createBookableBusiness();
     await signIn(page, owner);
-    await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
+    await expect(page).toHaveURL("/painel");
+    // Uma página que não se atualiza sozinha: quem percebe a novidade é o próprio aviso.
+    await page.goto("/painel/servicos");
+    await expect(page.getByRole("heading", { name: "Serviços" })).toBeVisible();
     const alert = page.getByText("1 conversa espera pela equipe.");
     await expect(alert).toHaveCount(0);
 
     // Nenhuma palavra-chave pega: quem percebe a queixa é a IA.
     const text = "O corte ficou horrível";
     await deliver(page.request, inboundWebhook(slug, { phone: newPhone(), text }));
-    // Ninguém tocou na página: ela pergunta ao servidor a cada 15 segundos.
+    // Ninguém tocou na página: o aviso pergunta ao servidor a cada 15 segundos.
     await expect(alert).toBeVisible({ timeout: 40_000 });
-    await expect(page).toHaveTitle(/^\(1\) Agenda de hoje/);
+    await expect(page).toHaveTitle(/^\(1\) Serviços/);
 
     await page.getByRole("link", { name: "Atender" }).click();
     await page.getByRole("list", { name: "Esperando a equipe" }).getByRole("link").click();

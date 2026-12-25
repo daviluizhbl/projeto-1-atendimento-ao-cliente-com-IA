@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { instantAt, localDate } from "@/lib/time";
-import { bookFor, createBookableBusiness, DAY, TIMEZONE } from "./fixtures";
+import { bookFor, createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures";
 import { signIn } from "./sign-in";
 
 // A equipe mexendo na agenda pela tela. As regras são provadas nos testes de integração.
@@ -87,6 +87,28 @@ test("a semana é de um profissional por vez, e o endereço guarda o que está n
   await expect(board(page).getByRole("button", { name: /Bia Prado/ })).toHaveCount(0);
 });
 
+test("voltar pelo navegador fecha o diálogo, e ele não reabre sozinho", async ({ page }) => {
+  const business = await createBookableBusiness();
+  await signIn(page, business.owner);
+  await expect(page).toHaveURL("/painel");
+  await page.getByRole("link", { name: "Agenda", exact: true }).click();
+  await page.waitForURL("/painel/agenda");
+  const open = page.getByRole("button", { name: "Marcar horário" });
+  await open.click();
+  await expect(dialog(page, "Marcar horário")).toBeVisible();
+
+  await page.goBack();
+  await page.waitForURL("/painel");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  await page.goForward();
+  await expect(board(page)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await open.click();
+  await expect(dialog(page, "Marcar horário")).toBeVisible();
+});
+
 test("horário ocupado: diz que não dá, sugere os vizinhos, e um toque resolve", async ({
   page,
 }) => {
@@ -167,5 +189,47 @@ test("o que o cliente marca pelo link aparece na agenda aberta, sem recarregar",
   // A tela se atualiza a cada 30 segundos.
   await expect(board(page).getByRole("button", { name: /Fábio/ })).toBeVisible({
     timeout: 45_000,
+  });
+});
+
+test.describe("com o aparelho em outro fuso", () => {
+  test.use({ timezoneId: "Asia/Tokyo" });
+
+  test("a hora na tela e a que fica gravada continuam as do negócio", async ({ page }) => {
+    const business = await createBookableBusiness();
+    await bookFor(business, { startsAt: at(10), customer: "Gil" });
+    await openAgenda(page, business.owner);
+    await expect(board(page).getByRole("button", { name: /^10:00 às 10:30, Gil/ })).toBeVisible();
+
+    await page.getByRole("button", { name: "Marcar horário" }).click();
+    const booking = dialog(page, "Marcar horário");
+    await expect(booking.getByLabel("Dia", { exact: true })).toHaveValue(DAY);
+    await booking.getByLabel("Nome do cliente").fill("Hugo");
+    await booking.getByLabel("Hora", { exact: true }).fill("14:00");
+    await booking.getByRole("button", { name: "Marcar horário" }).click();
+    await expect(page.getByText(/^Horário marcado para .*, às 14:00\.$/)).toBeVisible();
+
+    await page.getByRole("button", { name: "Bloquear" }).click();
+    const blocking = dialog(page, "Bloquear horário");
+    await blocking.getByLabel("Começa às").fill("16:00");
+    await blocking.getByLabel("Termina às").fill("17:00");
+    await blocking.getByRole("button", { name: "Bloquear horário" }).click();
+    await expect(blocking).toBeHidden();
+
+    const { tenantId } = business;
+    const saved = await withDatabase(async (prisma) => ({
+      booked: await prisma.appointment.findFirst({
+        where: { tenantId, customer: { name: "Hugo" } },
+        select: { startsAt: true },
+      }),
+      blocked: await prisma.timeBlock.findFirst({
+        where: { tenantId },
+        select: { startsAt: true, endsAt: true },
+      }),
+    }));
+    expect(saved).toEqual({
+      booked: { startsAt: at(14) },
+      blocked: { startsAt: at(16), endsAt: at(17) },
+    });
   });
 });

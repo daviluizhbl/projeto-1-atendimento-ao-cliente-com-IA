@@ -1,41 +1,40 @@
+import { readdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { DEMO_LOGINS } from "../prisma/seed";
-import { EMPTY_BUSINESS_LOGINS } from "./fixtures";
+import { EMPTY_BUSINESS_LOGINS, withDatabase } from "./fixtures";
 import { signIn } from "./sign-in";
 
 // O que vale para toda tela: diz que está carregando, abre, cabe no aparelho e não dá erro.
 
-const SETTINGS = [
-  "negocio",
-  "funcionamento",
-  "regras",
-  "mensagens",
-  "robo",
-  "respostas",
-  "equipe",
-  "situacao",
-];
-const PANEL = [
-  "/painel",
-  "/painel/agenda",
-  "/painel/agenda?visao=semana",
-  "/painel/atendimentos",
-  "/painel/atendimentos?situacao=encerradas",
-  "/painel/clientes",
-  "/painel/servicos",
-  "/painel/servicos/novo",
-  "/painel/profissionais",
-  "/painel/profissionais/novo",
-  "/painel/configuracoes",
-  ...SETTINGS.map((section) => `/painel/configuracoes/${section}`),
-];
-const OPEN = [
-  "/agendar/barbearia-do-largo",
-  "/agendar/barbearia-do-largo/horarios",
-  "/esqueci-a-senha",
-  "/redefinir-senha",
-  "/convite",
-];
+const SLUG = "barbearia-do-largo";
+const NOT_FOUND = "Não encontramos o que você procura";
+
+/** Lidas do disco: uma página nova entra nestes testes sem ninguém se lembrar dela. */
+const ROUTES = readdirSync("src/app", { recursive: true, encoding: "utf8" })
+  .filter((file) => /(^|\/)page\.tsx$/.test(file))
+  .map((file) => `/${file.replace(/\/?page\.tsx$/, "")}`)
+  .sort();
+const PANEL = ROUTES.filter((route) => route.startsWith("/painel"));
+const OUTSIDE = ROUTES.filter((route) => !route.startsWith("/painel"));
+/** As demais são só de dono e administração. */
+const FOR_THE_WHOLE_TEAM = ["/painel", "/painel/agenda"];
+
+/** Os endereços, com um cadastro de verdade no lugar de cada trecho variável. */
+async function fillIn(routes: string[]): Promise<string[]> {
+  const ids = await withDatabase(async (prisma): Promise<Record<string, { id: string }>> => {
+    const where = { tenant: { slug: SLUG } };
+    return {
+      "/painel/servicos/[id]": await prisma.service.findFirstOrThrow({ where }),
+      "/painel/profissionais/[id]": await prisma.professional.findFirstOrThrow({ where }),
+      "/painel/clientes/[id]": await prisma.customer.findFirstOrThrow({ where }),
+    };
+  });
+  return routes.map((route) => {
+    const path = route.replace("[slug]", SLUG).replace("[id]", ids[route]?.id ?? "[id]");
+    if (path.includes("[")) throw new Error(`Diga aqui que cadastro abrir em ${route}.`);
+    return path;
+  });
+}
 
 /** Guarda o que o navegador reclamou desde a última conferência. */
 function watchErrors(page: Page): () => string[] {
@@ -47,8 +46,10 @@ function watchErrors(page: Page): () => string[] {
 
 async function expectToFit(page: Page, path: string): Promise<void> {
   await page.goto(path);
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toBeVisible();
   await expect(page.getByText(/^Carregando/)).toHaveCount(0);
+  await expect.soft(title, path).not.toHaveText(/^Não (encontramos|foi possível)/);
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
@@ -62,7 +63,8 @@ test("todas as páginas do painel abrem, cabem na tela e avisam que estão carre
   const takeErrors = watchErrors(page);
   await signIn(page, DEMO_LOGINS.owner);
   await expect(page).toHaveURL("/painel");
-  for (const path of PANEL) {
+  const others = ["/painel/agenda?visao=semana", "/painel/atendimentos?situacao=encerradas"];
+  for (const path of [...(await fillIn(PANEL)), ...others]) {
     await expectToFit(page, path);
     expect.soft(takeErrors(), `${path} deu erro no navegador`).toEqual([]);
     // O servidor manda o esqueleto antes dos dados: quem tem internet lenta não vê tela branca.
@@ -73,9 +75,21 @@ test("todas as páginas do painel abrem, cabem na tela e avisam que estão carre
 
 test("as páginas de fora do painel também", async ({ page }) => {
   const takeErrors = watchErrors(page);
-  for (const path of OPEN) {
+  for (const path of await fillIn(OUTSIDE)) {
     await expectToFit(page, path);
     expect.soft(takeErrors(), `${path} deu erro no navegador`).toEqual([]);
+  }
+});
+
+test("para quem só atende, página de administração não existe", async ({ page }) => {
+  test.slow();
+  await signIn(page, DEMO_LOGINS.staff);
+  await expect(page).toHaveURL("/painel");
+  const forAdmins = PANEL.filter((route) => !FOR_THE_WHOLE_TEAM.includes(route));
+  expect(forAdmins.length).toBeGreaterThan(10);
+  for (const path of await fillIn(forAdmins)) {
+    await page.goto(path);
+    await expect.soft(page.getByRole("heading", { level: 1 }), path).toHaveText(NOT_FOUND);
   }
 });
 

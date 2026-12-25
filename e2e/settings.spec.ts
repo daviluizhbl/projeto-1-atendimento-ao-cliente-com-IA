@@ -108,6 +108,51 @@ test("fechar um dia mostra quem estava marcado e tira o dia da página pública"
   await expect(days.nth(3)).toBeEnabled();
 });
 
+test("toda mudança que deixa alguém de fora diz quem ficou, na própria tela", async ({ page }) => {
+  test.slow();
+  const business = await createBookableBusiness();
+  const { serviceId, professionalIds } = business;
+  await bookFor(business, { startsAt: instantAt(DAY, 540, TIMEZONE), customer: "Duda" });
+  await open(page, business.owner, "/painel");
+  const weekday = new Intl.DateTimeFormat("pt-BR", { weekday: "long", timeZone: "UTC" });
+  const removeDay = (noun: string) => () =>
+    page
+      .getByRole("button", {
+        name: new RegExp(`^Tirar: ${weekday.format(new Date(DAY))}, ${noun}`, "i"),
+      })
+      .click();
+  const takeOutOfUse = () => page.getByLabel("Em uso").uncheck();
+
+  const professional = `/painel/profissionais/${professionalIds[0]}`;
+  const changes = [
+    [professional, removeDay("turno"), "Salvar horário", "fora do novo expediente"],
+    [
+      "/painel/configuracoes/funcionamento",
+      removeDay("horário"),
+      "Salvar funcionamento",
+      "fora do novo funcionamento",
+    ],
+    [
+      "/painel/configuracoes/negocio",
+      () => page.getByLabel("Fuso horário").selectOption("America/Rio_Branco"),
+      "Salvar dados",
+      "Com o fuso novo",
+    ],
+    [`/painel/servicos/${serviceId}`, takeOutOfUse, "Salvar serviço", "deste serviço"],
+    [professional, takeOutOfUse, "Salvar dados", "com esta pessoa"],
+  ] as const;
+  for (const [path, change, save, reason] of changes) {
+    await page.goto(path);
+    const affected = page.getByRole("list", { name: "Horários atingidos" });
+    await expect(button(page, save)).toBeVisible();
+    await expect(affected).toHaveCount(0);
+    await change();
+    await button(page, save).click();
+    await expect(page.getByText(reason)).toBeVisible();
+    await expect(affected).toContainText("Duda");
+  }
+});
+
 test("link novo: o antigo continua levando à página, inclusive a dos horários", async ({
   page,
 }) => {

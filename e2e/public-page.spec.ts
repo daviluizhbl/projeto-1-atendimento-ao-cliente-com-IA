@@ -146,6 +146,33 @@ test("a resposta se perdeu no caminho: tentar de novo não marca duas vezes", as
   expect(booked).toBe(1);
 });
 
+test("a visita venceu antes do botão: confirma o celular de novo e não perde o que escolheu", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await openPage(page, business);
+  await reachSummary(page, "14:00");
+  await page.getByLabel("Seu nome").fill("Eva");
+
+  const { tenantId } = business;
+  await withDatabase((prisma) =>
+    prisma.phoneVerification.updateMany({
+      where: { tenantId },
+      data: { sessionExpiresAt: new Date() },
+    }),
+  );
+  const confirm = page.getByRole("button", { name: "Marcar horário" });
+  await confirm.click();
+  await expect(question(page, "Confirme seu celular")).toBeVisible();
+  await expect(page.getByText("Confirme de novo para marcar.")).toBeVisible();
+  await expect(line(page, "Dia e hora")).toHaveText(/, às 14:00$/);
+
+  await confirmPhone(page);
+  await expect(page.getByLabel("Seu nome")).toHaveValue("Eva");
+  await confirm.click();
+  await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeVisible();
+});
+
 test("o preço mudou no meio do caminho: nada é marcado sem a pessoa ver o novo", async ({
   page,
 }) => {
@@ -222,4 +249,26 @@ test("link que não existe explica o que fazer, sem apontar para o painel", asyn
     page.getByRole("heading", { name: "Não encontramos este estabelecimento" }),
   ).toBeVisible();
   await expect(page.getByRole("link")).toHaveCount(0);
+});
+
+test.describe("com o aparelho em outro fuso", () => {
+  test.use({ timezoneId: "Asia/Tokyo" });
+
+  test("a hora escolhida é a do negócio, na tela e no que fica marcado", async ({ page }) => {
+    const business = await createBookableBusiness();
+    await openPage(page, business);
+    await dayButton(page).click();
+    await expect(page.getByRole("group", { name: "Manhã" })).toContainText(/^Manhã09:00/);
+    await reachSummary(page, "10:00");
+    await expect(line(page, "Dia e hora")).toHaveText(/, às 10:00$/);
+    await page.getByLabel("Seu nome").fill("Ivo");
+    await page.getByRole("button", { name: "Marcar horário" }).click();
+    await expect(page.getByRole("heading", { name: "Horário marcado" })).toBeVisible();
+
+    const { tenantId } = business;
+    const booked = await withDatabase((prisma) =>
+      prisma.appointment.findFirst({ where: { tenantId }, select: { startsAt: true } }),
+    );
+    expect(booked).toEqual({ startsAt: at(10) });
+  });
 });

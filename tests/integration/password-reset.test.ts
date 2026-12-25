@@ -12,6 +12,7 @@ import type { OutboundEmail } from "@/server/modules/email/provider";
 import { getEnv } from "@/server/platform/config/env";
 import { adminDb, createBusiness, createMember, PASSWORD } from "../support/fixtures";
 import { attemptLogin, call, sessionCookieFor, uniqueIp } from "../support/http";
+import { untilBlocking } from "../support/locks";
 
 const NEW_PASSWORD = "outra-senha-bem-longa";
 const sent: OutboundEmail[] = [];
@@ -66,8 +67,14 @@ describe("senha esquecida", () => {
   it("o link vale uma vez, mesmo com dois cliques juntos", async () => {
     await sendResetLink(email);
     const token = lastToken();
-    const answers = await Promise.all([confirmWith(token), confirmWith(token, "terceira-senha")]);
-    expect(answers.map(({ status }) => status).sort()).toEqual([204, 410]);
+    // Os dois já viram o pedido em aberto quando o primeiro grava.
+    const { clicks } = await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+      const clicks = Promise.all([confirmWith(token), confirmWith(token, "terceira-senha")]);
+      await untilBlocking(tx, 2);
+      return { clicks };
+    });
+    expect((await clicks).map(({ status }) => status).sort()).toEqual([204, 410]);
     expect((await confirmWith(token)).body.error.code).toBe("invalid_reset");
   });
 

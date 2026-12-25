@@ -55,6 +55,28 @@ const bookAt = (clock: string, extra: object = {}) =>
 const auditOf = (entityId: string) =>
   adminDb.auditLog.findMany({ where: { entityId }, orderBy: { id: "asc" } });
 
+/** De quem são as agendas em que a lista de espera foi avisada para procurar. */
+const releasedAgendas = async () => {
+  const events = await storedEvents(business.tenantId, "agenda.released");
+  return events.map(({ payload }) => (payload as { professionalId: string }).professionalId);
+};
+
+/** Faz a mudança chegar no meio de um agendamento com a Rita, que ainda não terminou. */
+async function whileSomeoneBooks(change: () => ReturnType<typeof call>) {
+  const { professional } = business;
+  const { answer } = await adminDb.$transaction(async (db) => {
+    await db.$executeRaw`SELECT app.lock_agenda(${professional.id}::uuid)`;
+    const answer = change();
+    await untilQueuedFor(professional.id);
+    await db.appointment.create({
+      data: appointmentData(business, { startsAt: at("16:00", DAY) }),
+    });
+    // Embrulhada, para a transação não esperar por quem espera por ela.
+    return { answer };
+  });
+  return answer;
+}
+
 describe("serviços", () => {
   it("cria com quem executa, e já dá para marcar", async () => {
     const { status, body } = await call(addService, "POST", { cookie, body: serviceBody() });
@@ -160,29 +182,18 @@ describe("serviços", () => {
       params: { id: business.service.id },
       body: serviceBody({ name: "Corte", professionalIds: team() }),
     });
-    const released = await storedEvents(business.tenantId, "agenda.released");
-    expect(
-      released.map(({ payload }) => (payload as { professionalId: string }).professionalId).sort(),
-    ).toEqual(team().sort());
+    expect((await releasedAgendas()).sort()).toEqual(team().sort());
   });
 
   it("quem já estava marcando termina antes, e aparece na lista", async () => {
-    const { service, professional } = business;
-    const saving = await adminDb.$transaction(async (db) => {
-      await db.$executeRaw`SELECT app.lock_agenda(${professional.id}::uuid)`;
-      const answer = call(saveService, "PUT", {
+    const { body } = await whileSomeoneBooks(() =>
+      call(saveService, "PUT", {
         cookie,
-        params: { id: service.id },
+        params: { id: business.service.id },
         body: serviceBody({ name: "Corte", professionalIds: [team()[1]] }),
-      });
-      await untilQueuedFor(professional.id);
-      const startsAt = at("16:00", DAY);
-      await db.appointment.create({ data: appointmentData(business, { startsAt }) });
-      // Embrulhada, para a transação não esperar por quem espera por ela.
-      return { answer };
-    });
-    const { body } = await saving.answer;
-    expect(body.affected).toMatchObject([{ professionalId: professional.id }]);
+      }),
+    );
+    expect(body.affected).toMatchObject([{ professionalId: business.professional.id }]);
   });
 
   it("quem marca enquanto o serviço muda é atendido com o que vale depois", async () => {
@@ -198,9 +209,35 @@ describe("serviços", () => {
     });
     expect((await booking.answer).status).toBe(404);
   });
+
+  it("quem passa a executar durante a espera não é escolhido: a agenda dele não está travada", async () => {
+    const { tenantId, service, professional } = business;
+    const link = { tenantId, serviceId: service.id, professionalId: team()[1] ?? "" };
+    await adminDb.professionalService.deleteMany({ where: link });
+    const booking = await adminDb.$transaction(async (db) => {
+      await db.$executeRaw`SELECT app.lock_agenda(${professional.id}::uuid)`;
+      const answer = bookAt("10:00");
+      await untilQueuedFor(professional.id);
+      await db.professionalService.create({ data: link });
+      await db.appointment.create({
+        data: appointmentData(business, { startsAt: at("10:00", DAY) }),
+      });
+      return { answer };
+    });
+    const { status, body } = await booking.answer;
+    expect({ status, code: body.error.code }).toEqual({ status: 409, code: "slot_unavailable" });
+    expect((await bookAt("10:00")).body.appointment.professional.id).toBe(link.professionalId);
+  });
 });
 
 describe("profissionais", () => {
+  const saveRita = (extra: object = {}) =>
+    call(saveProfessional, "PUT", {
+      cookie,
+      params: { id: business.professional.id },
+      body: { name: "Rita", active: true, serviceIds: [business.service.id], ...extra },
+    });
+
   it("quem entra já atende no horário do negócio", async () => {
     const { status, body } = await call(addProfessional, "POST", {
       cookie,
@@ -220,26 +257,31 @@ describe("profissionais", () => {
 
   it("deixar de fazer um serviço mostra o que ficou marcado", async () => {
     const { appointment } = (await bookAt("10:00", { professionalId: team()[0] })).body;
-    const save = (extra: object) =>
-      call(saveProfessional, "PUT", {
-        cookie,
-        params: { id: business.professional.id },
-        body: { name: "Rita", active: true, serviceIds: [business.service.id], ...extra },
-      });
-    expect((await save({ name: "Rita Dias" })).body).toMatchObject({
+    expect((await saveRita({ name: "Rita Dias" })).body).toMatchObject({
       professional: { name: "Rita Dias" },
       affected: [],
     });
-    expect((await save({ serviceIds: [] })).body.affected).toMatchObject([{ id: appointment.id }]);
+    const { affected } = (await saveRita({ serviceIds: [] })).body;
+    expect(affected).toMatchObject([{ id: appointment.id }]);
+  });
+
+  it("quem já estava marcando com ele termina antes, e aparece na lista", async () => {
+    const { body } = await whileSomeoneBooks(() => saveRita({ active: false }));
+    expect(body.affected).toMatchObject([{ professionalId: business.professional.id }]);
+  });
+
+  it("gente nova ou voltando avisa a lista de espera", async () => {
+    const newcomer = { name: "Bia", active: true, serviceIds: [business.service.id] };
+    const { body } = await call(addProfessional, "POST", { cookie, body: newcomer });
+    expect(await releasedAgendas()).toEqual([body.professional.id]);
+    await saveRita();
+    expect(await releasedAgendas()).toHaveLength(2);
+    expect(await releasedAgendas()).toContain(business.professional.id);
   });
 
   it("quem sai da equipe não recebe mais horário, e a agenda dele aparece", async () => {
     const { appointment } = (await bookAt("10:00", { professionalId: team()[0] })).body;
-    const { body } = await call(saveProfessional, "PUT", {
-      cookie,
-      params: { id: business.professional.id },
-      body: { name: "Rita", active: false, serviceIds: [business.service.id] },
-    });
+    const { body } = await saveRita({ active: false });
     expect(body.affected).toMatchObject([{ id: appointment.id }]);
     expect((await bookAt("11:00", { professionalId: team()[0] })).status).toBe(404);
     expect((await bookAt("11:00")).body.appointment.professional.id).toBe(team()[1]);

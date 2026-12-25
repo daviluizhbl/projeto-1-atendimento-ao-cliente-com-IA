@@ -21,6 +21,7 @@ import {
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { attemptLogin, call, sessionCookieFor, uniqueIp } from "../support/http";
+import { untilBlocking } from "../support/locks";
 
 let business: OpenBusinessFixture;
 let owner: Awaited<ReturnType<typeof createMember>>;
@@ -215,6 +216,14 @@ describe("convite", () => {
     expect(sent).toEqual([]);
   });
 
+  it("conta bloqueada pela plataforma não entra em equipe nenhuma", async () => {
+    const { user } = await createMember((await createOpenBusiness()).tenantId);
+    await inviteTo(user.email);
+    await adminDb.user.update({ where: { id: user.id }, data: { disabledAt: new Date() } });
+    expect((await acceptWith(lastToken())).body.error.code).toBe("access_disabled");
+    expect(await listTeam(business.tenantId)).toHaveLength(1);
+  });
+
   it("se o profissional ganhou outro login no meio-tempo, a pessoa entra sem ele", async () => {
     await inviteTo(newEmail(), { professionalId: business.professional.id });
     await createMember(business.tenantId, {
@@ -301,31 +310,36 @@ describe("equipe", () => {
     expect((await change(id, { role: "owner", professionalId })).status).toBe(200);
   });
 
-  it("dois donos que se rebaixam ao mesmo tempo: sempre sobra um", async () => {
+  /** Os dois pedidos já foram aceitos na porta quando o primeiro deles grava. */
+  async function demoteEachOther() {
     const other = await createMember(business.tenantId);
     const session = await sessionCookieFor(other.user.email);
-    const answers = await Promise.all([
-      change(other.membership.id, { role: "staff" }),
-      change(owner.membership.id, { role: "staff" }, session),
-    ]);
-    // Quem perdeu a corrida ou já não é dono, ou seria o último.
-    expect(answers.filter(({ status }) => status === 200)).toHaveLength(1);
+    const { race } = await adminDb.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SELECT 1 FROM memberships WHERE tenant_id = ${business.tenantId}::uuid FOR UPDATE`;
+      const race = Promise.all([
+        change(other.membership.id, { role: "staff" }),
+        change(owner.membership.id, { role: "staff" }, session),
+      ]);
+      await untilBlocking(tx, 2);
+      return { race };
+    });
+    return race;
+  }
+
+  it("dois donos que se rebaixam ao mesmo tempo: sempre sobra um", async () => {
+    const answers = await demoteEachOther();
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(answers.map(({ body }) => body.error?.code)).toContain("last_owner");
     const owners = { tenantId: business.tenantId, role: "owner" as const, disabledAt: null };
     expect(await adminDb.membership.count({ where: owners })).toBe(1);
   });
 
-  it("dono com a conta bloqueada pela plataforma não conta como dono ativo", async () => {
-    const blocked = await createMember(business.tenantId);
-    const other = await createMember(business.tenantId);
-    await adminDb.user.update({
-      where: { id: blocked.user.id },
-      data: { disabledAt: new Date() },
-    });
-    const session = await sessionCookieFor(other.user.email);
-    expect((await change(owner.membership.id, { role: "staff" }, session)).status).toBe(200);
-    // Agora só resta `other` de pé: ninguém mais consegue tirá-lo.
-    const admin = await signIn(business.tenantId, { role: "admin" });
-    expect((await change(other.membership.id, { role: "staff" }, admin)).status).toBe(403);
+  it("dono com a conta bloqueada pela plataforma não conta como o que sobrou", async () => {
+    const { user } = await createMember(business.tenantId);
+    await adminDb.user.update({ where: { id: user.id }, data: { disabledAt: new Date() } });
+    const answers = await demoteEachOther();
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
   });
 
   it("administrador não mexe em dono nem promove ninguém a dono", async () => {

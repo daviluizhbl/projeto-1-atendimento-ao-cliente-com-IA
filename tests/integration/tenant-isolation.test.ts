@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, it } from "vitest";
 import { withSystem, withTenant } from "@/server/platform/db";
 import { getPrisma } from "@/server/platform/db/client";
@@ -257,5 +258,78 @@ describe("acesso fora do combinado", () => {
       withSystem((db) => db.$queryRaw`UPDATE outbox_events SET status = 'done'`),
       PG.permissionDenied,
     );
+  });
+});
+
+describe("quem entra na equipe e quem troca a senha, do lado do banco", () => {
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const newEmail = () => `porta-${randomUUID()}@exemplo.test`;
+  const inviteTo = (email: string) =>
+    adminDb.memberInvite.create({
+      data: {
+        ...{ tenantId: mine.tenantId, email, role: "staff", expiresAt: tomorrow },
+        professionalId: mine.professional.id,
+      },
+    });
+
+  it("conta só nasce com um convite em aberto para aquele e-mail", async () => {
+    const email = newEmail();
+    const create = () =>
+      withSystem((db) =>
+        db.user.create({ data: { email, name: "Nova", passwordHash: "x" }, select: { id: true } }),
+      );
+    await expectDatabaseError(create(), PG.permissionDenied);
+    const { id } = await inviteTo(email);
+    await adminDb.memberInvite.update({ where: { id }, data: { revokedAt: new Date() } });
+    await expectDatabaseError(create(), PG.permissionDenied);
+    await adminDb.memberInvite.update({ where: { id }, data: { revokedAt: null } });
+    expect((await create()).id).toEqual(expect.any(String));
+  });
+
+  it("vínculo só nasce com o que o convite deu", async () => {
+    const { id: userId, email } = await adminDb.user.create({
+      data: { email: newEmail(), name: "Convidada", passwordHash: "x" },
+    });
+    await inviteTo(email);
+    const { id: colleague } = await adminDb.professional.create({
+      data: { tenantId: mine.tenantId, name: "Colega" },
+    });
+    const invited = {
+      ...{ userId, tenantId: mine.tenantId, role: "staff" as const },
+      ...{ professionalId: null, canViewAllSchedules: false },
+    };
+    const join = (extra: object = {}) =>
+      withSystem((db) =>
+        db.membership.create({ data: { ...invited, ...extra }, select: { id: true } }),
+      );
+    for (const extra of [
+      { role: "owner" },
+      { canViewAllSchedules: true },
+      { professionalId: colleague },
+      { tenantId: other.tenantId },
+    ]) {
+      await expectDatabaseError(join(extra), PG.permissionDenied);
+    }
+    expect((await join()).id).toEqual(expect.any(String));
+  });
+
+  it("senha só muda com um pedido em aberto da própria pessoa", async () => {
+    const [asked, silent] = [
+      await createMember(mine.tenantId),
+      await createMember(mine.tenantId),
+    ].map(({ user }) => user.id);
+    const { id } = await adminDb.passwordReset.create({
+      data: { userId: asked ?? "", tokenHash: randomUUID(), expiresAt: tomorrow },
+    });
+    const change = async (userId?: string) =>
+      (
+        await withSystem((db) =>
+          db.user.updateMany({ where: { id: userId ?? "" }, data: { passwordHash: "trocada" } }),
+        )
+      ).count;
+    expect(await change(silent)).toBe(0);
+    expect(await change(asked)).toBe(1);
+    await adminDb.passwordReset.update({ where: { id }, data: { usedAt: new Date() } });
+    expect(await change(asked)).toBe(0);
   });
 });

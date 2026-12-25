@@ -103,12 +103,12 @@ describe("como o atendimento terminou", () => {
   });
 
   it.each([
-    ["antes de começar", "10:00"],
-    ["depois do fim previsto", "10:45"],
-    ["no futuro", "10:25"],
-  ])("recusa fim %s", async (_, clock) => {
+    ["antes de começar", "10:00", "10:20"],
+    ["no futuro", "10:25", "10:20"],
+    ["depois do previsto", "10:45", "11:00"],
+  ])("recusa fim %s", async (_, end, now) => {
     const { id } = await place({ startsAt: at("10:00") });
-    const attempt = completeAppointment({ ...change(id), endedAt: at(clock) }, at("10:20"));
+    const attempt = completeAppointment({ ...change(id), endedAt: at(end) }, at(now));
     await expect(attempt).rejects.toMatchObject({
       fields: { endedAt: [expect.any(String)] },
     });
