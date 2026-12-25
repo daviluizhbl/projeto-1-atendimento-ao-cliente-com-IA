@@ -3,8 +3,9 @@ import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { NotFoundError, ValidationError } from "@/server/platform/errors";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
-import { AFFECTED, type AffectedAppointment } from "./affected";
+import { listAffected } from "./affected";
 import { lockAgendas, occupying } from "./agenda-data";
+import type { AgendaItem } from "./agenda-item";
 import { publishRelease } from "./release";
 
 export interface TimeBlock {
@@ -34,7 +35,7 @@ export function createTimeBlock(
   { tenantId, actor, ...block }: NewTimeBlock,
   key: RequestKey,
   now = new Date(),
-): Promise<{ block: TimeBlock; affected: AffectedAppointment[] }> {
+): Promise<{ block: TimeBlock; affected: AgendaItem[] }> {
   return withTenant(tenantId, async (db) => {
     const id = await runOnce(db, { tenantId, ...key, request: block }, now, async () => {
       // Quase sempre é a data errada, e quem pediu acharia que a agenda está fechada.
@@ -138,16 +139,10 @@ const findAffected = (
   db: TenantDb,
   tenantId: string,
   { professionalId, startsAt, endsAt }: TimeBlock,
-): Promise<AffectedAppointment[]> =>
-  db.appointment.findMany({
-    where: {
-      tenantId,
-      ...(professionalId && { professionalId }),
-      status: { in: ["pending_confirmation", "confirmed"] },
-      ...occupying({ start: startsAt, end: endsAt }),
-    },
-    orderBy: { startsAt: "asc" },
-    select: AFFECTED,
+): Promise<AgendaItem[]> =>
+  listAffected(db, tenantId, {
+    ...(professionalId && { professionalId }),
+    ...occupying({ start: startsAt, end: endsAt }),
   });
 
 /** O motivo fica de fora da auditoria: é texto livre e pode citar alguém. */

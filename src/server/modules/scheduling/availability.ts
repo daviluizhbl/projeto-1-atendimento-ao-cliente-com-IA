@@ -92,7 +92,7 @@ const freeTime = (agenda: Agenda, dates: readonly string[]): Range[] =>
   );
 
 /** Funcionamento e turno ao mesmo tempo, menos as pausas. */
-function workingTime(agenda: Agenda, date: string): Range[] {
+export function workingTime(agenda: Agenda, date: string): Range[] {
   if (agenda.closedDates.has(date)) return [];
 
   const weekday = weekdayOf(date);

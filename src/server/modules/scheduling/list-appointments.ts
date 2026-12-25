@@ -1,17 +1,6 @@
-import type { AppointmentStatus } from "@/generated/prisma/enums";
 import type { InstantRange } from "@/lib/time";
 import { withTenant } from "@/server/platform/db";
-
-export interface AgendaItem {
-  id: string;
-  startsAt: Date;
-  endsAt: Date;
-  status: AppointmentStatus;
-  customerName: string | null;
-  serviceName: string;
-  professionalId: string;
-  professionalName: string;
-}
+import { AGENDA_ITEM, toAgendaItem, type AgendaItem } from "./agenda-item";
 
 /** Agendamentos que começam no período. Sem profissional, os de todos. */
 export async function listAppointments(
@@ -29,23 +18,8 @@ export async function listAppointments(
         ...(professionalId !== null && { professionalId }),
       },
       orderBy: [{ startsAt: "asc" }, { professional: { name: "asc" } }],
-      select: {
-        id: true,
-        startsAt: true,
-        endsAt: true,
-        status: true,
-        professionalId: true,
-        customer: { select: { name: true } },
-        service: { select: { name: true } },
-        professional: { select: { name: true } },
-      },
+      select: AGENDA_ITEM,
     }),
   );
-
-  return appointments.map(({ customer, service, professional, ...appointment }) => ({
-    ...appointment,
-    customerName: customer.name,
-    serviceName: service.name,
-    professionalName: professional.name,
-  }));
+  return appointments.map(toAgendaItem);
 }

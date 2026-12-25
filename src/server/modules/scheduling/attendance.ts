@@ -55,7 +55,7 @@ export function confirmAttendance(
 }
 
 /** A agenda antes da linha: gravar a situação dispara a trava dela, e a ordem não pode inverter. */
-async function lockWithAgenda(db: TenantDb, tenantId: string, id: string) {
+export async function lockWithAgenda(db: TenantDb, tenantId: string, id: string) {
   const { professionalId } = await findAppointment(db, tenantId, id);
   await lockAgendas(db, [professionalId]);
   return lockAppointment(db, tenantId, id);

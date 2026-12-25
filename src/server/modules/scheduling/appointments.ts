@@ -25,7 +25,7 @@ export interface AppointmentSummary {
   professional: { id: string; name: string };
 }
 
-const SUMMARY = {
+export const SUMMARY = {
   id: true,
   status: true,
   startsAt: true,

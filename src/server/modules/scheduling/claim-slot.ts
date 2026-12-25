@@ -60,10 +60,14 @@ export async function lockPlace(
   wish: SlotWish,
   also: readonly string[] = [],
 ): Promise<Place> {
+  const { professionalIds } = await findServiceOffer(db, tenantId, wish);
+  await lockAgendas(db, [...professionalIds, ...also]);
+  // De novo, com a agenda parada: alguém pode ter mudado o serviço, quem o executa ou uma
+  // política pelo painel enquanto a trava não vinha. Quem entrou agora não está travado.
   const business = await loadBusiness(db, tenantId);
   const offer = await findServiceOffer(db, tenantId, wish);
-  await lockAgendas(db, [...offer.professionalIds, ...also]);
-  return { business, ...offer };
+  const locked = offer.professionalIds.filter((id) => professionalIds.includes(id));
+  return { business, ...offer, professionalIds: locked };
 }
 
 /** Relê a agenda, agora parada, e escolhe quem atende. */
