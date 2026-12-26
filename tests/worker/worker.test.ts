@@ -389,6 +389,27 @@ describe("fila", () => {
   });
 });
 
+describe("sinal de que o worker está bem", () => {
+  it("bate a cada varredura, e para quando ela não consegue ler o outbox", async () => {
+    const onSweep = vi.fn();
+    vi.resetModules();
+    const dueEvents = await import("@/server/modules/outbox/due-events");
+    const { startWorker: startFresh } = await import("@/worker/start-worker");
+    const worker = startFresh({ ...FAST, onSweep });
+    try {
+      await vi.waitFor(() => expect(onSweep.mock.calls.length).toBeGreaterThan(2), TIMEOUT);
+
+      vi.spyOn(dueEvents, "findDueEvents").mockRejectedValue(new Error("banco fora"));
+      await sleep(200);
+      onSweep.mockClear();
+      await sleep(300);
+      expect(onSweep).not.toHaveBeenCalled();
+    } finally {
+      await worker.stop();
+    }
+  });
+});
+
 describe("Redis fora do ar", () => {
   /** Um Redis que o teste pode derrubar e levantar: repassa tudo para o de verdade. */
   class RedisProxy {

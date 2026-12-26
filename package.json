@@ -9,8 +9,8 @@
   },
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "build": "next build && tsx scripts/package-build.ts",
+    "start": "node --env-file-if-exists=.env .next/standalone/server.js",
     "worker": "tsx --env-file-if-exists=.env src/worker/main.ts",
     "check": "npm run lint && npm run format:check && npm run typecheck && npm test",
     "lint": "eslint . --max-warnings=0",
@@ -63,6 +63,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "axe-core": "4.14.1",
+    "esbuild": "0.28.2",
     "eslint": "10.17.0",
     "eslint-config-next": "16.5.3",
     "eslint-config-prettier": "10.2.0",
