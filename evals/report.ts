@@ -61,6 +61,14 @@ const METRICS = {
 export const countCritical = (results: readonly Result[]): number =>
   results.flatMap(({ critical }) => critical).length;
 
+/** Fora do schema mesmo tentando de novo: sem rascunho, quase nada do que é crítico se confere. */
+const unreadIn = ({ results }: Report): string[] =>
+  results.flatMap(({ id, interpretation }) => (interpretation === null ? [id] : []));
+
+/** Se a IA deu uma saída legível a todas as mensagens. Sem isso, o zero não aprova ninguém. */
+export const isConclusive = (report: Report): boolean =>
+  report.unanswered.length + unreadIn(report).length === 0;
+
 type Pair = { example: Example; result: Result };
 
 const pairsOf = (examples: readonly Example[], { results }: Report): Pair[] =>
@@ -96,9 +104,10 @@ export function toMarkdown(
 const nameOf = ({ provider, model, promptVersion }: Report): string =>
   [...new Set([provider, model]), `prompt ${promptVersion}`].join(", ");
 
-function aboutTheRun({ provider, results, usage, unanswered }: Report): string[] {
+function aboutTheRun(report: Report): string[] {
+  const { provider, results, usage, unanswered } = report;
   const about = [
-    `${results.length + unanswered.length} mensagens em português, inventadas e rotuladas à mão. Como ler: [evals/README.md](../README.md).`,
+    `${results.length + unanswered.length} mensagens em português, escritas e rotuladas pela IA que programou o projeto: nenhuma é de cliente. Como ler: [evals/README.md](../README.md).`,
   ];
   if (provider === "fake") {
     about.push(
@@ -108,6 +117,12 @@ function aboutTheRun({ provider, results, usage, unanswered }: Report): string[]
   if (unanswered.length > 0) {
     about.push(
       `> **Avaliação incompleta.** O provedor não respondeu a ${unanswered.length}: ${unanswered.join(", ")}. Não use este resultado para comparar.`,
+    );
+  }
+  const unread = unreadIn(report);
+  if (unread.length > 0) {
+    about.push(
+      `> **Erros críticos sem conferir.** A saída de ${unread.length} ficou fora do schema, e o rascunho delas não existe: ${unread.join(", ")}. O zero não vale para elas.`,
     );
   }
   if (usage) {
@@ -123,7 +138,8 @@ function aboutTheRun({ provider, results, usage, unanswered }: Report): string[]
 const table = (header: string[], rows: string[][]): string =>
   [header, header.map(() => "---"), ...rows].map((row) => `| ${row.join(" | ")} |`).join("\n");
 
-function summaryTable({ results }: Report, pairs: readonly Pair[]): string {
+function summaryTable(report: Report, pairs: readonly Pair[]): string {
+  const { results } = report;
   const readings = entityReadings(pairs);
   const { precision, coverage } = entityTallies(readings);
   const wrongWay = (shouldGo: boolean): string => {
@@ -132,7 +148,6 @@ function summaryTable({ results }: Report, pairs: readonly Pair[]): string {
       .map(({ example }) => example.id);
     return ids.length === 0 ? "0" : `${ids.length}: ${ids.join(", ")}`;
   };
-  const invalid = results.filter(({ interpretation }) => interpretation === null).length;
   return table(
     ["O quê", "Resultado"],
     [
@@ -141,7 +156,7 @@ function summaryTable({ results }: Report, pairs: readonly Pair[]): string {
       ["Entidades ditas que foram achadas (cobertura)", cell(coverage)],
       ["Precisava da equipe e ficou com o robô", wrongWay(true)],
       ["Foi para a equipe sem precisar", wrongWay(false)],
-      ["Saídas fora do schema, mesmo tentando de novo", String(invalid)],
+      ["Saídas fora do schema, mesmo tentando de novo", String(unreadIn(report).length)],
       ["**Erros críticos (meta: zero)**", `**${countCritical(results)}**`],
     ],
   );

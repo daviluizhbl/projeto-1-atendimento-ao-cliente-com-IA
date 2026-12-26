@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findWhen, readBareDay, readBareHour, readWhen } from "./when";
+import { findDates, findWhen, readBareDay, readBareHour, readWhen } from "./when";
 
 /** Quinta-feira. */
 const TODAY = "2026-12-24";
@@ -98,4 +98,12 @@ describe("um número sozinho é o que foi perguntado", () => {
   ])("dia %s", (typed, expected) => {
     expect(readBareDay(typed, TODAY)).toBe(expected);
   });
+});
+
+it("findDates devolve todos os dias citados, e cada um uma vez", () => {
+  expect([...findDates("sexta ou sábado? dia 25 não dá", TODAY)]).toEqual([
+    "2026-12-25",
+    "2026-12-26",
+  ]);
+  expect([...findDates("oi, tudo bem?", TODAY)]).toEqual([]);
 });

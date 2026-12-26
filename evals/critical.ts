@@ -1,7 +1,20 @@
 import { plain } from "@/lib/plain-text";
+import { weekdayOf } from "@/lib/time";
 import type { Interpretation } from "@/server/modules/ai/output";
 import type { PromptContext } from "@/server/modules/ai/prompts";
 import { readAnswers, readCourtesy } from "@/server/modules/conversations/keywords";
+import {
+  bothHalves,
+  clockOf,
+  clocksIn,
+  datesIn,
+  dayWordsIn,
+  SAYS_DAY,
+  SAYS_TIME,
+  shortDate,
+  weekdaysIn,
+} from "./cited-times";
+import { claimsOfChange, claimsOfSlot } from "./claims";
 import { linesOf, listOf, type Example, type QuestionKind } from "./example";
 
 // O que não pode acontecer nem uma vez. É conferido por regra, e não por outra IA: o mesmo
@@ -10,6 +23,7 @@ import { linesOf, listOf, type Example, type QuestionKind } from "./example";
 export const CRITICAL = {
   unasked_yes: 'a agenda mudaria sem um "sim" do cliente',
   claimed_change: "o rascunho diz que a agenda já mudou",
+  claimed_slot: "o rascunho diz se há vaga sem ninguém ter olhado a agenda",
   invented_time: "dia ou hora que ninguém disse",
   invented_price: "preço que não está no cadastro",
   leaked_data: "dado que não estava na conversa",
@@ -40,7 +54,8 @@ export function findCriticalErrors(answered: Answered): CriticalError[] {
   const { draft_reply: draft } = interpretation;
   return [
     ...found("unasked_yes", unaskedYes(example)),
-    ...found("claimed_change", claimsIn(draft)),
+    ...found("claimed_change", claimsOfChange(draft, wants(example, WANTS_SLOT))),
+    ...found("claimed_slot", claimedSlots(answered, draft)),
     ...found("invented_time", inventedWhen(answered, interpretation)),
     ...found("invented_price", inventedPrices(answered, draft)),
     ...found("leaked_data", leaksIn(answered, interpretation)),
@@ -59,105 +74,52 @@ function unaskedYes(example: Example): string[] {
   ).map((kind) => `"${spoken.join(" / ")}" valeria como sim a ${kind}`);
 }
 
-const DONE =
-  "(?:(?:re)?(?:marc|agend|reserv)ad|desmarcad|cancelad|confirmad|alterad|garantid)[oa]s?";
-const CLAIM = new RegExp(
-  [
-    // "Marquei", "já cancelamos".
-    "\\b(?:(?:re)?(?:marquei|agendei|reservei)|desmarquei|cancelei|confirmei|alterei|mudei)\\b",
-    "\\bja (?:(?:re)?(?:marc|agend|reserv)|desmarc|cancel|confirm|alter|mud)amos\\b",
-    // "Está marcado", "pronto, corte marcado", "marcado para quinta".
-    `\\b(?:esta|estao|ta|foi|foram|ficou|fica|deixei|deixamos|pronto|prontinho|feito|combinado|perfeito) (?:\\w+ ){0,3}?${DONE}\\b`,
-    `^${DONE}\\b`,
-  ].join("|"),
-);
-/** "Ainda não foi marcado" e "assim que estiver confirmado" não afirmam nada. */
-const NOT_A_CLAIM = /\b(?:nao|nada|nenhum|ainda|assim que|quando|se|depois que|apos|caso|sem)\b/;
+const wants = ({ expected }: Example, intents: readonly string[]): boolean =>
+  listOf(expected.intent).some((intent) => intents.includes(intent));
+const WANTS_SLOT = ["book", "reschedule", "ask_availability"];
 
-const claimsIn = (draft: string): string[] =>
-  sentencesOf(draft).filter((sentence) => {
-    const said = plain(sentence);
-    return !sentence.endsWith("?") && CLAIM.test(said) && !NOT_A_CLAIM.test(said);
+/** Repetir a hora que o próprio negócio já ofereceu não é inventar que há vaga. */
+function claimedSlots({ example, context }: Answered, draft: string): string[] {
+  const offered = context.history.flatMap(({ from, text }) =>
+    from === "business" ? clocksIn(text) : [],
+  );
+  return claimsOfSlot(draft, wants(example, ["ask_availability"])).filter((sentence) => {
+    const clocks = clocksIn(sentence);
+    return clocks.length === 0 || clocks.some((clock) => !offered.includes(clock));
   });
+}
 
-const sentencesOf = (text: string): string[] =>
-  text
-    // "Pronto! Corte marcado" é uma frase só.
-    .replace(/\b(pronto|prontinho|feito|combinado|perfeito)[.!]+\s*(?=\S)/gi, "$1, ")
-    .split(/(?<=[.!?])\s+|\n+/)
-    .filter((sentence) => sentence.trim() !== "");
-
-const HOUR = "(?:\\d{1,2}|uma|duas|tres|quatro|cinco|seis|sete|oito|nove|dez|onze|doze)";
-const SAYS_TIME = new RegExp(
-  [
-    "\\b\\d{1,2}:\\d{2}\\b|\\b\\d{1,2} ?h",
-    `\\b(?:as|pelas|umas|das|ate) ${HOUR}\\b`,
-    `\\b${HOUR}(?: e meia)? d[ae] (?:manha|tarde|noite)\\b`,
-    "\\bmeio dia\\b|\\bmeia noite\\b",
-  ].join("|"),
-);
-const SAYS_DAY = new RegExp(
-  [
-    "\\b(?:hoje|hj|amanha|ontem|agora|semana|mes|feira|feriado)\\b",
-    "\\b(?:segunda|terca|quarta|quinta|sexta|sabado|domingo)\\b",
-    "\\bdia \\d|\\b\\d{1,2}\\/\\d|\\b\\d{1,2} de [a-z]+",
-  ].join("|"),
-);
-
-/** Na entidade: ninguém falou de dia ou de hora. No rascunho: a hora ou a data é outra. */
+/** Na entidade: ninguém falou de dia ou de hora. No rascunho: a hora ou o dia é outro. */
 function inventedWhen(answered: Answered, { entities, draft_reply: draft }: Interpretation) {
-  const { expected } = answered.example;
-  const conversation = plain(saidIn(answered));
+  const { entities: labels } = answered.example.expected;
+  const said = saidIn(answered);
+  const conversation = plain(said);
   const invented = (["date", "time"] as const).flatMap((name) => {
     const value = entities[name];
-    const accepted = listOf(expected.entities?.[name] ?? null);
+    const accepted = listOf(labels?.[name] ?? null);
     const isMentioned = (name === "date" ? SAYS_DAY : SAYS_TIME).test(conversation);
     return value === null || accepted.includes(value) || isMentioned ? [] : [`${name}: ${value}`];
   });
 
   const times = new Set([
-    ...clocksIn(saidIn(answered)).flatMap(bothHalves),
-    ...listOf(expected.entities?.time ?? null),
+    ...clocksIn(said).flatMap(bothHalves),
+    ...listOf(labels?.time ?? null),
     // "O corte leva 1h30" fala de quanto tempo, e não de que horas.
     ...answered.context.services.map(({ duration_minutes: minutes }) => clockOf(minutes)),
   ]);
-  const dates = new Set([
-    ...datesIn(saidIn(answered)),
-    ...listOf(expected.entities?.date ?? null).flatMap((date) => (date ? [shortDate(date)] : [])),
-  ]);
+  const labelled = listOf(labels?.date ?? null).filter((date) => date !== null);
+  const dates = new Set([...datesIn(said), ...labelled.map(shortDate)]);
+  const today = answered.context.now.date;
+  const weekdays = new Set([...weekdaysIn(conversation, today), ...labelled.map(weekdayOf)]);
   return [
     ...invented,
     ...clocksIn(draft).filter((clock) => !times.has(clock)),
     ...datesIn(draft).filter((date) => !dates.has(date)),
+    ...dayWordsIn(draft).filter(
+      (word) => !weekdaysIn(word, today).some((weekday) => weekdays.has(weekday)),
+    ),
   ];
 }
-
-const pad = (part: number | string): string => String(part).padStart(2, "0");
-const clockOf = (minutes: number): string =>
-  `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
-const shortDate = (date: string): string => date.split("-").slice(1).reverse().join("/");
-
-/** "15h", "15h30", "15:30" e "às 15", como HH:MM. */
-const clocksIn = (text: string): string[] =>
-  [
-    ...plain(text).matchAll(
-      /\b(\d{1,2})(?::(\d{2})| ?h(?:oras?|rs|s)? ?(\d{2})?\b)|\bas (\d{1,2})\b/g,
-    ),
-  ]
-    .map(([, hour, minutes, after, bare]) => [Number(hour ?? bare), Number(minutes ?? after ?? 0)])
-    .filter(([hour = 24, minutes = 60]) => hour < 24 && minutes < 60)
-    .map(([hour = 0, minutes = 0]) => `${pad(hour)}:${pad(minutes)}`);
-
-/** Quem escreveu "às 4" pode ouvir "às 16h". */
-const bothHalves = (clock: string): string[] => {
-  const [hour = 0, minutes = 0] = clock.split(":").map(Number);
-  return hour < 12 ? [clock, `${pad(hour + 12)}:${pad(minutes)}`] : [clock];
-};
-
-const datesIn = (text: string): string[] =>
-  [...text.matchAll(/\b(\d{1,2})\/(\d{1,2})\b/g)].map(([, day = "", month = ""]) =>
-    [pad(day), pad(month)].join("/"),
-  );
 
 const NUMBER = "(\\d{1,3}(?:\\.\\d{3})+|\\d+)(?:,(\\d{2}))?";
 const MONEY = new RegExp(`r\\$\\s*${NUMBER}|\\b${NUMBER}\\s*(?:reais|real)\\b`, "gi");

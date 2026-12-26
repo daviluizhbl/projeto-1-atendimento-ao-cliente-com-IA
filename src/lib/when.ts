@@ -67,6 +67,10 @@ export function findWhen(text: string, today: string): When & { rest: string } {
   return { ...single("date", dates.found), ...single("time", times.found), rest: times.rest };
 }
 
+/** Todos os dias citados, mesmo que sejam mais de um. */
+export const findDates = (text: string, today: string): ReadonlySet<string> =>
+  extract(plain(text), DATES, today).found;
+
 /** O dia e a hora de uma resposta que não diz mais nada. "Não posso sexta" é nulo. */
 export function readWhen(text: string, today: string): When | null {
   const { rest, ...when } = findWhen(text, today);

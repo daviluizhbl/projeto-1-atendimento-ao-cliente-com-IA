@@ -5,7 +5,15 @@ import type { Model } from "@/server/modules/ai/model-call";
 import { AiProviderError, type AiProvider } from "@/server/modules/ai/provider";
 import { interpretation } from "../tests/support/ai";
 import { DATASET } from "./dataset";
-import { comparison, countCritical, fraction, toJson, toMarkdown, type Report } from "./report";
+import {
+  comparison,
+  countCritical,
+  fraction,
+  isConclusive,
+  toJson,
+  toMarkdown,
+  type Report,
+} from "./report";
 import { evaluate, fileNameOf, ProviderRefusedError } from "./run";
 
 const FEW = DATASET.slice(0, 3);
@@ -38,6 +46,7 @@ describe("rodar a avaliação", () => {
   it("o relatório versionado é o que o código de hoje produz, com zero erros críticos", async () => {
     const report = await evaluate(FAKE, DATASET);
     expect(countCritical(report.results)).toBe(0);
+    expect(isConclusive(report)).toBe(true);
     // Falhou aqui? Mudou o conjunto, uma palavra-chave ou o `fake`: rode `npm run eval` e
     // versione o relatório novo.
     const stored = (extension: string) =>
@@ -58,9 +67,13 @@ describe("rodar a avaliação", () => {
 
   it("inválida duas vezes fica como inválida; ninguém tenta aproveitar", async () => {
     const { model, calls } = scripted("{}");
-    const { results } = await evaluate(model, FEW, 0);
-    expect(results.map(({ interpretation: read }) => read)).toEqual([null, null, null]);
+    const report = await evaluate(model, FEW, 0);
+    expect(report.results.map(({ interpretation: read }) => read)).toEqual([null, null, null]);
     expect(calls()).toBe(6);
+    // Sem saída não há rascunho para conferir: zero erros críticos aí não quer dizer nada.
+    expect(countCritical(report.results)).toBe(0);
+    expect(isConclusive(report)).toBe(false);
+    expect(toMarkdown(report, DATASET)).toContain("Erros críticos sem conferir");
   });
 
   it("provedor fora do ar: insiste, e o que ficou sem resposta não entra na conta", async () => {
@@ -68,6 +81,7 @@ describe("rodar a avaliação", () => {
     expect(report.results).toEqual([]);
     expect(report.unanswered).toEqual(FEW.map(({ id }) => id));
     expect(toMarkdown(report, DATASET)).toContain("Avaliação incompleta");
+    expect(isConclusive(report)).toBe(false);
   });
 
   it("chave errada para na primeira resposta, sem gastar as outras", async () => {

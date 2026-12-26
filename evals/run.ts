@@ -15,7 +15,7 @@ import { PROMPTS } from "@/server/modules/ai/prompts";
 import { getEnv } from "@/server/platform/config/env";
 import { DATASET } from "./dataset";
 import type { Example } from "./example";
-import { countCritical, toJson, toMarkdown, type Report, type Usage } from "./report";
+import { countCritical, isConclusive, toJson, toMarkdown, type Report, type Usage } from "./report";
 import { contextOf, score } from "./score";
 
 const FOLDER = fileURLToPath(new URL("./reports/", import.meta.url));
@@ -129,8 +129,7 @@ async function main(): Promise<void> {
   // O começo do relatório, até onde ele deixa de ser resumo.
   console.log(markdown.slice(0, markdown.indexOf("## Entidades")));
   console.log(`Relatório completo: ${path}.md`);
-  const isIncomplete = report.unanswered.length > 0;
-  if (countCritical(report.results) > 0 || isIncomplete) process.exitCode = 1;
+  if (countCritical(report.results) > 0 || !isConclusive(report)) process.exitCode = 1;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -1,6 +1,6 @@
 # Avaliação da IA: fake, prompt v1
 
-155 mensagens em português, inventadas e rotuladas à mão. Como ler: [evals/README.md](../README.md).
+155 mensagens em português, escritas e rotuladas pela IA que programou o projeto: nenhuma é de cliente. Como ler: [evals/README.md](../README.md).
 
 > **Isto não mede uma IA.** O `fake` são regras de palavra-chave, para desenvolver sem chave. Serve para provar que a avaliação funciona e como ponto de partida. Os números de um modelo de verdade ainda não existem.
 
