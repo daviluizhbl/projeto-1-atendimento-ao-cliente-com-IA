@@ -29,5 +29,8 @@ const sql = prisma(
 const timestamp = new Date().toISOString().replace(/\D/g, "").slice(0, 14);
 const folder = `prisma/migrations/${timestamp}_${name}`;
 mkdirSync(folder);
-writeFileSync(`${folder}/migration.sql`, sql);
+// Tudo ou nada: sem a transação, o Prisma deixa no banco o que veio antes de um erro, e em produção
+// alguém teria que desfazer à mão. Tire as duas linhas só se um comando não aceitar transação,
+// como CREATE INDEX CONCURRENTLY.
+writeFileSync(`${folder}/migration.sql`, `BEGIN;\n\n${sql}\nCOMMIT;\n`);
 console.log(`Criada em ${folder}. Revise e aplique com npm run db:migrate.`);
