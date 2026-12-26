@@ -209,20 +209,24 @@ function AttackAlert() {
   const { send, isPending, problem } = useRequest();
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-x-2">
-        <Alert href="/esqueci-a-senha" action="Trocar a senha">
-          Tentaram entrar na sua conta de vários lugares diferentes.
-        </Alert>
-        <PendingButton
-          variant="ghost"
-          size="sm"
-          pending={isPending}
-          pendingLabel="Só um instante…"
-          onClick={() => send({ method: "DELETE", url: "/api/auth/attack-warning" })}
-        >
-          Já vi
-        </PendingButton>
-      </div>
+      <Alert
+        href="/esqueci-a-senha"
+        action="Trocar a senha"
+        extra={
+          <PendingButton
+            variant="outline"
+            size="sm"
+            className="my-1"
+            pending={isPending}
+            pendingLabel="Só um instante…"
+            onClick={() => send({ method: "DELETE", url: "/api/auth/attack-warning" })}
+          >
+            Já vi
+          </PendingButton>
+        }
+      >
+        Tentaram entrar na sua conta de vários lugares diferentes.
+      </Alert>
       <FailureNotice problem={problem} className="my-1 bg-background" />
     </div>
   );
@@ -241,15 +245,15 @@ const TroubleNotice = ({ trouble }: { trouble: Trouble }) => (
   </p>
 );
 
-function Alert({
-  href,
-  action,
-  children,
-}: {
+interface AlertProps {
   href: Route;
   action: string;
+  /** O que mais dá para fazer, além de ir aonde se resolve. */
+  extra?: React.ReactNode;
   children: React.ReactNode;
-}) {
+}
+
+function Alert({ href, action, extra, children }: AlertProps) {
   return (
     <p className="flex flex-wrap items-center gap-x-2">
       <span className="font-semibold">{children}</span>
@@ -259,6 +263,7 @@ function Alert({
       >
         {action}
       </Link>
+      {extra}
     </p>
   );
 }
