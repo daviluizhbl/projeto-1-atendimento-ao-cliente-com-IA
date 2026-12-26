@@ -18,7 +18,9 @@ import { useEffect, useState } from "react";
 import * as z from "zod/mini";
 import { callApi } from "@/components/api/call-api";
 import { usePoll } from "@/components/api/use-poll";
-import { NewTabLogin } from "@/components/form/form";
+import { useRequest } from "@/components/api/use-request";
+import { FailureNotice, NewTabLogin } from "@/components/form/form";
+import { PendingButton } from "@/components/pending-button";
 import { PANEL_WIDTH } from "./page";
 
 const ALERT_SECONDS = 15;
@@ -70,6 +72,7 @@ export interface PanelAlerts {
   unansweredConversations: number | null;
   stuckEvents: number | null;
   isOverDailyLimit: boolean | null;
+  isUnderAttack: boolean;
 }
 
 interface PanelMenuProps {
@@ -101,6 +104,7 @@ export function PanelMenu({ areas, alerts: initial }: PanelMenuProps) {
         {...{ waiting, unanswered, trouble }}
         stuck={alerts.stuckEvents ?? 0}
         isOverLimit={alerts.isOverDailyLimit ?? false}
+        isUnderAttack={alerts.isUnderAttack}
       />
     </>
   );
@@ -148,15 +152,23 @@ interface AlertBannerProps {
   unanswered: number;
   stuck: number;
   isOverLimit: boolean;
+  isUnderAttack: boolean;
   trouble: Trouble | null;
 }
 
-function AlertBanner({ waiting, unanswered, stuck, isOverLimit, trouble }: AlertBannerProps) {
+function AlertBanner({
+  waiting,
+  unanswered,
+  stuck,
+  isOverLimit,
+  isUnderAttack,
+  trouble,
+}: AlertBannerProps) {
   return (
     // Sempre na página: o leitor de tela só anuncia mudança em região que já existia.
     <div role="status" className="peer/avisos">
       {trouble && <TroubleNotice trouble={trouble} />}
-      {(waiting + unanswered + stuck > 0 || isOverLimit) && (
+      {(waiting + unanswered + stuck > 0 || isOverLimit || isUnderAttack) && (
         // Amarelo de marca-texto: é o que só anda se alguém da equipe agir.
         <div className="bg-highlight text-highlight-foreground">
           <div className={cn(PANEL_WIDTH, "flex flex-wrap gap-x-8 py-0.5")}>
@@ -184,9 +196,34 @@ function AlertBanner({ waiting, unanswered, stuck, isOverLimit, trouble }: Alert
                 As mensagens pagas de hoje acabaram.
               </Alert>
             )}
+            {isUnderAttack && <AttackAlert />}
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Só quem é da conta o vê. Quem já tem uma senha boa pode tirá-lo da frente. */
+function AttackAlert() {
+  const { send, isPending, problem } = useRequest();
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-x-2">
+        <Alert href="/esqueci-a-senha" action="Trocar a senha">
+          Tentaram entrar na sua conta de vários lugares diferentes.
+        </Alert>
+        <PendingButton
+          variant="ghost"
+          size="sm"
+          pending={isPending}
+          pendingLabel="Só um instante…"
+          onClick={() => send({ method: "DELETE", url: "/api/auth/attack-warning" })}
+        >
+          Já vi
+        </PendingButton>
+      </div>
+      <FailureNotice problem={problem} className="my-1 bg-background" />
     </div>
   );
 }
@@ -231,6 +268,7 @@ const alertsSchema = z.object({
   unansweredConversations: z.nullable(z.number()),
   stuckEvents: z.nullable(z.number()),
   isOverDailyLimit: z.nullable(z.boolean()),
+  isUnderAttack: z.boolean(),
 });
 
 /** Por que o painel deixou de saber o que acontece. */

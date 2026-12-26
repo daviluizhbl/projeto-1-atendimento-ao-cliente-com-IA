@@ -8,7 +8,7 @@ import { countUse } from "@/server/platform/http/rate-limit";
 import { getLogger } from "@/server/platform/logging/logger";
 import { InvalidResetError } from "./errors";
 import type { resetBody } from "./input";
-import { forgiveLoginAttempt } from "./login-throttle";
+import { dismissAttack, forgiveLoginAttempt } from "./login-throttle";
 import { hashPassword } from "./passwords";
 
 const VALID_MINUTES = 60;
@@ -84,7 +84,7 @@ export async function resetPassword(
     return user.email;
   });
   // Quem esqueceu a senha costuma chegar aqui já barrado por errar demais.
-  await forgiveLoginAttempt({ email, ip });
+  await Promise.all([forgiveLoginAttempt({ email, ip }), dismissAttack(email)]);
 }
 
 async function findReset(db: SystemDb, token: string, now: Date) {

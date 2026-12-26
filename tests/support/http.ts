@@ -55,8 +55,8 @@ export const attemptLogin = (email: string, password: string, ip?: string): Prom
   login(request("POST", { body: { email, password }, ip }));
 
 /** Entra e devolve o cookie, no formato em que o navegador o reenvia. */
-export async function sessionCookieFor(email: string): Promise<string> {
-  const response = await attemptLogin(email, PASSWORD);
+export async function sessionCookieFor(email: string, password = PASSWORD): Promise<string> {
+  const response = await attemptLogin(email, password);
   const cookie = response.headers.get("set-cookie")?.split(";")[0];
   if (!cookie) throw new Error(`Login recusado com ${response.status}.`);
   return cookie;

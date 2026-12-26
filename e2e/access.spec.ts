@@ -227,3 +227,30 @@ test("a resposta se perdeu no caminho: a tela diz que é só entrar com a senha 
   await signIn(page, email, another);
   await expect(page).toHaveURL("/painel");
 });
+
+test("erram a senha de muitos lugares: a pessoa entra do mesmo jeito, é avisada e tira o aviso", async ({
+  page,
+  request,
+}) => {
+  const { owner } = await createBookableBusiness();
+  for (let count = 0; count < 10; count += 1) {
+    const data = { email: owner, password: "errada" };
+    const attempt = await request.post("/api/auth/login", { headers: newAddress(), data });
+    expect(attempt.status()).toBe(401);
+  }
+  await signIn(page, owner);
+  await expect(page).toHaveURL("/painel");
+  const warning = page.getByText("Tentaram entrar na sua conta de vários lugares diferentes.");
+  await expect(warning).toBeVisible();
+  await expectNoBarriers(page, "Painel com o aviso de conta atacada");
+  await expect(page.getByRole("link", { name: "Trocar a senha" })).toHaveAttribute(
+    "href",
+    "/esqueci-a-senha",
+  );
+
+  await page.getByRole("button", { name: "Já vi" }).click();
+  await expect(warning).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
+  await expect(warning).toHaveCount(0);
+});

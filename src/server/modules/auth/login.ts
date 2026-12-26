@@ -1,8 +1,9 @@
 import type { z } from "zod";
 import { withSystem, type SystemDb } from "@/server/platform/db";
+import { getLogger } from "@/server/platform/logging/logger";
 import { AccessDisabledError, InvalidCredentialsError } from "./errors";
 import type { loginSchema } from "./input";
-import { countLoginAttempt, forgiveLoginAttempt } from "./login-throttle";
+import { countLoginAttempt, forgiveLoginAttempt, noteFailedAddress } from "./login-throttle";
 import { passwordMatches } from "./passwords";
 import { openSession } from "./sessions";
 
@@ -17,10 +18,24 @@ export async function login({ email, password }: LoginInput, ip: string): Promis
   );
   // Fora da transação: conferir a senha é lento de propósito e prenderia uma conexão.
   if (!(await passwordMatches(password, user?.passwordHash)) || !user) {
+    // Sem esperar: a demora contaria, a quem tenta, que a conta existe.
+    if (user) void watchForAttack(user.id, { email, ip });
     throw new InvalidCredentialsError();
   }
   await forgiveLoginAttempt({ email, ip });
   return withSystem((db) => enter(db, user));
+}
+
+async function watchForAttack(
+  userId: string,
+  attempt: Parameters<typeof noteFailedAddress>[0],
+): Promise<void> {
+  try {
+    const isAttack = await noteFailedAddress(attempt);
+    if (isAttack) getLogger().warn({ userId }, "conta com senha errada de muitos endereços");
+  } catch (error) {
+    getLogger().error({ err: error, userId }, "não deu para anotar de onde veio a senha errada");
+  }
 }
 
 /** Abre a sessão no vínculo mais antigo que ainda vale, com os dados deste momento. */
