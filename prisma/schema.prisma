@@ -910,6 +910,8 @@ model OutboxEvent {
   sequence      BigInt       @default(autoincrement())
   /// O provedor já aceitou a mensagem deste evento: uma nova tentativa não a manda de novo.
   sentAt        DateTime?    @map("sent_at") @db.Timestamptz(3)
+  /// O último dia em que ela contou no teto do negócio: insistir não conta de novo.
+  countedOn     DateTime?    @map("counted_on") @db.Date
   /// Da requisição que originou o evento: liga o log do worker ao dela.
   correlationId String?      @map("correlation_id")
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)

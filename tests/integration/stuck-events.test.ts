@@ -438,7 +438,7 @@ describe("avisos do painel", () => {
   it("conta quem espera por gente e o que a fila abandonou", async () => {
     const nothing = {
       ...{ waitingConversations: 0, unansweredConversations: 0, stuckEvents: 0 },
-      ...{ isOverDailyLimit: false, isUnderAttack: false },
+      ...{ exhaustedMessages: null, isUnderAttack: false },
     };
     expect(await read()).toEqual(nothing);
     await openConversation("waiting_human");
@@ -489,7 +489,7 @@ describe("avisos do painel", () => {
       waitingConversations: null,
       unansweredConversations: null,
       stuckEvents: null,
-      isOverDailyLimit: null,
+      exhaustedMessages: null,
       isUnderAttack: false,
     });
   });

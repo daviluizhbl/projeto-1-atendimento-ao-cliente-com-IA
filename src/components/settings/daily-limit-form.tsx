@@ -7,10 +7,11 @@ import { wholeOf } from "@/components/form/read";
 import { useAnnounce } from "@/components/notices";
 
 interface DailyLimitFormProps {
-  usage: { limit: number; sent: number; codes: number; isOver: boolean };
+  usage: { limit: number; sent: number; codes: number; exhausted: "all" | "codes" | null };
 }
 
-export function DailyLimitForm({ usage: { limit, sent, codes, isOver } }: DailyLimitFormProps) {
+export function DailyLimitForm({ usage }: DailyLimitFormProps) {
+  const { limit, sent, codes, exhausted } = usage;
   const announce = useAnnounce();
   const request = useRequest();
   const save = (data: FormData) =>
@@ -25,14 +26,20 @@ export function DailyLimitForm({ usage: { limit, sent, codes, isOver } }: DailyL
       <p className="text-pretty">
         Hoje: <strong>{describe(sent, limit)}</strong>
         {codes > 0 && `, sendo ${codes === 1 ? "1 código" : `${codes} códigos`} da página pública`}.
-        {isOver && (
+        {exhausted && (
           <strong className="mt-2 block w-fit rounded-sm bg-highlight px-1.5 text-highlight-foreground">
-            {sent >= limit
+            {exhausted === "all"
               ? "O limite de hoje acabou: nenhuma mensagem paga sai até amanhã."
               : "Os códigos de hoje acabaram: ninguém confirma um telefone novo até amanhã."}
           </strong>
         )}
       </p>
+      {exhausted === "codes" && (
+        <p className="text-pretty">
+          Os lembretes e avisos continuam saindo. Se não era para tanta gente nova ter aparecido,
+          alguém pode estar pedindo códigos à toa, e aumentar o limite só gasta mais.
+        </p>
+      )}
       <TextField
         label="Mensagens pagas por dia, no máximo"
         name="dailyMessageLimit"

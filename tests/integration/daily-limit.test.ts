@@ -1,7 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as alerts } from "@/app/api/alerts/route";
 import { POST as sendCode } from "@/app/api/public/[slug]/verifications/route";
-import { DailyLimitError, getDailyUsage, takePlace } from "@/server/modules/messaging/daily-limit";
+import {
+  DailyLimitError,
+  getDailyUsage,
+  giveBack,
+  takePlace,
+} from "@/server/modules/messaging/daily-limit";
 import { fakeProvider } from "@/server/modules/messaging/fake-provider";
 import { DeliveryError, type MessageContent } from "@/server/modules/messaging/provider";
 import { handleStuckEvents, listStuckEvents } from "@/server/modules/outbox/stuck-events";
@@ -49,14 +55,15 @@ const askForCode = ({ tenant }: OpenBusinessFixture = business) =>
 describe("o teto do dia", () => {
   it("muitos ao mesmo tempo: passam os que cabem, e nem um a mais", async () => {
     expect(await takeMany(NOTICE, 3 * LIMIT)).toBe(LIMIT);
-    expect(await usage()).toEqual({ limit: LIMIT, sent: LIMIT, codes: 0, isOver: true });
+    expect(await usage()).toEqual({ limit: LIMIT, sent: LIMIT, codes: 0, exhausted: "all" });
     await expect(take(NOTICE)).rejects.toThrow(DailyLimitError);
   });
 
   it("os códigos param na metade, e os lembretes continuam", async () => {
     expect(await takeMany(CODE, LIMIT)).toBe(LIMIT / 2);
-    expect(await usage()).toMatchObject({ sent: LIMIT / 2, codes: LIMIT / 2, isOver: true });
+    expect(await usage()).toMatchObject({ codes: LIMIT / 2, exhausted: "codes" });
     expect(await takeMany(NOTICE, LIMIT)).toBe(LIMIT / 2);
+    expect(await usage()).toMatchObject({ sent: LIMIT, exhausted: "all" });
   });
 
   it("resposta em uma conversa não é paga: não conta e sempre sai", async () => {
@@ -77,7 +84,40 @@ describe("o teto do dia", () => {
   it("o de um negócio não gasta o do outro", async () => {
     const other = await createOpenBusiness();
     await takeMany(NOTICE, LIMIT);
-    expect(await getDailyUsage(other.tenantId, NOW)).toMatchObject({ sent: 0, isOver: false });
+    expect(await getDailyUsage(other.tenantId, NOW)).toMatchObject({ sent: 0, exhausted: null });
+  });
+});
+
+describe("insistir com a mesma mensagem", () => {
+  const takeFor = (eventId: string, now = NOW) =>
+    takePlace(business.tenantId, NOTICE, now, eventId);
+  const createEvent = async () => {
+    const event = { type: "teste", payload: {}, dedupeKey: randomUUID() };
+    const data = { tenantId: business.tenantId, ...event };
+    return (await adminDb.outboxEvent.create({ data })).id;
+  };
+
+  it("conta uma vez por dia, e de novo só se atravessar a meia-noite", async () => {
+    const [lateNight, afterMidnight] = [at("23:30", TODAY), at("00:30", "2027-03-02")];
+    const eventId = await createEvent();
+    expect(await takeFor(eventId, lateNight)).not.toBeNull();
+    expect(await takeFor(eventId, lateNight)).toBeNull();
+    expect(await takeFor(await createEvent(), lateNight)).not.toBeNull();
+    expect(await takeFor(eventId, afterMidnight)).not.toBeNull();
+    expect(await usage(lateNight)).toMatchObject({ sent: 2 });
+    expect(await usage(afterMidnight)).toMatchObject({ sent: 1 });
+  });
+
+  it("a vez devolvida volta a contar; a recusada pelo teto nem chegou a contar", async () => {
+    const eventId = await createEvent();
+    await giveBack((await takeFor(eventId)) ?? expect.fail("não contou"));
+    expect(await usage()).toMatchObject({ sent: 0 });
+
+    await takeMany(NOTICE, LIMIT);
+    await expect(takeFor(eventId)).rejects.toThrow(DailyLimitError);
+    await setLimit(LIMIT + 1);
+    expect(await takeFor(eventId)).not.toBeNull();
+    expect(await usage()).toMatchObject({ sent: LIMIT + 1 });
   });
 });
 
@@ -98,14 +138,18 @@ describe("um ataque de muitos telefones e endereços na página pública", () =>
     expect((await askForCode(await createOpenBusiness())).status).toBe(201);
   });
 
-  it("a equipe fica sabendo, e só quem cuida do negócio", async () => {
+  it("a equipe fica sabendo o que acabou, e só quem cuida do negócio", async () => {
     const now = new Date();
-    for (let count = 0; count < LIMIT / 2; count++) await take(CODE, now);
     const read = async (role: "admin" | "staff") => {
       const cookie = await signIn(business.tenantId, { role });
-      return (await call(alerts, "GET", { cookie })).body.isOverDailyLimit;
+      return (await call(alerts, "GET", { cookie })).body.exhaustedMessages;
     };
-    expect(await read("admin")).toBe(true);
+    expect(await read("admin")).toBeNull();
+    // Só os códigos: os lembretes ainda saem, e dizer que tudo acabou faria aumentar o limite.
+    for (let count = 0; count < LIMIT / 2; count++) await take(CODE, now);
+    expect(await read("admin")).toBe("codes");
+    for (let count = 0; count < LIMIT / 2; count++) await take(NOTICE, now);
+    expect(await read("admin")).toBe("all");
     expect(await read("staff")).toBeNull();
   });
 
@@ -147,15 +191,29 @@ describe("lembrete depois do teto", () => {
     expect(await usage(later)).toMatchObject({ sent: LIMIT + 1 });
   });
 
-  it("provedor fora do ar: cada tentativa devolve a vez que usou", async () => {
+  /** Quantas vezes o dia contou um lembrete em que se insistiu com o provedor assim. */
+  async function countedAfterInsisting(problem: Error) {
     await bookFor(business, { startsAt: at("10:00") });
     const dayBefore = at("10:00", "2027-03-03");
-    const down = () => ({
-      name: "fake" as const,
-      send: () => Promise.reject(new DeliveryError("meta_131000", "temporary")),
-    });
-    await processEvents(business.tenantId, dayBefore, { resolveProvider: down });
-    await processEvents(business.tenantId, addMinutes(dayBefore, 5), { resolveProvider: down });
-    expect(await usage(dayBefore)).toMatchObject({ sent: 0 });
+    const send = vi.fn(() => Promise.reject(problem));
+    for (const minutes of [0, 5, 10, 15]) {
+      const now = addMinutes(dayBefore, minutes);
+      const resolveProvider = () => ({ name: "fake" as const, send });
+      await processEvents(business.tenantId, now, { resolveProvider });
+    }
+    expect(send).toHaveBeenCalledTimes(4);
+    const counted = (await usage(dayBefore)).sent;
+    expect(await processEvents(business.tenantId, addMinutes(dayBefore, 60))).toHaveLength(1);
+    expect(await usage(dayBefore)).toMatchObject({ sent: 1 });
+    return counted;
+  }
+
+  it("provedor fora do ar: cada tentativa devolve a vez que usou", async () => {
+    expect(await countedAfterInsisting(new DeliveryError("meta_131000", "temporary"))).toBe(0);
+  });
+
+  it("provedor lento: insistir a manhã toda não esgota o dia", async () => {
+    const slow = new DOMException("tempo esgotado", "TimeoutError");
+    expect(await countedAfterInsisting(slow)).toBe(1);
   });
 });

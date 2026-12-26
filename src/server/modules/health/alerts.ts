@@ -1,7 +1,7 @@
 import { isUnderAttack } from "@/server/modules/auth/login-throttle";
 import type { Principal } from "@/server/modules/auth/principal";
 import { countUnanswered } from "@/server/modules/conversations/inbox";
-import { readDailyUsage } from "@/server/modules/messaging/daily-limit";
+import { readDailyUsage, type Exhausted } from "@/server/modules/messaging/daily-limit";
 import { countStuckEvents } from "@/server/modules/outbox/stuck-events";
 import { withTenant } from "@/server/platform/db";
 
@@ -12,8 +12,8 @@ export interface Alerts {
   /** Alguém assumiu, e o cliente escreveu depois disso. */
   unansweredConversations: number | null;
   stuckEvents: number | null;
-  /** O dia chegou ao teto de mensagens pagas. */
-  isOverDailyLimit: boolean | null;
+  /** O que o teto de mensagens pagas já segura hoje. Nulo também se ainda não segura nada. */
+  exhaustedMessages: Exhausted | null;
   /** A senha de quem perguntou vem sendo errada a partir de muitos endereços. */
   isUnderAttack: boolean;
 }
@@ -22,7 +22,7 @@ const NOTHING_FROM_TEAM = {
   waitingConversations: null,
   unansweredConversations: null,
   stuckEvents: null,
-  isOverDailyLimit: null,
+  exhaustedMessages: null,
 };
 
 export async function readAlerts(principal: Principal, now = new Date()): Promise<Alerts> {
@@ -48,6 +48,6 @@ function readTeamAlerts(
       ? await countUnanswered(db, tenantId, membershipId, now)
       : null,
     stuckEvents: seesDeliveries ? await countStuckEvents(db, tenantId) : null,
-    isOverDailyLimit: seesDeliveries ? (await readDailyUsage(db, tenantId, now)).isOver : null,
+    exhaustedMessages: seesDeliveries ? (await readDailyUsage(db, tenantId, now)).exhausted : null,
   }));
 }

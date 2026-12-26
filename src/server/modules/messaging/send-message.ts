@@ -78,6 +78,8 @@ interface Sending {
   tenantId: string;
   /** Igual em toda tentativa da mesma mensagem. */
   idempotencyKey: string;
+  /** De onde ela sai, se for da fila. */
+  eventId?: string;
   now: Date;
   resolveProvider?: ProviderFor;
 }
@@ -88,9 +90,9 @@ interface Sending {
  */
 export async function sendMessage(
   draft: Draft,
-  { tenantId, idempotencyKey, now, resolveProvider }: Sending,
+  { tenantId, idempotencyKey, eventId, now, resolveProvider }: Sending,
 ): Promise<{ externalId: string | null }> {
-  const place = await takePlace(tenantId, draft.content, now);
+  const place = await takePlace(tenantId, draft.content, now, eventId);
   try {
     return await handOver(draft, idempotencyKey, resolveProvider);
   } catch (error) {

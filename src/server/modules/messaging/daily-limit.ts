@@ -20,18 +20,24 @@ export interface Place {
   tenantId: string;
   day: Date;
   isCode: boolean;
+  eventId?: string;
 }
 
-/** Usa uma vez do dia, ou lança se não há mais. Nulo: esta mensagem não é paga. */
+/**
+ * Usa uma vez do dia, ou lança se não há mais. Nulo: esta mensagem não é paga, ou já contou hoje
+ * em outra tentativa do mesmo evento. Sem isso, uma hora de provedor lento gastaria o dia todo.
+ */
 export async function takePlace(
   tenantId: string,
   { kind }: MessageContent,
   now: Date,
+  eventId?: string,
 ): Promise<Place | null> {
   if (kind === "text") return null;
   const isCode = kind === "verification_code";
   return withTenant(tenantId, async (db) => {
     const { day, limit } = await readLimit(db, tenantId, now);
+    if (eventId && !(await markCounted(db, tenantId, eventId, day))) return null;
     await db.dailyMessages.createMany({ data: { tenantId, day }, skipDuplicates: true });
     const hasRoom = { sent: { lt: limit }, ...(isCode && { codes: { lt: codesAllowed(limit) } }) };
     // Conferir e contar na mesma escrita: dois ao mesmo tempo não passam juntos do teto.
@@ -40,25 +46,45 @@ export async function takePlace(
       data: { sent: { increment: 1 }, ...(isCode && { codes: { increment: 1 } }) },
     });
     if (count === 0) throw new DailyLimitError();
-    return { tenantId, day, isCode };
+    return { tenantId, day, isCode, eventId };
   });
 }
 
-export async function giveBack({ tenantId, day, isCode }: Place): Promise<void> {
-  await withTenant(tenantId, (db) =>
-    db.dailyMessages.updateMany({
+/** Falso se este evento já contou neste dia. */
+async function markCounted(
+  db: TenantDb,
+  tenantId: string,
+  id: string,
+  day: Date,
+): Promise<boolean> {
+  const { count } = await db.outboxEvent.updateMany({
+    where: { tenantId, id, OR: [{ countedOn: null }, { countedOn: { not: day } }] },
+    data: { countedOn: day },
+  });
+  return count > 0;
+}
+
+export async function giveBack({ tenantId, day, isCode, eventId }: Place): Promise<void> {
+  await withTenant(tenantId, async (db) => {
+    if (eventId) {
+      const where = { tenantId, id: eventId, countedOn: day };
+      await db.outboxEvent.updateMany({ where, data: { countedOn: null } });
+    }
+    await db.dailyMessages.updateMany({
       where: { tenantId, day },
       data: { sent: { decrement: 1 }, ...(isCode && { codes: { decrement: 1 } }) },
-    }),
-  );
+    });
+  });
 }
+
+/** O que não sai mais hoje: nada do que é pago, ou só os códigos da página pública. */
+export type Exhausted = "all" | "codes";
 
 export interface DailyUsage {
   limit: number;
   sent: number;
   codes: number;
-  /** Alguma coisa já deixou, ou vai deixar, de sair hoje. */
-  isOver: boolean;
+  exhausted: Exhausted | null;
 }
 
 export const getDailyUsage = (tenantId: string, now = new Date()): Promise<DailyUsage> =>
@@ -72,7 +98,8 @@ export async function readDailyUsage(
   const { day, limit } = await readLimit(db, tenantId, now);
   const today = await db.dailyMessages.findUnique({ where: { tenantId_day: { tenantId, day } } });
   const { sent, codes } = today ?? { sent: 0, codes: 0 };
-  return { limit, sent, codes, isOver: sent >= limit || codes >= codesAllowed(limit) };
+  const noMoreCodes = codes >= codesAllowed(limit) ? "codes" : null;
+  return { limit, sent, codes, exhausted: sent >= limit ? "all" : noMoreCodes };
 }
 
 /** O dia vira à meia-noite do negócio, e não à do servidor. */

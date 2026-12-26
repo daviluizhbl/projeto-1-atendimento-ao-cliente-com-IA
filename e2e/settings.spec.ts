@@ -281,6 +281,9 @@ test("mensagens pagas: o limite do dia acaba, e o painel e a página pública di
   await page.reload();
   await expect(page.getByText("Hoje: 10 de 20, sendo 10 códigos da página pública.")).toBeVisible();
   await expect(page.getByText(/^Os códigos de hoje acabaram/)).toBeVisible();
+  await expect(page.getByText(/^Os lembretes e avisos continuam saindo/)).toBeVisible();
+  const alerts = page.getByRole("status").filter({ hasText: "acabaram" });
+  await expect(alerts).toContainText("Os códigos da página pública acabaram por hoje.");
   await expectNoBarriers(page, "Códigos do dia esgotados");
 
   await page.goto(`/agendar/${slug}/horarios`);
@@ -292,7 +295,6 @@ test("mensagens pagas: o limite do dia acaba, e o painel e a página pública di
 
   await spend(20, 10);
   await page.goto("/painel");
-  const alerts = page.getByRole("status").filter({ hasText: "acabaram" });
   await expect(alerts).toContainText("As mensagens pagas de hoje acabaram.");
   await alerts.getByRole("link", { name: "Ver o limite" }).click();
   await expect(page.getByText(/^O limite de hoje acabou/)).toBeVisible();

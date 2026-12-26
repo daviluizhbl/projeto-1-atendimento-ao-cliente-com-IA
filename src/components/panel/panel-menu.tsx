@@ -71,7 +71,8 @@ export interface PanelAlerts {
   waitingConversations: number | null;
   unansweredConversations: number | null;
   stuckEvents: number | null;
-  isOverDailyLimit: boolean | null;
+  /** O que o teto de mensagens pagas já segura hoje. */
+  exhaustedMessages: "all" | "codes" | null;
   isUnderAttack: boolean;
 }
 
@@ -103,7 +104,7 @@ export function PanelMenu({ areas, alerts: initial }: PanelMenuProps) {
       <AlertBanner
         {...{ waiting, unanswered, trouble }}
         stuck={alerts.stuckEvents ?? 0}
-        isOverLimit={alerts.isOverDailyLimit ?? false}
+        exhausted={alerts.exhaustedMessages}
         isUnderAttack={alerts.isUnderAttack}
       />
     </>
@@ -151,7 +152,7 @@ interface AlertBannerProps {
   waiting: number;
   unanswered: number;
   stuck: number;
-  isOverLimit: boolean;
+  exhausted: PanelAlerts["exhaustedMessages"];
   isUnderAttack: boolean;
   trouble: Trouble | null;
 }
@@ -160,7 +161,7 @@ function AlertBanner({
   waiting,
   unanswered,
   stuck,
-  isOverLimit,
+  exhausted,
   isUnderAttack,
   trouble,
 }: AlertBannerProps) {
@@ -168,7 +169,7 @@ function AlertBanner({
     // Sempre na página: o leitor de tela só anuncia mudança em região que já existia.
     <div role="status" className="peer/avisos">
       {trouble && <TroubleNotice trouble={trouble} />}
-      {(waiting + unanswered + stuck > 0 || isOverLimit || isUnderAttack) && (
+      {(waiting + unanswered + stuck > 0 || exhausted || isUnderAttack) && (
         // Amarelo de marca-texto: é o que só anda se alguém da equipe agir.
         <div className="bg-highlight text-highlight-foreground">
           <div className={cn(PANEL_WIDTH, "flex flex-wrap gap-x-8 py-0.5")}>
@@ -191,9 +192,11 @@ function AlertBanner({
                 {stuck === 1 ? "1 envio não chegou." : `${stuck} envios não chegaram.`}
               </Alert>
             )}
-            {isOverLimit && (
+            {exhausted && (
               <Alert href="/painel/configuracoes/mensagens" action="Ver o limite">
-                As mensagens pagas de hoje acabaram.
+                {exhausted === "all"
+                  ? "As mensagens pagas de hoje acabaram."
+                  : "Os códigos da página pública acabaram por hoje."}
               </Alert>
             )}
             {isUnderAttack && <AttackAlert />}
@@ -272,7 +275,7 @@ const alertsSchema = z.object({
   waitingConversations: z.nullable(z.number()),
   unansweredConversations: z.nullable(z.number()),
   stuckEvents: z.nullable(z.number()),
-  isOverDailyLimit: z.nullable(z.boolean()),
+  exhaustedMessages: z.nullable(z.enum(["all", "codes"])),
   isUnderAttack: z.boolean(),
 });
 
