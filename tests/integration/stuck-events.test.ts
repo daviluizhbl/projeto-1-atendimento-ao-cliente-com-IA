@@ -436,7 +436,10 @@ describe("avisos do painel", () => {
   const read = async (session = cookie) => (await call(alerts, "GET", { cookie: session })).body;
 
   it("conta quem espera por gente e o que a fila abandonou", async () => {
-    const nothing = { waitingConversations: 0, unansweredConversations: 0, stuckEvents: 0 };
+    const nothing = {
+      ...{ waitingConversations: 0, unansweredConversations: 0, stuckEvents: 0 },
+      isOverDailyLimit: false,
+    };
     expect(await read()).toEqual(nothing);
     await openConversation("waiting_human");
     await abandonedAppointment();
@@ -486,6 +489,7 @@ describe("avisos do painel", () => {
       waitingConversations: null,
       unansweredConversations: null,
       stuckEvents: null,
+      isOverDailyLimit: null,
     });
   });
 });

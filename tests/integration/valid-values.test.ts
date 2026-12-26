@@ -124,6 +124,19 @@ const refusals: [rule: string, situation: string, write: () => Promise<unknown>]
     () => adminDb.service.create({ data: { tenantId, ...service, maxAdvanceDays: 0 } }),
   ],
   [
+    "tenant_settings_valid_daily_message_limit",
+    "teto diário baixo demais para mandar um código",
+    () => adminDb.tenantSettings.update({ where: { tenantId }, data: { dailyMessageLimit: 1 } }),
+  ],
+  [
+    "daily_messages_valid_counts",
+    "mais códigos do que mensagens",
+    () =>
+      adminDb.dailyMessages.create({
+        data: { tenantId, day: new Date("2027-04-05"), sent: 1, codes: 2 },
+      }),
+  ],
+  [
     "tenants_valid_slug",
     "link público com espaço",
     () => adminDb.tenant.create({ data: { slug: "meu negocio", name: "Espaço" } }),

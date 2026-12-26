@@ -46,11 +46,16 @@ const TYPE_LABELS: Record<string, string> = {
 const labelOf = ({ type, change }: StuckEvent): string =>
   change ? CHANGE_LABELS[change] : (TYPE_LABELS[type] ?? type);
 
-/** Só o que a equipe pode resolver. As chaves são as de `messaging/whatsapp/error-codes.ts`. */
+/**
+ * Só o que a equipe pode resolver. As chaves são as de `messaging/whatsapp/error-codes.ts` e a de
+ * `messaging/daily-limit.ts`.
+ */
 const REASONS: Record<string, string> = {
   meta_131026: "O WhatsApp não entrega neste número. Confira o telefone no cadastro.",
   meta_130403: "O negócio bloqueou esta pessoa no WhatsApp. Desbloqueie para voltar a enviar.",
   meta_131047: "Passaram mais de 24 horas da última mensagem do cliente.",
+  daily_message_limit:
+    "As mensagens pagas do dia acabaram. Aumente o limite, em WhatsApp e lembretes, ou tente amanhã.",
 };
 
 interface StuckEventsProps {

@@ -1,5 +1,6 @@
 import type { Principal } from "@/server/modules/auth/principal";
 import { countUnanswered } from "@/server/modules/conversations/inbox";
+import { readDailyUsage } from "@/server/modules/messaging/daily-limit";
 import { countStuckEvents } from "@/server/modules/outbox/stuck-events";
 import { withTenant } from "@/server/platform/db";
 
@@ -10,12 +11,15 @@ export interface Alerts {
   /** Alguém assumiu, e o cliente escreveu depois disso. */
   unansweredConversations: number | null;
   stuckEvents: number | null;
+  /** O dia chegou ao teto de mensagens pagas. */
+  isOverDailyLimit: boolean | null;
 }
 
 const NONE: Alerts = {
   waitingConversations: null,
   unansweredConversations: null,
   stuckEvents: null,
+  isOverDailyLimit: null,
 };
 
 export function readAlerts(
@@ -33,5 +37,6 @@ export function readAlerts(
       ? await countUnanswered(db, tenantId, membershipId, now)
       : null,
     stuckEvents: seesDeliveries ? await countStuckEvents(db, tenantId) : null,
+    isOverDailyLimit: seesDeliveries ? (await readDailyUsage(db, tenantId, now)).isOver : null,
   }));
 }

@@ -162,7 +162,9 @@ async function handle(event: TakenEvent, processing: Processing): Promise<void> 
   const draft = compose ? await withTenant(tenantId, (db) => compose(db, received)) : null;
   let externalId: string | null = null;
   if (draft && !event.sentAt) {
-    ({ externalId } = await sendMessage(draft, id, processing.resolveProvider));
+    const { resolveProvider } = processing;
+    const sending = { tenantId, idempotencyKey: id, now: timeOf(processing), resolveProvider };
+    ({ externalId } = await sendMessage(draft, sending));
     // Fica no evento: se a transação abaixo falhar, a próxima tentativa não manda de novo.
     event.sentAt = timeOf(processing);
   }

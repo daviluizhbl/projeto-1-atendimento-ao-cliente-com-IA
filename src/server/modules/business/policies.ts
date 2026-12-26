@@ -15,6 +15,7 @@ const FIELDS = {
   waitlistOfferMinutes: true,
   quietFromMinute: true,
   quietUntilMinute: true,
+  dailyMessageLimit: true,
 } as const;
 
 export const getPolicies = (tenantId: string): Promise<Policies> =>

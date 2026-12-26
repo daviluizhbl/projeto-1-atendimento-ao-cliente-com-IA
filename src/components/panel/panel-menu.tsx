@@ -69,6 +69,7 @@ export interface PanelAlerts {
   waitingConversations: number | null;
   unansweredConversations: number | null;
   stuckEvents: number | null;
+  isOverDailyLimit: boolean | null;
 }
 
 interface PanelMenuProps {
@@ -96,7 +97,11 @@ export function PanelMenu({ areas, alerts: initial }: PanelMenuProps) {
           ))}
         </ul>
       </nav>
-      <AlertBanner {...{ waiting, unanswered, trouble }} stuck={alerts.stuckEvents ?? 0} />
+      <AlertBanner
+        {...{ waiting, unanswered, trouble }}
+        stuck={alerts.stuckEvents ?? 0}
+        isOverLimit={alerts.isOverDailyLimit ?? false}
+      />
     </>
   );
 }
@@ -142,15 +147,16 @@ interface AlertBannerProps {
   waiting: number;
   unanswered: number;
   stuck: number;
+  isOverLimit: boolean;
   trouble: Trouble | null;
 }
 
-function AlertBanner({ waiting, unanswered, stuck, trouble }: AlertBannerProps) {
+function AlertBanner({ waiting, unanswered, stuck, isOverLimit, trouble }: AlertBannerProps) {
   return (
     // Sempre na página: o leitor de tela só anuncia mudança em região que já existia.
     <div role="status" className="peer/avisos">
       {trouble && <TroubleNotice trouble={trouble} />}
-      {waiting + unanswered + stuck > 0 && (
+      {(waiting + unanswered + stuck > 0 || isOverLimit) && (
         // Amarelo de marca-texto: é o que só anda se alguém da equipe agir.
         <div className="bg-highlight text-highlight-foreground">
           <div className={cn(PANEL_WIDTH, "flex flex-wrap gap-x-8 py-0.5")}>
@@ -171,6 +177,11 @@ function AlertBanner({ waiting, unanswered, stuck, trouble }: AlertBannerProps) 
             {stuck > 0 && (
               <Alert href="/painel/configuracoes/situacao" action="Ver">
                 {stuck === 1 ? "1 envio não chegou." : `${stuck} envios não chegaram.`}
+              </Alert>
+            )}
+            {isOverLimit && (
+              <Alert href="/painel/configuracoes/mensagens" action="Ver o limite">
+                As mensagens pagas de hoje acabaram.
               </Alert>
             )}
           </div>
@@ -219,6 +230,7 @@ const alertsSchema = z.object({
   waitingConversations: z.nullable(z.number()),
   unansweredConversations: z.nullable(z.number()),
   stuckEvents: z.nullable(z.number()),
+  isOverDailyLimit: z.nullable(z.boolean()),
 });
 
 /** Por que o painel deixou de saber o que acontece. */
