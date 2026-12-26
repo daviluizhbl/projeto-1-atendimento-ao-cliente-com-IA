@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { AgendaActions } from "@/components/agenda/agenda-actions";
 import { RefreshEvery } from "@/components/api/refresh-every";
 import { inboxLink } from "@/components/inbox/inbox-place";
+import { CustomerData } from "@/components/customers/customer-data";
 import { CustomerForm } from "@/components/customers/customer-form";
 import { CustomerNotices } from "@/components/customers/customer-notices";
 import { BookForCustomer, CustomerVisits } from "@/components/customers/customer-visits";
@@ -70,6 +71,14 @@ async function Customer({ params }: { params: IdParams }) {
                 canBeReached={customer.canBeReached}
               />
             </Section>
+            {permissions.has("privacy.manage") && (
+              <Section
+                title="Privacidade"
+                detail="Para quando a pessoa pedir uma cópia do que você guarda sobre ela, ou pedir para apagar."
+              >
+                <CustomerData id={id} />
+              </Section>
+            )}
           </div>
         </div>
       </PanelPage>

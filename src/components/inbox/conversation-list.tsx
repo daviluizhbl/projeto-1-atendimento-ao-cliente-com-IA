@@ -98,7 +98,7 @@ function ConversationRow({ conversation, place, timezone, now }: ConversationRow
           {lastMessage?.direction === "outbound" && (
             <span className="text-muted-foreground">Resposta: </span>
           )}
-          {lastMessage?.text ?? "Mensagem sem texto"}
+          {lastMessage?.text ?? "Texto apagado: passou do prazo"}
         </span>
         <span className="col-span-2 mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted-foreground">
           {status !== "waiting_human" && (

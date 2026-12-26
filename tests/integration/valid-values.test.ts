@@ -156,6 +156,21 @@ const refusals: [rule: string, situation: string, write: () => Promise<unknown>]
     () => adminDb.tenantSettings.update({ where: { tenantId }, data: { slotStepMinutes: 0 } }),
   ],
   [
+    "tenant_settings_valid_retention",
+    "texto guardado por menos tempo do que a Meta insiste em entregar",
+    () =>
+      adminDb.tenantSettings.update({ where: { tenantId }, data: { messageRetentionDays: 29 } }),
+  ],
+  [
+    "tenant_settings_valid_retention",
+    "cadastro apagado antes de a pessoa ter tempo de voltar",
+    () =>
+      adminDb.tenantSettings.update({
+        where: { tenantId },
+        data: { inactiveCustomerRetentionDays: 89 },
+      }),
+  ],
+  [
     "tenant_settings_valid_quiet_hours",
     "silêncio que começa às 24:00, que é a meia-noite do dia seguinte",
     () => adminDb.tenantSettings.update({ where: { tenantId }, data: { quietFromMinute: 1440 } }),

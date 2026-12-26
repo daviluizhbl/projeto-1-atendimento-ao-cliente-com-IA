@@ -19,8 +19,9 @@ import { POST as releaseChat } from "@/app/api/conversations/[id]/release/route"
 import { GET as readChat } from "@/app/api/conversations/[id]/route";
 import { POST as takeChat } from "@/app/api/conversations/[id]/take/route";
 import { GET as listChats } from "@/app/api/conversations/route";
+import { POST as exportCustomer } from "@/app/api/customers/[id]/export/route";
 import { PUT as saveNotices } from "@/app/api/customers/[id]/notices/route";
-import { PATCH as saveCustomer } from "@/app/api/customers/[id]/route";
+import { DELETE as eraseCustomer, PATCH as saveCustomer } from "@/app/api/customers/[id]/route";
 import { GET as searchCustomers } from "@/app/api/customers/route";
 import { PATCH as saveProfessional } from "@/app/api/professionals/[id]/route";
 import {
@@ -373,6 +374,14 @@ describe("o dono de um negócio com os IDs de outro", () => {
           params: { id: theirs.customer.id },
           body: { wantsNotices: false },
         }),
+    ],
+    [
+      "baixar os dados de um cliente de lá",
+      () => asOwner(exportCustomer, "POST", { params: { id: theirs.customer.id } }),
+    ],
+    [
+      "apagar os dados de um cliente de lá",
+      () => asOwner(eraseCustomer, "DELETE", { params: { id: theirs.customer.id } }),
     ],
     [
       "reabrir um feriado de lá",

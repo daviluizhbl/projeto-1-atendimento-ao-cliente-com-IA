@@ -320,7 +320,7 @@ model Membership {
   updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant                Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user                  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Restrict)
   professional          Professional?  @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
   sessions              Session[]
   assignedConversations Conversation[]
@@ -773,7 +773,8 @@ model Message {
   /// Nulo depois do prazo de retenção: o texto some, a linha fica.
   body           String?
   /// ID da mensagem no provedor. Único: é o que descarta webhook repetido. O da Meta traz o
-  /// telefone do cliente codificado: não vai para log nem para a fila.
+  /// telefone do cliente codificado: não vai para log nem para a fila, e de quem teve os dados
+  /// apagados só fica o resumo dele (ver privacy/erased-id.ts).
   externalId     String?          @map("external_id")
   /// Recebida: a mensagem que o cliente citou ao responder, com o ID que ela tem no provedor.
   quotedId       String?          @map("quoted_external_id")

@@ -237,7 +237,8 @@ describe("pela API", () => {
     });
     const staff = await signIn(business.tenantId, { role: "staff", canViewAllSchedules: true });
     const seen = (await call(read, "GET", { cookie: staff, params })).body.appointment;
-    expect(seen.customer).toEqual({ id: business.customer.id, name: "Cliente", phone: null });
+    const shown = { id: business.customer.id, name: "Cliente", wasErased: false };
+    expect(seen.customer).toEqual({ ...shown, phone: null });
   });
 
   it("diz se há como avisar o cliente, sem contar por onde a quem não vê o telefone", async () => {

@@ -50,10 +50,12 @@ describe("convenções do schema", () => {
         AND NOT (policyname = 'tenant_isolation' AND roles = '{agendaia_tenant}')
       ORDER BY 1`);
     expect(others).toEqual([
+      "member_invites only_finished {agendaia_system}",
       "member_invites system_access {agendaia_system}",
       "memberships invited {agendaia_system}",
       "memberships system_access {agendaia_system}",
       "messaging_channels system_access {agendaia_system}",
+      "outbox_events only_finished {agendaia_tenant}",
       "outbox_events system_access {agendaia_system}",
       "password_resets system_access {agendaia_system}",
       "sessions system_access {agendaia_system}",
@@ -63,6 +65,7 @@ describe("convenções do schema", () => {
       "users invited {agendaia_system}",
       "users own_team {agendaia_tenant}",
       "users system_access {agendaia_system}",
+      "users without_business {agendaia_system}",
     ]);
   });
 

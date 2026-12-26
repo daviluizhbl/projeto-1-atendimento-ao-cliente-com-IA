@@ -14,6 +14,9 @@ const REPLY_HOURS = 24;
 /** Depois disto sem resposta, a conversa que um colega assumiu passa a ser assunto de todos. */
 const PATIENCE_MINUTES = 10;
 
+/** De quem teve os dados apagados não sobra o que ler. */
+const OF_SOMEONE = { customer: { anonymizedAt: null } };
+
 /** O que os dois lados viram ou ainda vão ver. Rascunho não é conversa. */
 const HISTORY: MessageStatus[] = ["received", "queued", "sent", "delivered", "read", "failed"];
 
@@ -49,7 +52,7 @@ export function listConversations(
 ) {
   return withTenant(tenantId, async (db) => {
     const conversations = await db.conversation.findMany({
-      where: { tenantId, status: status ?? { not: "closed" }, category, priority },
+      where: { tenantId, status: status ?? { not: "closed" }, category, priority, ...OF_SOMEONE },
       orderBy: status === "waiting_human" ? MOST_URGENT_FIRST : LATEST_FIRST,
       take: PAGE,
       ...(after && { cursor: { tenantId_id: { tenantId, id: after } }, skip: 1 }),
@@ -96,7 +99,7 @@ async function lastMessages(
 export function readConversation(tenantId: string, id: string, before?: string) {
   return withTenant(tenantId, async (db) => {
     const conversation = await db.conversation.findUnique({
-      where: { tenantId_id: { tenantId, id } },
+      where: { tenantId_id: { tenantId, id }, ...OF_SOMEONE },
       select: SUMMARY,
     });
     if (!conversation) throw new NotFoundError("Não encontramos esta conversa.");

@@ -130,8 +130,12 @@ describe("lembrete depois do teto", () => {
     const { events } = await listStuckEvents(business.tenantId);
     expect(events).toMatchObject([{ type: "reminder.due", errorCode: "daily_message_limit" }]);
     // Recusado na hora: insistir a manhã toda não mudaria nada.
-    const [reminder] = await storedEvents(business.tenantId, "reminder.due");
-    expect(reminder).toMatchObject({ status: "dead", attempts: 1, sentAt: null });
+    const reminders = await storedEvents(business.tenantId, "reminder.due");
+    expect(reminders.find(({ id }) => id === events[0]?.id)).toMatchObject({
+      status: "dead",
+      attempts: 1,
+      sentAt: null,
+    });
 
     await setLimit(LIMIT + 1);
     const later = addMinutes(dayBefore, 30);

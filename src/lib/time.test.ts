@@ -5,6 +5,7 @@ import {
   daysBetween,
   instantAt,
   localDate,
+  localIso,
   localDayRange,
   weekdayOf,
 } from "./time";
@@ -54,6 +55,14 @@ describe("localDate", () => {
   it("usa o calendário do negócio, não o do servidor", () => {
     expect(localDate(new Date("2027-01-01T01:00:00Z"), SAO_PAULO)).toBe("2026-12-31");
     expect(localDate(new Date("2027-01-01T01:00:00Z"), "UTC")).toBe("2027-01-01");
+  });
+});
+
+describe("localIso", () => {
+  it("escreve a hora do negócio e a diferença para UTC", () => {
+    const instant = new Date("2027-01-01T01:00:00Z");
+    expect(localIso(instant, SAO_PAULO)).toBe("2026-12-31T22:00:00.000-03:00");
+    expect(new Date(localIso(instant, SAO_PAULO))).toEqual(instant);
   });
 });
 

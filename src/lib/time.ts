@@ -55,6 +55,10 @@ export function localDate(instant: Date, timezone: string): string {
   ].join("-");
 }
 
+/** O instante escrito na hora local, com a diferença para UTC: 2027-03-01T09:00:00.000-03:00. */
+export const localIso = (instant: Date, timezone: string): string =>
+  new TZDate(instant, timezone).toISOString();
+
 /** Instante em que o relógio local marca `minuteOfDay` (540 = 09:00) no dia AAAA-MM-DD. */
 export function instantAt(date: string, minuteOfDay: number, timezone: string): Date {
   const midnight = new TZDate(`${date}T00:00:00Z`, "UTC");

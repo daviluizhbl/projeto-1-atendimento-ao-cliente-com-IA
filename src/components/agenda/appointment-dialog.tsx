@@ -35,6 +35,7 @@ const detailsSchema = z.object({
       id: z.string(),
       name: z.nullable(z.string()),
       phone: z.nullable(z.string()),
+      wasErased: z.boolean(),
     }),
     canNotify: z.boolean(),
   }),
@@ -182,12 +183,16 @@ function AppointmentDetails({ appointment, setup, settle, confirm, goTo }: Detai
           <>
             <dt>Cliente</dt>
             <dd>
-              <Link
-                href={`/painel/clientes/${customer.id}`}
-                className="underline underline-offset-4"
-              >
-                Ver o cadastro
-              </Link>
+              {customer.wasErased ? (
+                "Dados apagados"
+              ) : (
+                <Link
+                  href={`/painel/clientes/${customer.id}`}
+                  className="underline underline-offset-4"
+                >
+                  Ver o cadastro
+                </Link>
+              )}
             </dd>
           </>
         )}

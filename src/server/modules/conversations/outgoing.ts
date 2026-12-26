@@ -147,13 +147,15 @@ export async function settleMessage(
   const { messageId: id } = payload;
   const { sentAt, externalId } = delivery;
   const sent = { sentAt, externalId, errorCode: null };
+  // Sem texto: os dados do cliente foram apagados enquanto ela saía, e o ID traria o telefone.
+  const message = { tenantId, id, body: { not: null } };
   // Uma gravação só: a segunda travaria também a conversa, que deve vir antes da mensagem.
   const { count } = await db.message.updateMany({
-    where: { tenantId, id, status: { in: ["queued", "failed", "discarded"] } },
+    where: { ...message, status: { in: ["queued", "failed", "discarded"] } },
     data: { ...sent, status: "sent" },
   });
   // O aviso de entrega chegou antes de nós: entregue não volta a ser enviada.
-  if (count === 0) await db.message.updateMany({ where: { tenantId, id }, data: sent });
+  if (count === 0) await db.message.updateMany({ where: message, data: sent });
 }
 
 /** A resposta não saiu ou não chegou. Se quem respondia era o robô, a equipe precisa ver. */
