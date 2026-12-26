@@ -218,12 +218,15 @@ it("traz tudo o que se guarda sobre a pessoa, na hora do negócio", async () => 
   });
 });
 
-it("só traz o que é da pessoa pedida", async () => {
+it.each([
+  ["com outro telefone", "+5511955550000"],
+  ["sem telefone", null],
+])("só traz o que é da pessoa pedida, %s", async (_, phone) => {
   await createHistory();
-  const other = await createCustomer(tenantId, { name: "Outra", phone: null });
+  const other = await createCustomer(tenantId, { name: "Outra", phone });
   const copy = await exportCustomer(tenantId, other.id, SYSTEM, NOW);
   expect(copy).toMatchObject({
-    cadastro: { nome: "Outra", telefone: null },
+    cadastro: { nome: "Outra", telefone: phone },
     horarios: [],
     listaDeEspera: [],
     conversas: [],
