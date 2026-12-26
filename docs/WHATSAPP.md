@@ -4,7 +4,7 @@ O AgendaIA roda sem nada disto: o negócio de exemplo usa um canal simulado, e r
 
 > **Ainda não foi testado de verdade.** O código segue a documentação da Meta (Graph API `v27.0`) e foi conferido contra servidores de imitação. Nenhuma mensagem chegou a um telefone, e o prompt nunca rodou em um modelo real. Comece por um número de teste, com o seu próprio telefone do outro lado.
 >
-> **Ainda não é hora de atender clientes.** Faltam avaliar o modelo de IA que você escolher (seção 5) e a instalação em produção (Fase 6).
+> **Este é um dos passos para atender clientes, e não o último.** A lista inteira está em [GO_LIVE](GO_LIVE.md).
 
 ## O que só você consegue providenciar
 
@@ -18,7 +18,7 @@ O AgendaIA roda sem nada disto: o negócio de exemplo usa um canal simulado, e r
 
 ## 1. Variáveis de ambiente
 
-Vão no `.env` dos dois processos, `web` e `worker`. Nunca no `.env.example`, que fica no repositório.
+Em produção, vão em `deploy/.env`, e passam a valer com `sh update.sh`. Na sua máquina, vão no `.env`. Nunca no `.env.example`, que fica no repositório.
 
 | Variável | De onde vem |
 | --- | --- |
@@ -45,10 +45,10 @@ curl -X POST "https://graph.facebook.com/v27.0/ID_DA_CONTA/subscribed_apps" \
 ## 3. Ligar o número ao negócio
 
 ```bash
-npm run channel:register -- barbearia-do-largo 123456789012345 "(11) 3000-0000"
+docker compose run --rm admin npm run channel:register -- barbearia-do-largo 123456789012345 "(11) 3000-0000"
 ```
 
-São o endereço (slug) do negócio, o ID do número na Meta (*phone number ID*, que não é o telefone) e o telefone que aparece para as pessoas.
+São o endereço (slug) do negócio, o ID do número na Meta (*phone number ID*, que não é o telefone) e o telefone que aparece para as pessoas. O comando roda no servidor, em `deploy/`; na sua máquina, comece do `npm`.
 
 - **É ação da plataforma,** com o dono do banco (`DATABASE_ADMIN_URL`). Quem registrasse o número de outro negócio leria as conversas dele, e por isso não há como fazer isto pelo painel.
 - **Um número por negócio.** O comando desliga os outros dele, inclusive o simulado.
@@ -102,12 +102,12 @@ Categoria **Autenticação**, com o botão de copiar código. O texto é da pró
 
 | Variável | Valor |
 | --- | --- |
-| `AI_PROVIDER` | `anthropic` ou `openai`. `off` desliga; `fake` são regras simples, só para desenvolvimento |
+| `AI_PROVIDER` | `anthropic` ou `openai`. `off` desliga; `fake` são regras simples, só para desenvolvimento: em produção, o sistema não sobe com ele |
 | `AI_MODEL` | O ID do modelo. Ele precisa aceitar saída JSON com schema (*structured outputs*) e, na Anthropic, o parâmetro `effort` |
 | `ANTHROPIC_API_KEY` ou `OPENAI_API_KEY` | A chave do provedor escolhido |
 | `AI_INPUT_PRICE_PER_MTOK` e `AI_OUTPUT_PRICE_PER_MTOK` | Opcionais: os preços do modelo, para `ai_runs` estimar o custo de cada chamada |
 
-Reinicie o worker: só ele fala com a IA. Cada negócio ainda pode desligá-la no painel, em Configurações, Robô.
+Valem com `sh update.sh`; na sua máquina, reinicie o worker, que é quem fala com a IA. Cada negócio ainda pode desligá-la no painel, em Configurações, Robô.
 
 **Antes de atender clientes com ela,** avalie o modelo: `npm run eval` passa por ele 155 mensagens rotuladas e conta os erros críticos, com meta zero. O passo a passo está em [evals/README.md](../evals/README.md). Nenhum modelo foi avaliado até aqui.
 
@@ -130,11 +130,11 @@ Com os dois processos no ar, do seu telefone:
 | Responde 200, e nada acontece | O log avisa "webhook de um número que não atende ninguém": repita o passo 3 com o ID certo |
 | A mensagem entra, e a resposta não sai | O worker está parado (`/health` mostra a fila em `down`) ou o envio falha: veja Configurações, Situação |
 
-No painel, Configurações, Situação mostra o que o sistema desistiu de enviar e o que a Meta aceitou e depois não entregou. Corrigida a causa, dá para tentar de novo por ali. `npm run outbox:dead` lista o de todos os negócios, com o [código da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes), e `npm run outbox:dead -- ID` devolve à fila. Os códigos mais comuns:
+No painel, Configurações, Situação mostra o que o sistema desistiu de enviar e o que a Meta aceitou e depois não entregou. Corrigida a causa, dá para tentar de novo por ali. Quem cuida do servidor vê o de todos os negócios e devolve à fila de uma vez: veja [RUNBOOK](RUNBOOK.md#mensagens-que-o-sistema-desistiu-de-enviar). Os [códigos da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes) mais comuns:
 
 | Código | Quer dizer |
 | --- | --- |
-| `messaging_unavailable` | Falta o `WHATSAPP_ACCESS_TOKEN` no processo do worker |
+| `messaging_unavailable` | Falta o `WHATSAPP_ACCESS_TOKEN` |
 | `daily_message_limit` | As mensagens pagas do dia acabaram. Aumente o limite em Configurações, WhatsApp e lembretes, e mande de novo |
 | `meta_190` | O token venceu ou foi revogado |
 | `meta_130403` | O negócio bloqueou essa pessoa no WhatsApp. Desbloqueada, ela volta a receber |

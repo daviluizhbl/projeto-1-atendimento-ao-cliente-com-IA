@@ -532,3 +532,64 @@ Uma versão em uso com falha conhecida vira PR. Atualização de rotina continua
 
 **Por quê:** as versões são exatas (decisão 15), e várias estão presas por um motivo. PRs de rotina toda semana esconderiam o que importa.
 **Depende de** "Dependabot alerts" e "Dependabot security updates", ligados por quem administra o repositório no GitHub. O arquivo sozinho não liga nada.
+
+## Entrega
+
+### 73. Produção em um servidor só, com Docker Compose
+
+`deploy/` sobe tudo em uma máquina: proxy, site, worker, Postgres, Redis e as cópias do banco. [DEPLOY](DEPLOY.md#em-outra-hospedagem) diz o que outra hospedagem precisa oferecer.
+
+**Por quê:** é o que os primeiros negócios precisam, roda igual em qualquer provedor e cabe em um arquivo que dá para ler inteiro. A cópia do banco e o `.env` bastam para subir em outro servidor.
+**Custo aceito:** se a máquina cair, todos os negócios param até ela voltar. Quando isso ficar caro, o primeiro passo é um Postgres gerenciado.
+
+### 74. Uma imagem para o site e o worker, outra para as migrations
+
+O site é a saída `standalone` do Next. O worker vira um arquivo só, com o esbuild, e vai na mesma imagem, com outro comando. A imagem `admin` leva o código e o Prisma, aplica as migrations e sai.
+
+**Por quê:** site e worker são sempre da mesma versão, e o que fica exposto na internet não recebe a senha do dono do banco.
+**Não substitui a decisão 1:** continua um pacote só.
+
+### 75. Traefik na frente, na rede do servidor, com limite por endereço
+
+Só ele abre portas para fora. Cuida do certificado, do HTTPS e de quem insiste demais.
+
+**Por quê:** 200 conexões sem parar deixavam todas as telas um segundo mais lentas. Com o limite, quase não se nota. Ele também joga fora o `x-forwarded-for` que o visitante inventa.
+**Na rede do servidor, e não na do Docker,** para enxergar quem chega por IPv6. Pela do Docker, todos pareceriam o mesmo e dividiriam um limite.
+**Só quem lê espera o site voltar.** Durante a troca de versão, o proxy repete o pedido por alguns segundos. Com o que grava, não: em teste, uma gravação chegou dez vezes.
+**Descartado:** Caddy, que só limita pedidos com um módulo de terceiros.
+
+### 76. O primeiro negócio nasce por comando
+
+`npm run business:create` cria o negócio e o convite do dono, e mostra o link.
+
+**Por quê:** só se entra por convite (decisão 26), e no primeiro dia não há quem convide. Cadastro aberto traria cobrança e abuso, que não são do MVP.
+**O link aparece para quem roda o comando,** porque ainda não há e-mail (decisão 55). Vale uma vez e por 7 dias. Enquanto ninguém entrou, repetir o comando o troca; depois, o comando recusa.
+
+### 77. Produção recusa o que é de mentira
+
+Fora de `localhost`, o build de produção não sobe com `AI_PROVIDER=fake`, com `EMAIL_PROVIDER=fake` nem com `APP_URL` sem `https`.
+
+**Por quê:** os três falham calados. O robô responderia por regras de teste, o convite diria "enviado" sem sair, e o cookie da sessão viajaria aberto.
+**O canal simulado do WhatsApp continua permitido:** é por negócio, e as telas dizem que é demonstração.
+
+### 78. A versão nova só entra depois que tudo deu certo
+
+`deploy/update.sh` monta, confere as variáveis, copia o banco, aplica as migrations e só então troca o site e o worker.
+
+**Por quê:** `docker compose up` derruba a versão antiga primeiro. No ensaio, uma migration com defeito deixou o site fora do ar, e voltar à versão anterior também falhava.
+**A versão antiga atende com o banco já novo,** por alguns segundos, ou por dias se alguém voltar atrás. Por isso apagar ou renomear uma coluna em uso vai em duas entregas.
+**Migration é tudo ou nada.** `db:migrate:new` a cria entre `BEGIN` e `COMMIT`: o Prisma não abre transação, e uma falha no meio deixava parte dela no banco.
+
+### 79. Cópia do banco a cada seis horas, e restaurar não apaga nada
+
+**Por quê:** `pg_dump` não pede nada além do Postgres, e a cópia abre em outro servidor, com outras senhas. Restaurar troca o nome do banco atual em vez de apagá-lo: se a cópia não prestar, o que havia continua lá.
+**Custo aceito:** até seis horas de agendamentos podem se perder. Reduzir a minutos pede o arquivamento contínuo do Postgres, que os gerenciados costumam trazer.
+**Levá-las para fora do servidor é de quem o opera:** exige uma conta em outro lugar.
+
+### 80. O worker mostra que está vivo com um arquivo
+
+A cada volta na fila ele toca um arquivo, e a checagem do contêiner falha se passar de um minuto.
+
+**Por quê:** ele não atende pela rede. Um processo de pé com a varredura parada pareceria saudável.
+**O Docker não reinicia quem está assim,** só mostra. Quem avisa uma pessoa é o monitoramento do `/health`, que acusa o primeiro envio com mais de um minuto de atraso.
+**Descartado:** abrir uma porta HTTP só para isso.
