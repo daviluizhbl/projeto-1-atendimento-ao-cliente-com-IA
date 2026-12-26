@@ -65,6 +65,13 @@ test("campos inválidos: cada erro fica ligado ao seu campo", async ({ page }) =
 
 test("só com o teclado: Enter no e-mail passa para a senha, e na senha entra", async ({ page }) => {
   await page.goto("/login");
+  // Antes de o JavaScript assumir a tela, o Enter envia o formulário: é o caso do teste "enviar
+  // antes de o JavaScript carregar". O React marca o campo quando assume.
+  const isReady = () =>
+    page
+      .getByLabel("E-mail")
+      .evaluate((field) => Object.keys(field).some((key) => key.startsWith("__reactProps")));
+  await expect.poll(isReady).toBe(true);
   await page.keyboard.press("Tab");
   await page.keyboard.type(DEMO_LOGINS.owner);
   await page.keyboard.press("Enter");

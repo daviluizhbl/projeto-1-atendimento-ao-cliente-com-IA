@@ -18,7 +18,7 @@ import { actorOf, requireTeamChange, type Principal } from "./principal";
 import { openSession } from "./sessions";
 import { requireFreeProfessional } from "./team";
 
-const VALID_DAYS = 7;
+export const INVITE_DAYS = 7;
 /** Cada um é um e-mail na caixa de alguém que pode não esperar por ele. */
 export const INVITES_PER_BUSINESS = { name: "invite:business", points: 30, seconds: 60 * 60 };
 /** O segredo do link não se adivinha: isto poupa a conta da senha, que é cara de propósito. */
@@ -131,10 +131,13 @@ export const revokeInvite = (principal: Principal, id: string, now = new Date())
     await audit(db, principal, id, "revoked");
   });
 
-const linkTo = (token: string, now: Date) => ({
+export const linkTo = (token: string, now: Date) => ({
   tokenHash: sha256(token),
-  expiresAt: addDays(now, VALID_DAYS),
+  expiresAt: addDays(now, INVITE_DAYS),
 });
+
+/** Depois do #: o navegador não manda esse trecho ao servidor, então ele não cai em log. */
+export const inviteUrl = (appUrl: string, token: string): string => `${appUrl}/convite#${token}`;
 
 /** Quem falhou aparece na lista como não enviado, e a equipe reenvia. */
 async function deliver(
@@ -143,12 +146,14 @@ async function deliver(
   email: string,
   token: string,
 ): Promise<void> {
-  // Depois do #: o navegador não manda esse trecho ao servidor, então ele não cai em log.
-  const url = `${getEnv().APP_URL}/convite#${token}`;
   try {
     await sendEmail({
       to: email,
-      content: { kind: "team_invite", businessName: tenant.name, url },
+      content: {
+        kind: "team_invite",
+        businessName: tenant.name,
+        url: inviteUrl(getEnv().APP_URL, token),
+      },
     });
   } catch (error) {
     getLogger().error({ err: error, inviteId: id }, "o convite não saiu");

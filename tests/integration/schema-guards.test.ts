@@ -1,12 +1,32 @@
 import { execFile } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { createPrismaClient } from "@/server/platform/db/connection";
+import { allOrNothing } from "../../scripts/new-migration";
 import { adminDb } from "../support/fixtures";
 
 // Convenções que uma migration futura pode quebrar sem que nenhuma tela perceba.
 
 const names = async (query: Promise<{ name: string }[]>) => (await query).map(({ name }) => name);
+
+describe("migrations", () => {
+  /** A última de antes da regra. Migration aplicada não se edita. */
+  const LAST_WITHOUT_RULE = "20261226035527_phase_5_count_message_once";
+  const isAllOrNothing = (sql: string) =>
+    /^BEGIN;\n[\s\S]*\nCOMMIT;$/.test(sql.trim()) || sql.includes("CONCURRENTLY");
+
+  it("toda migration nova é tudo ou nada", () => {
+    expect(isAllOrNothing(allOrNothing("CREATE TABLE nova ();"))).toBe(true);
+    const halfway = readdirSync("prisma/migrations")
+      .filter((name) => /^\d/.test(name) && name > LAST_WITHOUT_RULE)
+      .filter((name) => {
+        const sql = readFileSync(`prisma/migrations/${name}/migration.sql`, "utf8");
+        return !isAllOrNothing(sql);
+      });
+    expect(halfway).toEqual([]);
+  });
+});
 
 describe("convenções do schema", () => {
   it("toda tabela tem Row Level Security ligado", async () => {

@@ -36,8 +36,13 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 | `npm run db:migrate` | Aplica migrations pendentes |
 | `npm run db:migrate:new -- <nome>` | Cria uma migration a partir do `schema.prisma`, sem aplicar |
 | `npm run db:seed` | Recria o negócio de exemplo |
+| `npm run build` e `npm start` | Monta o site e o worker em `.next/standalone`, como em produção, e roda o site |
+| `npm run business:create -- <slug> "<nome>" <e-mail do dono>` | Cria um negócio e o link com que o dono entra |
+| `npm run password:link -- <e-mail da conta>` | Mostra o link de senha nova de quem a perdeu ou teve vazada |
 | `npm run channel:register -- <slug> <id do número> <telefone>` | Liga um número de WhatsApp a um negócio |
-| `npm run outbox:dead` | Lista o que a fila abandonou; com IDs, devolve à fila |
+| `npm run outbox:dead` | Lista o que a fila abandonou; com IDs ou `--all`, devolve à fila |
+
+Em produção eles mudam de forma: `docs/DEPLOY.md`.
 
 ## Onde cada coisa mora
 
@@ -48,6 +53,8 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 - `src/server/modules/<domínio>/`: regra de negócio. Não importa Next nem React, porque o worker também usa.
 - `src/worker/`: o outro processo. Só liga os eventos do outbox a quem os trata.
 - `prisma/`: schema, migrations e seed.
+- `scripts/`: comandos da plataforma e o que completa o build.
+- `deploy/`: produção (serviços, proxy, cópias do banco, `update.sh` e `check.sh`). O `Dockerfile` fica na raiz.
 - `tests/`: integração com Postgres e Redis reais; `tests/worker/` tem banco próprio, porque a varredura pega eventos de todos os negócios. Teste unitário fica ao lado do arquivo testado.
 - `e2e/`: Playwright.
 - `evals/`: avaliação da IA. Mudou mensagem, rótulo, palavra-chave ou o `fake`? Rode `npm run eval` e versione o relatório (`git add -f`), ou um teste falha.
@@ -60,6 +67,7 @@ O ESLint cobra essas fronteiras.
 - TypeScript estrito, sem `any`. Entrada externa (HTTP, IA, webhook, ambiente) entra por Zod.
 - Erro de negócio é classe que estende `AppError`, com código estável e mensagem pública em pt-BR.
 - Funções pequenas. Comentário explica o porquê, não repete o código.
+- **Variável de ambiente nova** entra em `platform/config/env.ts`, nos dois `.env.example`, em `deploy/docker-compose.yml` e em `docs/DEPLOY.md`. `env.test.ts` falha se faltar.
 - Commits em pt-BR no formato `tipo(escopo): resumo` (`feat`, `fix`, `docs`, `test`, `chore`).
 
 ## Banco de dados
@@ -68,6 +76,8 @@ O ESLint cobra essas fronteiras.
 - Horário de funcionamento e turnos são minutos desde a meia-noite local (`540` = 09:00).
 - Dinheiro em centavos inteiros (`price_cents`), sempre BRL.
 - Migration já aplicada não se edita: crie outra.
+- **Migration é tudo ou nada.** `db:migrate:new` a cria entre `BEGIN` e `COMMIT`: sem eles, uma falha no meio deixa parte dela no banco, e nenhuma atualização seguinte passa. Tire-os só do que não aceita transação, como `CREATE INDEX CONCURRENTLY`.
+- **A versão anterior precisa funcionar com o banco novo** (decisão 78): apagar ou renomear o que está em uso vai em duas entregas.
 - **Tabela nova com dados de negócio** precisa de: `tenant_id`, `@@unique([tenantId, id])` se alguém for referenciá-la, FKs compostas com `tenant_id` e, na migration, `SELECT app.protect_tenant_table('<tabela>', '<privilégios>')`. `tests/integration/schema-guards.test.ts` falha se faltar.
 - **Regra de valor nova (CHECK)** precisa de um caso em `tests/integration/valid-values.test.ts`, que também falha se faltar.
 - **Coluna nova que possa citar um cliente** entra em `modules/privacy/` (apagar, exportar e limpar) e na tabela de LGPD de `docs/DATA_MODEL.md`.
@@ -94,6 +104,13 @@ O ESLint cobra essas fronteiras.
 - **Amarelo só para o que espera a equipe** (decisão 32), e nunca na página pública.
 - **Mudança que devolve `affected`** mostra os atingidos (`agenda/affected-list.tsx`).
 
+## Produção
+
+- **Só `deploy/update.sh` troca a versão.** `docker compose up` derruba a antiga antes de saber se as migrations passam.
+- **O worker roda empacotado em um arquivo** (`scripts/package-build.ts`). O que ele ler do disco, ou importar por um caminho montado na hora, não vai junto.
+- **O proxy repete o `GET` que falha com 502.** Rota nova que grava não pode ser `GET`.
+- **As consultas de `docs/RUNBOOK.md` são testadas** (`runbook.test.ts`). Mudou uma coluna que elas leem, mude a consulta.
+
 ## Testes
 
 - Regra de banco se prova no Postgres real, não em mock.
@@ -114,6 +131,7 @@ O ESLint cobra essas fronteiras.
 - **Prisma fixo na versão 7.** Não rode `npx prisma@latest`: o 8 é outro produto, com outra API (ver DECISIONS).
 - **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build, e ler o relógio logo depois do cookie grava erro no log: antes, `await io()` (de `next/cache`), como em `painel/current-principal.ts`.
 - **O Next guarda até três páginas anteriores montadas e escondidas** (`<Activity>`), com o que foi digitado nelas. Quem sai, troca de negócio ou deixa de ser quem era precisa recarregar a aba. E, no Playwright, `getByLabel` e `getByText` acham também as escondidas: prefira `getByRole`. O endereço muda antes de a página anterior sumir: espere algo que só a nova tem.
+- **Enter antes de o JavaScript carregar envia o formulário,** e o React repete o envio quando chega. Teste que usa o teclado logo depois de `goto` espera por ele, como em `e2e/login.spec.ts`.
 - **Playwright fixo em 1.63.0**, a versão que casa com o Chromium pré-instalado no ambiente de nuvem. Mas a nuvem abre o Chromium 159, e o CI, o 153: o que só falha no CI se repete na nuvem com `launchOptions.executablePath` em `/opt/pw-browsers/headless_shell_as_downloaded/chrome-headless-shell`.
 
 ## Subagentes

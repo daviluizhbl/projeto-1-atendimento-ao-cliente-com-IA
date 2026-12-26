@@ -11,7 +11,7 @@ import { createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures"
 import { signIn } from "./sign-in";
 
 // As regras são provadas nos testes de integração. Aqui o aviso chega por HTTP ao build que vai
-// para o ar, e quem responde é o worker de verdade, em outro processo, com a IA simulada.
+// para o ar, e quem responde é o worker do mesmo build, em outro processo, com a IA simulada.
 
 const env = isolatedEnv("e2e");
 const WEBHOOK = "/api/webhooks/whatsapp";
@@ -42,7 +42,7 @@ test("a Meta confirma o endereço do webhook só com o token combinado", async (
 test.describe("com o worker no ar", () => {
   let worker: ChildProcess;
   test.beforeAll(() => {
-    worker = spawn(process.execPath, ["--import", "tsx", "src/worker/main.ts"], {
+    worker = spawn(process.execPath, [".next/standalone/worker.mjs"], {
       stdio: ["ignore", "inherit", "inherit"],
       env: { ...process.env, ...env },
     });

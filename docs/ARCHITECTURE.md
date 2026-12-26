@@ -50,6 +50,8 @@ A página pública e o painel entram direto no **backend da agenda**, sem passar
 
 É **um único pacote** com dois pontos de entrada, não um monorepo (motivo em [DECISIONS](DECISIONS.md)).
 
+Em produção, os dois saem da mesma imagem, atrás de um proxy que cuida do HTTPS e limita os pedidos de cada endereço. O desenho está em [DEPLOY](DEPLOY.md#o-que-sobe).
+
 ## Módulos e fronteiras
 
 ```
@@ -95,6 +97,8 @@ src/
                           e apaga o que venceu
 evals/                    avaliação da IA: mensagens, pontos       F5
                           e relatórios
+deploy/                   produção: serviços, proxy, cópias do     F6
+                          banco, atualização e conferência
 ```
 
 Regras, cobradas pelo ESLint:
@@ -418,6 +422,8 @@ Marcar, remarcar, bloquear, entrar na espera, aceitar oferta, confirmar o códig
 
 O de horários futuros é aproximado: pedidos simultâneos para profissionais diferentes podem passar um pouco dele.
 
+Estes protegem senha, telefone e custo. Quem protege a máquina é o proxy, que recusa antes de o pedido chegar ao site: 20 por segundo em cada endereço, com folga para 200 de uma vez. Arquivos e avisos do WhatsApp têm limites próprios, em [`deploy/proxy.yml`](../deploy/proxy.yml).
+
 ## O que acontece quando algo cai
 
 | Falha | Comportamento | Fase |
@@ -433,7 +439,10 @@ O de horários futuros é aproximado: pedidos simultâneos para profissionais di
 | Worker morre no meio | O prazo do evento vence e outro worker o retoma. No banco nada se repete. A mensagem que já tinha saído só vai de novo se a Meta não avisar antes que a recebeu | 2, 3 |
 | Dois clientes no mesmo horário | Um fica com ele. Os outros recebem alternativas | 1 (constraint), 2 |
 | Banco sobrecarregado | Quem espera mais de dois segundos por uma conexão recebe 503 e pode tentar de novo com a mesma chave | 2 |
-| Banco fora | `/health` responde 503 e o balanceador tira a instância. O webhook responde 500, e a Meta manda de novo o que não entrou | 1, 3 |
+| Banco fora | `/health` responde 503. O webhook responde 500, e a Meta manda de novo o que não entrou. O site volta sozinho com o banco | 1, 3 |
+| Troca de versão | Quem abre uma página espera cerca de um segundo. Quem salvava naquele instante vê um erro, e tentar de novo não repete nada | 6 |
+| Alguém insiste sem parar | O proxy responde 429 a esse endereço, e os outros quase não notam | 6 |
+| Servidor reiniciado | Tudo volta sozinho, e a fila continua de onde parou | 6 |
 
 ## O que a IA devolve
 
@@ -513,3 +522,5 @@ interface EmailProvider {
 - Chaves sensíveis (senha, token, cookie, telefone, e-mail, nome, texto de mensagem) são censuradas pelo logger no primeiro e no segundo nível do objeto. É rede de proteção: lista e nível mais fundo passam, e a regra continua sendo não mandá-las.
 - Erro de página também aparece no console do próprio Next, fora do JSON. Por isso `withTenant` e `withSystem` tiram os dados da consulta da mensagem de erro do Prisma antes de ela subir.
 - `GET /health`: `ok`, `degraded` (Redis fora ou evento parado há mais de um minuto; o painel funciona) ou `down` com 503 (banco fora). Evento `dead` não aparece aqui: está no log, em `npm run outbox:dead` e no painel do negócio, que avisa no menu e lista em Configurações, Situação.
+- O worker toca um arquivo a cada volta na fila (`worker/heartbeat.ts`), e o contêiner aparece como `unhealthy` se ele parar por um minuto.
+- O que fazer com cada sinal está em [RUNBOOK](RUNBOOK.md).

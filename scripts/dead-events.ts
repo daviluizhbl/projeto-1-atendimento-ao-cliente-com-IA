@@ -23,12 +23,12 @@ export const listDeadEvents = (prisma: PrismaClient) =>
   });
 
 /**
- * Devolve à fila, com todas as tentativas. Quem processa decide com os dados de agora: um
- * lembrete de ontem não sai. Diz quantos voltaram.
+ * Devolve à fila, com todas as tentativas; sem IDs, tudo o que houver. Quem processa decide com
+ * os dados de agora: um lembrete de ontem não sai. Diz quantos voltaram.
  */
-export async function retryDeadEvents(prisma: PrismaClient, ids: string[]): Promise<number> {
+export async function retryDeadEvents(prisma: PrismaClient, ids?: string[]): Promise<number> {
   const { count } = await prisma.outboxEvent.updateMany({
-    where: { id: { in: ids }, ...STUCK },
+    where: { ...(ids && { id: { in: ids } }), ...STUCK },
     data: { status: "pending", attempts: 0, availableAt: new Date() },
   });
   return count;
@@ -42,6 +42,10 @@ async function main(): Promise<void> {
 
   const prisma = createPrismaClient(url);
   try {
+    if (ids.includes("--all")) {
+      console.log(`Voltaram para a fila: ${await retryDeadEvents(prisma)}.`);
+      return;
+    }
     if (ids.length > 0) {
       console.log(`Voltaram para a fila: ${await retryDeadEvents(prisma, ids)} de ${ids.length}.`);
       return;

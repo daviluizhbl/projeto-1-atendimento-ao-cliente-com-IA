@@ -23,12 +23,13 @@ export default defineConfig({
     // npm run test:e2e -- --project carga --no-deps
     { name: "carga", testMatch: LOAD, dependencies: ["computador", "celular"] },
   ],
-  // Contra o build de produção: é ele que vai para o ar, e o modo dev esconde erros.
+  // Contra a pasta que vai para o servidor (scripts/package-build.ts): o modo dev esconde erros.
   webServer: {
-    command: `npm run build && npm start -- -p ${port}`,
+    command: "npm run build && npm start",
     // O banco só é criado depois, pelo globalSetup: espera uma página que não o consulta.
     url: `${env.APP_URL}/login`,
-    env: { ...env, NODE_ENV: "production" },
+    // Há terminal que exporta HOSTNAME com o nome da máquina, e o servidor só atenderia por ele.
+    env: { ...env, NODE_ENV: "production", PORT: port, HOSTNAME: "0.0.0.0" },
     timeout: 180_000,
   },
 });

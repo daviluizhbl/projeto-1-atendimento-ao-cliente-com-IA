@@ -1,0 +1,65 @@
+# Quem entra e com que pressa. O Traefik lê este arquivo; o resto dele está no docker-compose.yml.
+#
+# Os limites do app protegem senha, telefone e custo. Os daqui protegem a máquina: quem insiste sem
+# parar recebe 429 do proxy, que gasta muito menos do que o site para dizer não.
+#
+# "burst" é quanto cabe de uma vez, e "average", quantos por segundo voltam a caber. Contam por
+# endereço; em IPv6, por bloco /64, que é o que uma conexão recebe.
+http:
+  routers:
+    # Entre os que servem, o Traefik usa o de regra mais comprida.
+    site:
+      rule: Host(`{{ env "DOMAIN" }}`)
+      service: web
+      middlewares: [limite-site]
+    # Só o que lê espera o site voltar: repetir o que grava poderia gravar duas vezes.
+    paginas:
+      rule: Host(`{{ env "DOMAIN" }}`) && Method(`GET`)
+      service: web
+      middlewares: [limite-site, espera-reinicio]
+    # Sem um destes arquivos a tela não abre, e uma visita pede dezenas de uma vez.
+    arquivos:
+      rule: Host(`{{ env "DOMAIN" }}`) && PathPrefix(`/_next/static/`)
+      service: web
+      middlewares: [limite-arquivos, espera-reinicio]
+    # A Meta manda os avisos de todos os negócios a partir de poucos endereços.
+    webhook:
+      rule: Host(`{{ env "DOMAIN" }}`) && PathPrefix(`/api/webhooks/`)
+      service: web
+      middlewares: [limite-webhook, simultaneos-webhook]
+
+  middlewares:
+    limite-site:
+      rateLimit:
+        average: 20
+        burst: 200
+        sourceCriterion: { ipStrategy: { ipv6Subnet: 64 } }
+    limite-arquivos:
+      rateLimit:
+        average: 200
+        burst: 2000
+        sourceCriterion: { ipStrategy: { ipv6Subnet: 64 } }
+    limite-webhook:
+      rateLimit:
+        average: 100
+        burst: 500
+        sourceCriterion: { ipStrategy: { ipv6Subnet: 64 } }
+    # O site lê cada aviso inteiro, até 4 MB, antes de saber se é falso.
+    simultaneos-webhook:
+      inFlightReq:
+        amount: 20
+        sourceCriterion: { ipStrategy: { ipv6Subnet: 64 } }
+
+    # Na troca de versão o site some por cerca de um segundo. Quem está abrindo uma página espera,
+    # em vez de ver um erro.
+    espera-reinicio:
+      retry:
+        attempts: 10
+        initialInterval: 200ms
+        status: ["502"]
+
+  services:
+    web:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:3000

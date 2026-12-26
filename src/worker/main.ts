@@ -1,12 +1,13 @@
 import { exitIfEnvIsInvalid } from "@/server/platform/config/env";
 import { getLogger } from "@/server/platform/logging/logger";
+import { beat } from "./heartbeat";
 import { startWorker } from "./start-worker";
 
 /** Folga para terminar um envio em andamento. O que passar disso é retomado por outro worker. */
 const SHUTDOWN_LIMIT_MS = 20_000;
 
 exitIfEnvIsInvalid();
-const worker = startWorker();
+const worker = startWorker({ onSweep: beat });
 getLogger().info("worker no ar");
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
