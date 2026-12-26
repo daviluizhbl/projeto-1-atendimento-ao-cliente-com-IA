@@ -91,7 +91,7 @@ GROUP BY type, last_error
 ORDER BY desde;
 ```
 
-**Com `erro` preenchido,** o worker trabalha, e quem recusa é o outro lado: siga para [O WhatsApp está fora do ar](#o-whatsapp-está-fora-do-ar). **Com `erro` vazio,** ninguém está pegando a fila. Resolva nesta ordem, conferindo o `/health` a cada passo:
+**Com `erro` preenchido,** o worker trabalha, e o que falha é aquele envio: a tabela de [O WhatsApp está fora do ar](#o-whatsapp-está-fora-do-ar) diz o motivo. **Com `erro` vazio,** ninguém está pegando a fila. Resolva nesta ordem, conferindo o `/health` a cada passo:
 
 1. Reinicie o que não estiver `(healthy)`. Pode reiniciar os dois sem medo: a fila de verdade está no banco, e o que ficou pela metade é retomado em até um minuto.
 
@@ -152,6 +152,7 @@ ORDER BY quantos DESC;
 | `messaging_unavailable` | Falta `WHATSAPP_ACCESS_TOKEN` em `deploy/.env` |
 | `http_5…`, `TimeoutError` ou `TypeError` | A Meta não respondeu. Se a [situação dela](https://metastatus.com/whatsapp-business-api) disser que há um problema, só resta esperar |
 | Outro `meta_…` | Os mais comuns estão em [WHATSAPP](WHATSAPP.md#6-conferir) |
+| Qualquer outro nome | É defeito do sistema: chame quem programa, com o que disser `docker compose logs --since 30m worker` |
 
 **2. As mensagens não entram?** Procure no log do site:
 
@@ -341,7 +342,8 @@ Troque primeiro, investigue depois. As senhas e chaves do sistema ficam em `depl
 | Chave da IA, token ou chave secreta da Meta | Revogue no painel de quem a deu, ponha a nova em `deploy/.env` e rode `sh update.sh` |
 | `DB_APP_PASSWORD` | Gere outra com `openssl rand -hex 32`, ponha em `deploy/.env` e rode `sh update.sh` |
 | `DB_OWNER_PASSWORD` | Gere outra e troque antes no banco: `docker compose exec postgres psql -U agendaia_owner agendaia -c "ALTER ROLE agendaia_owner PASSWORD 'A-NOVA'"`. Depois, em `deploy/.env`, e rode `sh update.sh` |
-| A senha de alguém do painel, ou o link do convite | Gere um link de senha nova, com o comando abaixo, e mande só à pessoa. Quando ela criar outra, a antiga deixa de valer, e quem estava com a conta aberta sai. Se ela não puder fazer isso já, tire o acesso em Configurações, Equipe, e devolva depois. Só não dá para tirar o do único dono |
+| A senha de alguém do painel | Gere um link de senha nova, com o comando abaixo, e mande só à pessoa. Quando ela criar outra, a antiga deixa de valer, e quem estava com a conta aberta sai. Se ela não puder fazer isso já, tire o acesso em Configurações, Equipe, e devolva depois. Só não dá para tirar o do único dono |
+| O link do convite do dono | Se ninguém o usou, repita o [`business:create`](DEPLOY.md#o-primeiro-negócio): só o link novo vale. Se alguém já entrou por ele, a conta está no e-mail do dono: gere o link de senha nova, como na linha de cima |
 | Não sei o quê | Troque tudo, uma linha por vez, e derrube todas as sessões do painel: `docker compose exec postgres psql -U agendaia_owner agendaia -c "DELETE FROM sessions"` |
 
 ```bash
