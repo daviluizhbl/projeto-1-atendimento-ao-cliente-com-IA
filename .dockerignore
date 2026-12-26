@@ -1,0 +1,15 @@
+# Só entra o que está nesta lista. Assim uma senha ou uma cópia do banco esquecida na pasta não
+# vai parar dentro da imagem.
+*
+!next.config.ts
+!package.json
+!package-lock.json
+!prisma
+!prisma.config.ts
+!scripts
+!src
+!tsconfig.json
+
+src/generated
+**/*.test.ts
+**/.env*

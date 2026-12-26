@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { exitIfEnvIsInvalid, InvalidEnvError, parseEnv } from "./env";
+import { ENV_NAMES, exitIfEnvIsInvalid, InvalidEnvError, parseEnv } from "./env";
 
 const valid = {
   NODE_ENV: "development",
@@ -80,6 +81,17 @@ describe("parseEnv", () => {
     else expect(attempt).toThrow(/APP_URL: em produção precisa ser https/);
   });
 
+  it.each(["EMAIL_PROVIDER", "AI_PROVIDER"])(
+    "%s=fake não atende clientes de verdade, só localhost",
+    (name) => {
+      const production = { ...valid, NODE_ENV: "production", [name]: "fake" };
+      expect(() => parseEnv(production)).not.toThrow();
+      expect(() => parseEnv({ ...production, APP_URL: "https://app.exemplo.com" })).toThrow(
+        new RegExp(`${name}: fake .* em produção, use off`),
+      );
+    },
+  );
+
   it.each(["0", "-1", "1.5", "dois"])("recusa TRUSTED_PROXY_COUNT=%s", (TRUSTED_PROXY_COUNT) => {
     expect(() => parseEnv({ ...valid, TRUSTED_PROXY_COUNT })).toThrow(/TRUSTED_PROXY_COUNT/);
   });
@@ -104,5 +116,39 @@ describe("exitIfEnvIsInvalid", () => {
     const exit = vi.spyOn(process, "exit").mockReturnValue(undefined as never);
     exitIfEnvIsInvalid();
     expect(exit).not.toHaveBeenCalled();
+  });
+});
+
+// Uma variável esquecida em um destes arquivos só apareceria em produção, como um recurso que não
+// liga sem dizer por quê.
+describe("cada variável está em todo lugar em que alguém a procura", () => {
+  const namesIn = (path: string, pattern: RegExp, section = /[\s\S]*/) => {
+    const [text = ""] = section.exec(readFileSync(path, "utf8")) ?? [];
+    return [...new Set([...text.matchAll(pattern)].map(([, name]) => name))].sort();
+  };
+  /** Também as que vêm comentadas, com o valor padrão. */
+  const IN_EXAMPLE = /^(?:# )?([A-Z_]+)=/gm;
+  const STACK = "deploy/docker-compose.yml";
+  // A imagem de produção já traz NODE_ENV.
+  const toFill = ENV_NAMES.filter((name) => name !== "NODE_ENV").sort();
+  const ADMIN = "DATABASE_ADMIN_URL";
+
+  it("no exemplo de quem programa", () => {
+    expect(namesIn(".env.example", IN_EXAMPLE)).toEqual([...toFill, ADMIN].sort());
+  });
+
+  it("no site e no worker de produção, que não recebem a senha do dono do banco", () => {
+    const application = /^x-app:[\s\S]+?^services:/m;
+    expect(namesIn(STACK, /^ {4}([A-Z_]+):/gm, application)).toEqual(toFill);
+  });
+
+  it("no exemplo de quem instala", () => {
+    expect(namesIn("deploy/.env.example", IN_EXAMPLE)).toEqual(namesIn(STACK, /\$\{([A-Z_]+)/g));
+  });
+
+  it("nas tabelas do guia", () => {
+    const explained = namesIn("docs/DEPLOY.md", /^\| `([A-Z_]+)`/gm);
+    const known = [...toFill, ADMIN, ...namesIn("deploy/.env.example", IN_EXAMPLE)];
+    expect(explained).toEqual([...new Set(known)].sort());
   });
 });

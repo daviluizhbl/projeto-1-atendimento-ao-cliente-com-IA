@@ -24,6 +24,9 @@ playwright-report/
 .env*
 !.env.example
 
+# cópias do banco de produção: têm dados de clientes
+deploy/backups/
+
 # relatórios de avaliação locais (os oficiais são versionados à mão, com git add -f)
 evals/reports/
 

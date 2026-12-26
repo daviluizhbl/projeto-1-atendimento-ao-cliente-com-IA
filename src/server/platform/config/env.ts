@@ -66,16 +66,20 @@ const envSchema = z
     ANTHROPIC_API_KEY: secret,
     OPENAI_API_KEY: secret,
   })
-  .refine(
-    ({ NODE_ENV, APP_URL }) => {
-      // Roda mesmo quando o campo já foi recusado: endereço malformado não é assunto daqui.
-      const url = URL.parse(APP_URL);
-      if (NODE_ENV !== "production" || !url) return true;
-      return url.protocol === "https:" || LOCAL_HOSTS.has(url.hostname);
-    },
-    // Sem https o cookie de sessão não pode ser Secure e viaja em texto aberto.
-    { path: ["APP_URL"], error: "em produção precisa ser https" },
-  )
+  // Sem https o cookie de sessão não pode ser Secure e viaja em texto aberto.
+  .refine((env) => !isPublic(env) || URL.parse(env.APP_URL)?.protocol === "https:", {
+    path: ["APP_URL"],
+    error: "em produção precisa ser https",
+  })
+  // A tela diria que o convite foi enviado, e ele não teria saído.
+  .refine((env) => !isPublic(env) || env.EMAIL_PROVIDER !== "fake", {
+    path: ["EMAIL_PROVIDER"],
+    error: "fake não envia nada: em produção, use off",
+  })
+  .refine((env) => !isPublic(env) || env.AI_PROVIDER !== "fake", {
+    path: ["AI_PROVIDER"],
+    error: "fake são regras de teste: em produção, use off, anthropic ou openai",
+  })
   .refine((env) => !isRealAi(env) || env.AI_MODEL, {
     path: ["AI_MODEL"],
     error: "informe o modelo do provedor de IA escolhido",
@@ -89,10 +93,20 @@ const envSchema = z
     error: "obrigatória com AI_PROVIDER=openai",
   });
 
+/** Aberto a clientes de verdade. O build de produção também roda em localhost, nos testes. */
+function isPublic({ NODE_ENV, APP_URL }: { NODE_ENV: string; APP_URL: string }): boolean {
+  // Roda mesmo quando o campo já foi recusado: endereço malformado não é assunto daqui.
+  const url = URL.parse(APP_URL);
+  return NODE_ENV === "production" && url !== null && !LOCAL_HOSTS.has(url.hostname);
+}
+
 const isRealAi = ({ AI_PROVIDER }: { AI_PROVIDER: string }): boolean =>
   AI_PROVIDER === "anthropic" || AI_PROVIDER === "openai";
 
 export type Env = z.infer<typeof envSchema>;
+
+/** Para o teste que confere se cada uma está explicada e chega aos dois processos. */
+export const ENV_NAMES = Object.keys(envSchema.shape);
 
 export class InvalidEnvError extends Error {
   override readonly name = "InvalidEnvError";
