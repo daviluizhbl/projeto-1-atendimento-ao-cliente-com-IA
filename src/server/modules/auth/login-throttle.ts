@@ -54,11 +54,16 @@ export async function forgiveLoginAttempt(attempt: Attempt): Promise<void> {
 export async function noteFailedAddress(attempt: Attempt): Promise<boolean> {
   const seen = await rateLimiter(SEEN_ADDRESS).penalty(accountKey(attempt));
   if (seen.consumedPoints > 1) return false;
-  const { consumedPoints } = await rateLimiter(ADDRESSES).penalty(sha256(attempt.email));
-  return consumedPoints === ADDRESSES_OF_AN_ATTACK;
+  const addresses = rateLimiter(ADDRESSES);
+  const { consumedPoints } = await addresses.penalty(sha256(attempt.email));
+  if (consumedPoints !== ADDRESSES_OF_AN_ATTACK) return false;
+  // A contagem começou no primeiro endereço, e o aviso vale um dia a partir de agora: sem isto, o
+  // de um ataque que demorou a se completar sumiria em minutos.
+  await addresses.set(sha256(attempt.email), consumedPoints, DAY_SECONDS);
+  return true;
 }
 
-/** Nas últimas 24 horas, erraram a senha desta conta a partir de muitos endereços. */
+/** Erraram a senha desta conta a partir de muitos endereços, e isso faz menos de um dia. */
 export async function isUnderAttack(email: string): Promise<boolean> {
   const usage = await rateLimiter(ADDRESSES).get(sha256(email));
   return (usage?.consumedPoints ?? 0) >= ADDRESSES_OF_AN_ATTACK;

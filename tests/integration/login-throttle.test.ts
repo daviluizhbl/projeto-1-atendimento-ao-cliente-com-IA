@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { GET as alerts } from "@/app/api/alerts/route";
 import { DELETE as dismiss } from "@/app/api/auth/attack-warning/route";
@@ -9,6 +10,8 @@ import {
 } from "@/server/modules/auth/login-throttle";
 import { sendResetLink } from "@/server/modules/auth/password-reset";
 import { fakeEmailProvider } from "@/server/modules/email/fake-provider";
+import { sha256 } from "@/server/platform/crypto";
+import { clientIp } from "@/server/platform/http/client-ip";
 import { getLogger } from "@/server/platform/logging/logger";
 import { getRedis } from "@/server/platform/redis";
 import { createBusiness, createMember, PASSWORD } from "../support/fixtures";
@@ -88,13 +91,17 @@ describe("limite de tentativas de login", () => {
 });
 
 describe("conta atacada de muitos endereços", () => {
+  /** O Redis é o mesmo de outros testes ao mesmo tempo: só se olha a chave desta conta. */
+  async function wasNoted(email: string, ip: string): Promise<boolean> {
+    const network = clientIp(new Headers({ "x-forwarded-for": ip }), 1);
+    return (await getRedis().exists(`login:seen:${sha256(`${email}|${network}`)}`)) === 1;
+  }
+
   /** A anotação não segura a resposta do login: cada tentativa espera a sua ser feita. */
   async function failFrom(ips: string[], email: string): Promise<void> {
     for (const ip of ips) {
-      const seen = async () => (await getRedis().keys("login:seen:*")).length;
-      const before = await seen();
       expect((await attemptLogin(email, "errada", ip)).status).toBe(401);
-      await vi.waitFor(async () => expect(await seen()).toBeGreaterThan(before));
+      await vi.waitFor(async () => expect(await wasNoted(email, ip)).toBe(true));
     }
   }
   const newAddresses = (count: number) => Array.from({ length: count }, () => uniqueIp());
@@ -146,6 +153,17 @@ describe("conta atacada de muitos endereços", () => {
     await vi.waitFor(async () => expect(await isWarned(target.cookie)).toBe(true));
   });
 
+  it("ataque que demora a se completar: o aviso dura um dia a partir dele, e não do primeiro erro", async () => {
+    const target = await createStaff();
+    await failFrom(newAddresses(ADDRESSES_OF_AN_ATTACK - 1), target.email);
+    const count = `login:addresses:${sha256(target.email)}`;
+    // O primeiro erro foi há quase um dia: falta um minuto para a contagem recomeçar.
+    await getRedis().expire(count, 60);
+    await failFrom(newAddresses(1), target.email);
+    await vi.waitFor(async () => expect(await getRedis().ttl(count)).toBeGreaterThan(23 * 3600));
+    expect(await isWarned(target.cookie)).toBe(true);
+  });
+
   it("trocar a senha também o tira", async () => {
     const target = await createStaff();
     await failFrom(newAddresses(ADDRESSES_OF_AN_ATTACK), target.email);
@@ -162,10 +180,10 @@ describe("conta atacada de muitos endereços", () => {
   });
 
   it("de quem não tem conta não se guarda nada: ninguém enche o Redis com e-mails inventados", async () => {
-    const before = (await getRedis().keys("login:seen:*")).length;
-    for (const ip of newAddresses(3)) await fail(1, "ninguem@exemplo.test", ip);
+    const [nobody, ips] = [`ninguem-${randomUUID()}@exemplo.test`, newAddresses(3)];
+    for (const ip of ips) await fail(1, nobody, ip);
     // Uma conta de verdade, por último: quando a dela aparece, as outras já teriam aparecido.
     await failFrom(newAddresses(1), (await createStaff()).email);
-    expect(await getRedis().keys("login:seen:*")).toHaveLength(before + 1);
+    expect(await Promise.all(ips.map((ip) => wasNoted(nobody, ip)))).toEqual([false, false, false]);
   });
 });
