@@ -7,7 +7,7 @@ import { signatureOf } from "@/server/modules/messaging/whatsapp/signature";
 import { DEMO_PASSWORD } from "../prisma/seed";
 import { isolatedEnv } from "../tests/support/isolated-env";
 import { inboundWebhook } from "../tests/support/whatsapp";
-import { createBookableBusiness, DAY, TIMEZONE } from "./fixtures";
+import { createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures";
 import { signIn } from "./sign-in";
 
 // As regras são provadas nos testes de integração. Aqui o aviso chega por HTTP ao build que vai
@@ -119,6 +119,90 @@ test.describe("com o worker no ar", () => {
       .poll(() => newMessages(messages.length), { timeout: 15_000 })
       .toMatchObject([{ status: "sent", author: { type: "user" } }]);
     expect(await read()).toMatchObject({ status: "human" });
+  });
+
+  test("o negócio pergunta primeiro: o sim ao lembrete confirma, e o sim à vaga marca", async ({
+    request,
+  }) => {
+    test.slow();
+    const { tenantId, owner, slug, serviceId } = await createBookableBusiness();
+    await request.post("/api/auth/login", { data: { email: owner, password: DEMO_PASSWORD } });
+    const [ana, bia] = [newPhone(), newPhone()];
+    const at = (minute: number) => instantAt(DAY, minute, TIMEZONE).toISOString();
+    const create = async (url: string, data: object = {}) => {
+      const headers = { "idempotency-key": randomUUID() };
+      const response = await request.post(url, { headers, data });
+      const answer = await response.json();
+      expect(response.ok(), JSON.stringify(answer)).toBe(true);
+      return answer;
+    };
+    /** Espera a conversa com esta pessoa terminar com este texto. */
+    const hears = (phone: string, text: string) =>
+      expect
+        .poll(
+          async () => {
+            const { conversations } = await (await request.get("/api/conversations")).json();
+            const isTheirs = (chat: { customer: { phone: string } }) =>
+              chat.customer.phone === `+${phone}`;
+            return conversations.find(isTheirs)?.lastMessage.text;
+          },
+          { timeout: 15_000 },
+        )
+        .toContain(text);
+    const saysYes = async (phone: string) => {
+      // A Meta só informa os segundos: o "sim" precisa ser de um segundo depois da pergunta.
+      await sleep(1_100);
+      const answer = await deliver(request, inboundWebhook(slug, { phone, text: "sim" }));
+      expect(answer.status()).toBe(200);
+    };
+    const agenda = async () => {
+      const params = { from: DAY, to: DAY };
+      const { appointments } = await (await request.get("/api/appointments", { params })).json();
+      return appointments.map(
+        ({ customerName, status }: Record<string, string>) => `${customerName}: ${status}`,
+      );
+    };
+
+    const rules = [{ minutesBefore: 24 * 60, asksForConfirmation: true }];
+    await request.put("/api/business/reminders", { data: { rules } });
+    // À noite nenhuma vaga é oferecida, e este teste roda a qualquer hora.
+    const alwaysOffer = { quietFromMinute: 0, quietUntilMinute: 0 };
+    await request.patch("/api/business/policies", { data: alwaysOffer });
+    const { appointment } = await create("/api/appointments", {
+      ...{ serviceId, startsAt: at(600), customerName: "Ana", customerPhone: `+${ana}` },
+    });
+    await hears(ana, "está marcado: Corte com Rita");
+
+    // O relógio não anda no teste: é a hora do lembrete que vem até ele.
+    await withDatabase((prisma) =>
+      prisma.outboxEvent.updateMany({
+        where: { tenantId, type: "reminder.due" },
+        data: { availableAt: new Date() },
+      }),
+    );
+    await hears(ana, "Podemos contar com você? Responda SIM ou NÃO.");
+    expect(await agenda()).toEqual(["Ana: pending_confirmation"]);
+    await saysYes(ana);
+    await hears(ana, "Presença confirmada: Corte com Rita");
+    expect(await agenda()).toEqual(["Ana: confirmed"]);
+
+    // Bia só pode naquela hora, que está tomada. Ela só recebe a vaga quando a hora se abre.
+    await create("/api/waitlist", {
+      ...{
+        serviceId,
+        from: at(600),
+        until: at(630),
+        customerName: "Bia",
+        customerPhone: `+${bia}`,
+      },
+    });
+    await create(`/api/appointments/${appointment.id}/cancel`);
+    await hears(ana, "foi cancelado: Corte com Rita");
+    await hears(bia, "Abriu um horário em Estúdio Aberto: Corte com Rita");
+    expect(await agenda()).toEqual(["Ana: cancelled"]);
+    await saysYes(bia);
+    await hears(bia, "O horário é seu: Corte com Rita");
+    expect((await agenda()).sort()).toEqual(["Ana: cancelled", "Bia: confirmed"]);
   });
 
   test("o robô chama a equipe: o aviso acende no painel aberto, e dali se responde", async ({
