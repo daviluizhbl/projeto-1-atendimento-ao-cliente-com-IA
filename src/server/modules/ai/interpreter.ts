@@ -1,6 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import { lockConversation } from "@/server/modules/conversations/open-conversation";
 import type { Env } from "@/server/platform/config/env";
-import { withTenant } from "@/server/platform/db";
+import { withTenant, type TenantDb } from "@/server/platform/db";
 import { getLogger } from "@/server/platform/logging/logger";
 import { createCircuitBreaker } from "./circuit-breaker";
 import {
@@ -77,17 +78,16 @@ export function createInterpreter(options: InterpreterOptions): Interpret {
 }
 
 /** Fica registrada na hora: se o worker morrer adiante, a chamada já custou. */
-async function record(
-  options: InterpreterOptions,
-  { tenantId, conversationId, messageId, now }: Question,
-  run: Run,
-): Promise<void> {
+async function record(options: InterpreterOptions, question: Question, run: Run): Promise<void> {
+  const { tenantId, conversationId, messageId, now } = question;
   const { provider, model, promptVersion } = options;
   const { status, errorCode, latencyMs } = run;
-  await withTenant(tenantId, (db) =>
-    db.aiRun.create({
+  await withTenant(tenantId, async (db) => {
+    const output = (await wasErased(db, question)) ? undefined : run.output;
+    await db.aiRun.create({
       data: {
         ...run,
+        output,
         tenantId,
         conversationId,
         messageId,
@@ -97,11 +97,24 @@ async function record(
         estimatedCostMicros: costOf(options, run),
         createdAt: now,
       },
-    }),
-  );
+    });
+  });
   const details = { tenantId, conversationId, provider: provider.name, status, latencyMs };
   if (status === "succeeded") getLogger().info(details, "mensagem interpretada pela IA");
   else getLogger().warn({ ...details, errorCode }, "a IA não interpretou a mensagem");
+}
+
+/**
+ * Se apagaram os dados de quem escreveu enquanto a IA pensava. Quem apaga segura o cliente até o
+ * fim: a trava espera por ele, e só então se lê como ficou.
+ */
+async function wasErased(db: TenantDb, { tenantId, conversationId }: Question): Promise<boolean> {
+  const { customerId: id } = await lockConversation(db, tenantId, conversationId);
+  const { anonymizedAt } = await db.customer.findUniqueOrThrow({
+    where: { tenantId_id: { tenantId, id } },
+    select: { anonymizedAt: true },
+  });
+  return anonymizedAt !== null;
 }
 
 async function isOverLimit({ tenantId, conversationId, now }: Question): Promise<boolean> {

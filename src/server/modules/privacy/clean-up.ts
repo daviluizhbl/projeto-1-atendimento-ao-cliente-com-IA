@@ -9,6 +9,8 @@ import { readPeriods } from "./periods";
 
 /** Quantas linhas cada transação leva. */
 const BATCH = 500;
+/** Quantos clientes se leem de cada vez, para apagar um a um. */
+const CUSTOMERS = 100;
 /** O que a fila já fez. Um "sim" atrasado ainda precisa achar o aviso a que ele responde. */
 const EVENT_DAYS = 90;
 /** Vencido, o convite continua na lista da equipe por este tempo, para ser reenviado. */
@@ -63,9 +65,10 @@ export async function cleanUpBusiness(
 async function untilDone(
   signal: AbortSignal | undefined,
   step: () => Promise<number>,
+  batch = BATCH,
 ): Promise<void> {
-  let touched = BATCH;
-  while (touched === BATCH && !signal?.aborted) touched = await step();
+  let touched = batch;
+  while (touched === batch && !signal?.aborted) touched = await step();
 }
 
 interface Due {
@@ -123,23 +126,24 @@ const BUSINESS_STEPS: ((db: TenantDb, due: Due) => Promise<number>)[] = [
       LIMIT ${BATCH} FOR UPDATE SKIP LOCKED))`,
 ];
 
-/** Um por transação, que cada um trava muita coisa. Os que não couberem ficam para outra volta. */
+/** Um por transação, que cada um trava muita coisa. */
 async function eraseTheInactive(
   tenantId: string,
   since: Date,
   { now, signal }: CleanUp & { now: Date },
 ): Promise<void> {
-  const inactive = await withTenant(tenantId, (db) =>
-    db.customer.findMany({
-      where: inactiveSince(tenantId, since),
-      take: BATCH,
-      select: { id: true },
-    }),
-  );
-  for (const { id } of inactive) {
-    if (signal?.aborted) return;
-    await eraseInactive(tenantId, id, since, now);
-  }
+  const eraseSome = async () => {
+    const inactive = await withTenant(tenantId, (db) =>
+      db.customer.findMany({
+        where: inactiveSince(tenantId, since),
+        take: CUSTOMERS,
+        select: { id: true },
+      }),
+    );
+    for (const { id } of inactive) await eraseInactive(tenantId, id, since, now);
+    return inactive.length;
+  };
+  await untilDone(signal, eraseSome, CUSTOMERS);
 }
 
 /** O que não é de nenhum negócio, ou que só o login alcança. */

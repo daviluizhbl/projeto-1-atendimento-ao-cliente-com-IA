@@ -86,3 +86,20 @@ export async function runOnce(
   });
   return created;
 }
+
+/**
+ * Apaga o que alguém pediu, para quando o ID dele vem de um dado pessoal. Pula o que estiver em
+ * uso: a chave vem antes de tudo na ordem das travas, e aqui já se segura o cliente.
+ */
+export async function forgetRequestsOf(
+  db: TenantDb,
+  tenantId: string,
+  requester: string,
+): Promise<void> {
+  await db.$executeRaw`
+    DELETE FROM idempotency_keys
+    WHERE tenant_id = ${tenantId}::uuid AND ctid = ANY (ARRAY(
+      SELECT ctid FROM idempotency_keys
+      WHERE tenant_id = ${tenantId}::uuid AND split_part(scope, ':', 2) = ${requester}
+      FOR UPDATE SKIP LOCKED))`;
+}

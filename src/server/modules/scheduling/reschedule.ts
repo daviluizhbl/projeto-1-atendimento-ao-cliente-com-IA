@@ -1,5 +1,6 @@
 import type { AppointmentSource } from "@/generated/prisma/enums";
 import { recordAudit } from "@/server/modules/audit/record-audit";
+import { resolveCustomer } from "@/server/modules/customers/resolve-customer";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
 import {
@@ -66,6 +67,9 @@ async function move(
   const old = await lockAppointment(db, tenantId, appointmentId);
   authorize(old);
   requireChangeable(old, actor, place.business.rescheduleMinNoticeMinutes, now);
+  // O que passou sem ninguém concluir pode ser de quem teve os dados apagados: sem nome nem
+  // telefone, a equipe não saberia por quem esperar no horário novo.
+  await resolveCustomer(db, tenantId, { id: old.customerId });
 
   // Antes de procurar lugar: o horário antigo não pode atrapalhar o novo.
   await db.appointment.update({

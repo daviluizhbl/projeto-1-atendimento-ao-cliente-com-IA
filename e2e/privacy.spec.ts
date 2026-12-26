@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { instantAt, localDate } from "@/lib/time";
+import { addDaysToDate, instantAt, localDate } from "@/lib/time";
 import { expectNoBarriers } from "./barriers";
 import {
   bookFor,
@@ -66,10 +66,10 @@ test("o cliente pede para apagar: some do painel, e a agenda continua batendo", 
   const business = await createBookableBusiness();
   const conversationId = await callTeam(business, { customer: NAME, text: SAID });
   const { id: customerId } = await customerOf(business);
-  // Já veio hoje cedo.
-  const today = localDate(new Date(), TIMEZONE);
-  const startsAt = instantAt(today, 0, TIMEZONE);
-  await bookFor(business, { startsAt, customer: "Só para o horário", status: "completed" });
+  // Veio ontem, e ninguém marcou que terminou.
+  const yesterday = addDaysToDate(localDate(new Date(), TIMEZONE), -1);
+  const startsAt = instantAt(yesterday, 600, TIMEZONE);
+  await bookFor(business, { startsAt, customer: "Só para o horário" });
   await withDatabase((prisma) =>
     prisma.appointment.updateMany({
       where: { tenantId: business.tenantId },
@@ -97,11 +97,14 @@ test("o cliente pede para apagar: some do painel, e a agenda continua batendo", 
   await expect(page.getByRole("link", { name: new RegExp(NAME) })).toHaveCount(0);
   expect(await sawNotFound(), "passou pela tela de não encontrado").toBe(false);
 
-  await page.goto(`/painel/agenda?data=${today}`);
+  await page.goto(`/painel/agenda?data=${yesterday}`);
   await page.getByRole("button", { name: /Corte/ }).first().click();
   const details = page.getByRole("dialog");
   await expect(details.getByText("Dados apagados")).toBeVisible();
   await expect(details.getByRole("link", { name: "Ver o cadastro" })).toHaveCount(0);
+  // Sem saber quem é, não há por que esperar em outro dia: só encerrar.
+  await expect(details.getByRole("button", { name: "Cancelar horário" })).toBeVisible();
+  await expect(details.getByRole("button", { name: "Remarcar" })).toHaveCount(0);
   await expectNoBarriers(page, "Horário de quem teve os dados apagados");
 
   await page.goto(`/painel/atendimentos?situacao=encerradas&conversa=${conversationId}`);

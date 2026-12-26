@@ -352,6 +352,15 @@ describe("quem não volta", () => {
     ]);
   });
 
+  it("leva todos na mesma volta: o prazo pode ter diminuído, e o formulário promete a próxima hora", async () => {
+    const updatedAt = subDays(NOW, 400);
+    const many = Array.from({ length: 101 }, () => ({ tenantId, phone: uniquePhone(), updatedAt }));
+    await adminDb.customer.createMany({ data: many });
+    await cleanUpBusiness(tenantId, { now: NOW });
+    const kept = await adminDb.customer.findMany({ where: { tenantId, anonymizedAt: null } });
+    expect(kept.map(({ id }) => id)).toEqual([business.customer.id]);
+  });
+
   it("voltou enquanto a limpeza esperava: o cadastro fica", async () => {
     const { id } = await createForgotten();
     const { cleaning } = await adminDb.$transaction(async (tx) => {

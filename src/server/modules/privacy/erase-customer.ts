@@ -1,8 +1,10 @@
 import { recordAudit, SYSTEM, type Actor } from "@/server/modules/audit/record-audit";
+import { visitorIdOf } from "@/server/modules/public-page/visitor";
 import { ACTIVE } from "@/server/modules/scheduling/appointments";
 import { leaveWaitlists } from "@/server/modules/scheduling/waitlist/entries";
 import { withTenant, type TenantDb } from "@/server/platform/db";
 import { AppError, NotFoundError } from "@/server/platform/errors";
+import { forgetRequestsOf } from "@/server/platform/idempotency";
 
 /** Sem nome nem telefone, a equipe não saberia por quem esperar. */
 export class CustomerExpectedError extends AppError {
@@ -88,8 +90,11 @@ async function erase(
 ): Promise<void> {
   await leaveWaitlists(db, { tenantId, customerId: id }, actor, now);
   await eraseConversations(db, tenantId, id, now);
-  // Com o código vai a visita que ele abriu na página pública.
-  if (phone) await db.phoneVerification.deleteMany({ where: { tenantId, phone } });
+  if (phone) {
+    // Com o código vai a visita que ele abriu na página pública, e com ela o que se pediu lá.
+    await db.phoneVerification.deleteMany({ where: { tenantId, phone } });
+    await forgetRequestsOf(db, tenantId, visitorIdOf(phone));
+  }
   await db.customer.update({
     where: { tenantId_id: { tenantId, id } },
     data: { name: null, phone: null, whatsappUserId: null, anonymizedAt: now },

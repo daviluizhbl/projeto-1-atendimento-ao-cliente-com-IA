@@ -238,15 +238,15 @@ function AppointmentDetails({ appointment, setup, settle, confirm, goTo }: Detai
               Mudar a hora do fim
             </Button>
           )}
+          {isUpcoming(status) && !customer.wasErased && (
+            <Button variant="outline" onClick={() => goTo("move")}>
+              Remarcar
+            </Button>
+          )}
           {isUpcoming(status) && (
-            <>
-              <Button variant="outline" onClick={() => goTo("move")}>
-                Remarcar
-              </Button>
-              <Button variant="outline" onClick={() => goTo("cancel")}>
-                Cancelar horário
-              </Button>
-            </>
+            <Button variant="outline" onClick={() => goTo("cancel")}>
+              Cancelar horário
+            </Button>
           )}
         </div>
       )}

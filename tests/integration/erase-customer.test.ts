@@ -6,12 +6,18 @@ import { GET as readChat } from "@/app/api/conversations/[id]/route";
 import { GET as listChats } from "@/app/api/conversations/route";
 import { DELETE as erase } from "@/app/api/customers/[id]/route";
 import { GET as searchCustomers } from "@/app/api/customers/route";
+import { POST as bookOnline } from "@/app/api/public/[slug]/appointments/route";
+import { createInterpreter } from "@/server/modules/ai/interpreter";
 import { SYSTEM } from "@/server/modules/audit/record-audit";
 import { receiveMessage } from "@/server/modules/conversations/receive";
 import { listStuckEvents } from "@/server/modules/outbox/stuck-events";
 import { eraseCustomer } from "@/server/modules/privacy/erase-customer";
+import { visitorIdOf } from "@/server/modules/public-page/visitor";
+import { cancelAppointment } from "@/server/modules/scheduling/cancel";
+import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
 import { NotFoundError } from "@/server/platform/errors";
-import { signIn, visit } from "../support/api";
+import { interpretation, promptContext } from "../support/ai";
+import { signIn, slot, visit } from "../support/api";
 import {
   addMinutes,
   adminDb,
@@ -24,7 +30,16 @@ import { startChat } from "../support/conversation";
 import { call } from "../support/http";
 import { untilBlocking } from "../support/locks";
 import { processEvents, recordingProvider } from "../support/outbox";
-import { at, bookFor, NOW, THURSDAY } from "../support/scheduling";
+import {
+  allowed,
+  at,
+  bookFor,
+  newRequest,
+  NOW,
+  staffActor,
+  storedAppointments,
+  THURSDAY,
+} from "../support/scheduling";
 
 const NAME = "Zuleica Quaresma";
 const PHONE_DIGITS = "11955554321";
@@ -262,6 +277,44 @@ describe("depois de apagar", () => {
     expect((await customerOf(customer.id)).phone).toBeNull();
   });
 
+  it("o horário que passou sem ninguém concluir não vai para o futuro, onde ninguém saberia por quem esperar", async () => {
+    const customer = await createZuleica();
+    const { id } = await adminDb.appointment.create({
+      data: appointmentData({ ...business, customer }, { startsAt: subDays(NOW, 1) }),
+    });
+    await eraseCustomer(tenantId, customer.id, SYSTEM, NOW);
+    const byStaff = { tenantId, appointmentId: id, actor: staffActor(), authorize: allowed };
+    const move = { ...byStaff, source: "panel" as const, startsAt: at("10:00") };
+    await expect(rescheduleAppointment(move, newRequest(), NOW)).rejects.toThrow(NotFoundError);
+    expect(await storedAppointments(tenantId)).toMatchObject([{ id, status: "confirmed" }]);
+    // Encerrar o que ficou para trás continua podendo.
+    expect(await cancelAppointment(byStaff, NOW)).toMatchObject({ status: "cancelled" });
+  });
+
+  it("o que a pessoa pediu pelo link também some: a chave do pedido diz o telefone dela", async () => {
+    const [visitor, other] = [await visit(business, PHONE), await visit(business)];
+    const { id: serviceId, priceCents: expectedPriceCents } = business.service;
+    const wish = { serviceId, professionalId: null, expectedPriceCents, customerName: NAME };
+    const send = (who: typeof visitor, clock: string) =>
+      call(bookOnline, "POST", { ...who, body: { ...wish, startsAt: slot(clock) } });
+    expect((await send(visitor, "10:00")).status).toBe(201);
+    expect((await send(other, "11:00")).status).toBe(201);
+    const requesters = async () =>
+      (await adminDb.idempotencyKey.findMany({ where: { tenantId } }))
+        .map(({ scope }) => scope.split(":")[1])
+        .sort();
+    const [hers, theirs] = [visitorIdOf(PHONE), visitorIdOf(other.phone)];
+    expect(await requesters()).toEqual([hers, theirs].sort());
+
+    const { id } = await adminDb.customer.findFirstOrThrow({ where: { tenantId, phone: PHONE } });
+    await adminDb.appointment.updateMany({
+      where: { tenantId, customerId: id },
+      data: { status: "cancelled" },
+    });
+    await eraseCustomer(tenantId, id, SYSTEM);
+    expect(await requesters()).toEqual([theirs]);
+  });
+
   it("nada mais sai do que estava na fila", async () => {
     const { customer } = await createHistory();
     await eraseCustomer(tenantId, customer.id, SYSTEM, NOW);
@@ -316,6 +369,19 @@ describe("ao mesmo tempo que", () => {
     expect(await adminDb.appointment.count({ where: { tenantId } })).toBe(0);
   });
 
+  it("um pedido dela ainda corre: quem apaga não espera por ele, ou um travaria o outro", async () => {
+    const customer = await createZuleica();
+    const scope = `appointment.book:${visitorIdOf(PHONE)}`;
+    const inUse = { tenantId, scope, key: randomUUID(), requestHash: "", expiresAt: NOW };
+    await adminDb.idempotencyKey.create({ data: inUse });
+    await adminDb.$transaction(async (tx) => {
+      // O pedido segura a própria chave antes de chegar ao cliente.
+      await tx.$executeRaw`SELECT 1 FROM idempotency_keys WHERE scope = ${scope} FOR UPDATE`;
+      await eraseCustomer(tenantId, customer.id, SYSTEM, NOW);
+    });
+    expect(await customerOf(customer.id)).toMatchObject({ phone: null });
+  });
+
   it("a pessoa escreve: a mensagem é de um cadastro novo", async () => {
     const customer = await createZuleica();
     await duringErasure(customer.id, () =>
@@ -348,6 +414,54 @@ describe("ao mesmo tempo que", () => {
     expect(answers).toEqual([]);
     expect(sent).toHaveLength(1);
     expect(await everythingStored()).not.toContain(PHONE_DIGITS);
+  });
+
+  /** Uma IA que entende tudo, com o que se quiser fazer enquanto ela pensa. */
+  const understanding = (meanwhile: () => Promise<void> = () => Promise.resolve()) =>
+    createInterpreter({
+      provider: {
+        name: "fake",
+        async interpret() {
+          await meanwhile();
+          const output = interpretation({ entities: { client_name: NAME }, draft_reply: SECRET });
+          const text = JSON.stringify(output);
+          return { text, stopReason: null, inputTokens: 10, outputTokens: 5 };
+        },
+      },
+      model: "fake",
+      promptVersion: "v1",
+    });
+  /** Ela foi chamada, e custou: isso fica. O que entendeu, não. */
+  const expectNothingUnderstood = async () => {
+    const runs = await adminDb.aiRun.findMany({ where: { tenantId, inputTokens: 10 } });
+    expect(runs).toMatchObject([{ status: "succeeded", output: null }]);
+    const stored = await everythingStored();
+    for (const trace of [NAME, PHONE_DIGITS, SECRET]) expect(stored).not.toContain(trace);
+  };
+
+  it("a IA pensa: o que ela entendeu não fica", async () => {
+    const customer = await createZuleica();
+    const interpret = understanding(() => eraseCustomer(tenantId, customer.id, SYSTEM, NOW));
+    const chat = startChat(business, { phone: PHONE, interpret });
+    await chat.say("oi");
+    expect(await chat.say("queria aquele de sempre, sabe?")).toBe("");
+    await expectNothingUnderstood();
+  });
+
+  it("se anota o que a IA entendeu: quem anota espera, e vê que apagaram", async () => {
+    const { customer, conversation } = await createHistory();
+    const [message] = await messagesOf(customer.id);
+    const outcome = await duringErasure(customer.id, () =>
+      understanding()({
+        tenantId,
+        conversationId: conversation.id,
+        messageId: message?.id ?? "",
+        context: promptContext(),
+        now: NOW,
+      }),
+    );
+    expect(outcome.status).toBe("fulfilled");
+    await expectNothingUnderstood();
   });
 
   it("um lembrete sai: ele não reabre a conversa", async () => {
