@@ -114,7 +114,7 @@ O ESLint cobra essas fronteiras.
 - **Prisma fixo na versão 7.** Não rode `npx prisma@latest`: o 8 é outro produto, com outra API (ver DECISIONS).
 - **Next 16.5 mudou bastante.** Leia o guia certo em `node_modules/next/dist/docs/` antes de usar uma API. Com Cache Components ligado, ler cookie ou banco fora de `<Suspense>` quebra o build, e ler o relógio logo depois do cookie grava erro no log: antes, `await io()` (de `next/cache`), como em `painel/current-principal.ts`.
 - **O Next guarda até três páginas anteriores montadas e escondidas** (`<Activity>`), com o que foi digitado nelas. Quem sai, troca de negócio ou deixa de ser quem era precisa recarregar a aba. E, no Playwright, `getByLabel` e `getByText` acham também as escondidas: prefira `getByRole`. O endereço muda antes de a página anterior sumir: espere algo que só a nova tem.
-- **Playwright fixo em 1.63.0**, a versão que casa com o Chromium pré-instalado no ambiente de nuvem.
+- **Playwright fixo em 1.63.0**, a versão que casa com o Chromium pré-instalado no ambiente de nuvem. Mas a nuvem abre o Chromium 159, e o CI, o 153: o que só falha no CI se repete na nuvem com `launchOptions.executablePath` em `/opt/pw-browsers/headless_shell_as_downloaded/chrome-headless-shell`.
 
 ## Subagentes
 

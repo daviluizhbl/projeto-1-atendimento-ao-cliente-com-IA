@@ -48,7 +48,7 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 | O quê | Resultado |
 | --- | --- |
 | Testes unitários e de integração, com Postgres e Redis reais | 2.082 passam, em 89 arquivos |
-| Testes contra o build de produção, na tela do computador e na do celular | 278 passam |
+| Testes contra o build de produção, na tela do computador e na do celular | 278 passam, com o Chromium 153 (o do CI) e com o 159 |
 | `npm run eval` com o `fake` | 0 erros críticos em 155 mensagens. Os outros números estão abaixo |
 | As 155 mensagens, no banco de verdade, em resposta a cada uma das cinco perguntas da conversa, com uma IA que tem certeza de tudo | a agenda só muda depois de um "sim" |
 | Carga leve: 120 avisos do WhatsApp, 20 deles repetidos, 10 por vez | todos aceitos; 100 clientes, 100 conversas e 100 mensagens, nenhuma a mais nem a menos |

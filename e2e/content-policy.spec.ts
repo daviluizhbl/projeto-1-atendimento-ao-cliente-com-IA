@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { createBookableBusiness } from "./fixtures";
-import { hold, isRefresh } from "./network";
+import { hold, isRefresh, waitForEnd } from "./network";
 import { signIn } from "./sign-in";
 import { watchErrors } from "./watch-errors";
 
@@ -60,14 +60,15 @@ test("a tela seguinte aparece na hora, mesmo com o servidor lento, e nada é bar
 }) => {
   const takeErrors = watchErrors(page);
   const business = await createBookableBusiness();
-  const prepared = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/painel/agenda" &&
-      response.request().headers()["next-router-prefetch"] === "3",
+  const prepared = waitForEnd(
+    page,
+    (request) =>
+      new URL(request.url()).pathname === "/painel/agenda" &&
+      request.headers()["next-router-prefetch"] === "3",
   );
   await signIn(page, business.owner);
   await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
-  await (await prepared).finished();
+  await prepared;
 
   const answer = await hold(page, "**/painel/**", isScreenChange);
   await page.getByRole("link", { name: "Agenda", exact: true }).click();
