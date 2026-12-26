@@ -26,4 +26,32 @@ describe("proxy", () => {
     expect(headers.get("x-correlation-id")).toBe("pedido-0001");
     expect(headers.get("x-middleware-request-x-correlation-id")).toBe("pedido-0001");
   });
+
+  describe("política de conteúdo", () => {
+    const policyOf = ({ headers }: Response) => headers.get("content-security-policy") ?? "";
+    /** O que o Next lê para marcar os scripts da página. */
+    const givenToPage = ({ headers }: Response) =>
+      headers.get("x-middleware-request-content-security-policy");
+
+    it("cada visita tem o seu código, o mesmo para a página e para o navegador", () => {
+      const [first, second] = [visit("/login"), visit("/login")];
+      expect(policyOf(first)).toMatch(/script-src [^;]*'nonce-[\w-]{43}'/);
+      expect(givenToPage(first)).toBe(policyOf(first));
+      expect(policyOf(second)).not.toBe(policyOf(first));
+    });
+
+    it("não deixa quem visita escolher o código", () => {
+      const forged = visit("/login", { "content-security-policy": "script-src 'nonce-meu'" });
+      expect(givenToPage(forged)).toBe(policyOf(forged));
+      expect(policyOf(forged)).not.toContain("nonce-meu");
+    });
+
+    it("não libera script solto nem eval, e vale também para a API", () => {
+      for (const path of ["/login", "/api/auth/me"]) {
+        const [scripts] = /script-src [^;]*/.exec(policyOf(visit(path))) ?? [];
+        expect(scripts, path).toContain("'strict-dynamic'");
+        expect(scripts, path).not.toContain("unsafe");
+      }
+    });
+  });
 });

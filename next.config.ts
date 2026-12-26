@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { NextConfig } from "next";
 
+// Falta aqui a política de conteúdo (CSP): ela muda a cada visita e fica em src/proxy.ts.
 const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "X-Frame-Options": "DENY",
@@ -8,9 +9,6 @@ const SECURITY_HEADERS = {
   "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
   // O navegador ignora este cabeçalho em http, então ele não atrapalha o ambiente local.
   "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-  // Sem script-src: exigiria nonce, que impede a pré-renderização das páginas.
-  "Content-Security-Policy":
-    "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
 };
 
 // O build roda em mais de um processo, e todos leem este arquivo: o número é o do primeiro. Quem faz

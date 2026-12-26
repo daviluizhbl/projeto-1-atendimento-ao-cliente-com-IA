@@ -13,9 +13,10 @@ import {
   withDatabase,
 } from "./fixtures";
 import { signIn } from "./sign-in";
+import { watchErrors } from "./watch-errors";
 
-// O que vale para toda tela: diz que está carregando, abre, cabe no aparelho, não dá erro e passa
-// na auditoria automática de acessibilidade.
+// O que vale para toda tela: diz que está carregando, abre, cabe no aparelho, não dá erro (nem de
+// script barrado pela política de conteúdo) e passa na auditoria automática de acessibilidade.
 
 const SLUG = "barbearia-do-largo";
 const NOT_FOUND = "Não encontramos o que você procura";
@@ -45,14 +46,6 @@ async function fillIn(routes: string[], slug = SLUG): Promise<string[]> {
     if (path.includes("[")) throw new Error(`Diga aqui que cadastro abrir em ${route}.`);
     return path;
   });
-}
-
-/** Guarda o que o navegador reclamou desde a última conferência. */
-function watchErrors(page: Page): () => string[] {
-  const errors: string[] = [];
-  page.on("pageerror", ({ message }) => errors.push(message));
-  page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
-  return () => errors.splice(0);
 }
 
 async function expectToOpen(page: Page, path: string): Promise<void> {
@@ -125,6 +118,7 @@ test("nomes compridos, até sem espaço para quebrar, também cabem", async ({ p
   await expect(page.getByRole("heading", { name: "Que dia e que hora?" })).toBeVisible();
   await expect(page.getByText("Procurando horários…")).toHaveCount(0);
   await expectNoBarriers(page, "Ficha preenchida");
+  expect(takeErrors(), "um toque deu erro no navegador").toEqual([]);
 });
 
 test("para quem só atende, página de administração não existe", async ({ page }) => {
