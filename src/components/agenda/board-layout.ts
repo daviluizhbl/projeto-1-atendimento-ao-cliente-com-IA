@@ -6,6 +6,7 @@ import { localDate, minuteOfDay } from "@/lib/time";
 const DAY_MINUTES = 24 * 60;
 /** Um dia sem nada marcado e sem expediente ainda mostra um quadro. */
 const DEFAULT_HOURS: Range = { start: 8, end: 18 };
+const SHORTEST_DRAWN_MINUTES = 15;
 
 /** A parte do intervalo que cai no dia: o que vira a noite é cortado à meia-noite. */
 export function minutesOn(
@@ -19,6 +20,12 @@ export function minutesOn(
     return day < date ? 0 : DAY_MINUTES;
   };
   return { start: at(startsAt), end: at(endsAt) };
+}
+
+/** O que dura menos é desenhado como um quarto de hora: menor que isso, o dedo erra o alvo. */
+export function tallEnoughToTouch<Item extends Range>(item: Item): Item {
+  const start = Math.min(item.start, DAY_MINUTES - SHORTEST_DRAWN_MINUTES);
+  return { ...item, start, end: Math.max(item.end, start + SHORTEST_DRAWN_MINUTES) };
 }
 
 /** As horas cheias que mostram todos os intervalos. */

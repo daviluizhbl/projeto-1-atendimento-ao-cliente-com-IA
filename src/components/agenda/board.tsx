@@ -10,12 +10,21 @@ import type { Range } from "@/lib/ranges";
 import { localDate, minuteOfDay } from "@/lib/time";
 import { useAgendaActions } from "./agenda-actions";
 import type { TimeBlock } from "./block-dialog";
-import { minutesOn, placeSideBySide, visibleHours, type Placed } from "./board-layout";
+import {
+  minutesOn,
+  placeSideBySide,
+  tallEnoughToTouch,
+  visibleHours,
+  type Placed,
+} from "./board-layout";
 import { canChange } from "./setup";
 import { STATUS_LABELS } from "./status";
 
-/** Altura de uma hora, em rem: um atendimento de 15 minutos ainda cabe em uma linha. */
-const HOUR_REM = 5;
+/**
+ * Altura de uma hora, em rem. Com 6, um atendimento de 15 minutos cabe em uma linha e fica a 24 px
+ * do seguinte, o mínimo da WCAG para o dedo não pegar o vizinho.
+ */
+const HOUR_REM = 6;
 /** Tocar em um vazio propõe o quarto de hora mais próximo acima do toque. */
 const SNAP_MINUTES = 15;
 
@@ -91,7 +100,8 @@ export function AgendaBoard({ professionals, appointments, blocks, by, now }: Ag
                   ({ professionalId, status }) => professionalId === id && status !== "cancelled",
                 )
                 .map(inDay)
-                .filter(isVisible),
+                .filter(isVisible)
+                .map(tallEnoughToTouch),
             ),
           };
         }),

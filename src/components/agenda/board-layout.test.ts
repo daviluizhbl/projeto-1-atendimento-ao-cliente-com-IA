@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { minutesOn, placeSideBySide, visibleHours } from "./board-layout";
+import { minutesOn, placeSideBySide, tallEnoughToTouch, visibleHours } from "./board-layout";
 
 const SP = "America/Sao_Paulo";
 
@@ -23,6 +23,16 @@ describe("minutesOn", () => {
     expect(minutesOn("2027-03-01", vacation, SP)).toEqual({ start: 1080, end: 1440 });
     expect(minutesOn("2027-03-02", vacation, SP)).toEqual({ start: 0, end: 1440 });
     expect(minutesOn("2027-03-03", vacation, SP)).toEqual({ start: 0, end: 540 });
+  });
+});
+
+describe("tallEnoughToTouch", () => {
+  it.each([
+    ["o que é curto", [600, 605], [600, 615]],
+    ["o que já tem tamanho", [600, 630], [600, 630]],
+    ["o que é curto e termina à meia-noite", [1435, 1440], [1425, 1440]],
+  ] as const)("%s", (_, [start, end], [top, bottom]) => {
+    expect(tallEnoughToTouch({ start, end })).toEqual({ start: top, end: bottom });
   });
 });
 
