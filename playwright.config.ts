@@ -3,6 +3,7 @@ import { isolatedEnv } from "./tests/support/isolated-env";
 
 const env = isolatedEnv("e2e");
 const port = new URL(env.APP_URL).port;
+const LOAD = /load\.spec\.ts/;
 
 export default defineConfig({
   testDir: "e2e",
@@ -16,8 +17,11 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "computador", use: devices["Desktop Chrome"] },
-    { name: "celular", use: devices["Pixel 7"] },
+    { name: "computador", testIgnore: LOAD, use: devices["Desktop Chrome"] },
+    { name: "celular", testIgnore: LOAD, use: devices["Pixel 7"] },
+    // Por último e sozinha: os tempos são dela, e ela não atrasa os outros testes. Só ela, com:
+    // npm run test:e2e -- --project carga --no-deps
+    { name: "carga", testMatch: LOAD, dependencies: ["computador", "celular"] },
   ],
   // Contra o build de produção: é ele que vai para o ar, e o modo dev esconde erros.
   webServer: {
