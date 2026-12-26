@@ -17,9 +17,11 @@ docker compose logs --since 30m web worker | grep -E '"level":"(warn|error)"'
 | Nada, erro 502 ou aviso de certificado | [O site não abre](#o-site-não-abre) |
 | `"database":"down"` | [O site não abre](#o-site-não-abre) |
 | `"queue":"down"` ou `"redis":"down"` | [A fila parou](#a-fila-parou) |
+| `"status":"ok"`, mas as telas dão erro desde a última atualização | [Voltar a uma versão anterior](DEPLOY.md#voltar-a-uma-versão-anterior) |
 | `"status":"ok"`, mas o robô só mostra o menu | [A IA caiu](#a-ia-caiu) |
 | `"status":"ok"`, mas mensagens não chegam | [O WhatsApp está fora do ar](#o-whatsapp-está-fora-do-ar) |
 | Dois clientes chegaram na mesma hora | [Dois clientes no mesmo horário](#dois-clientes-no-mesmo-horário) |
+| `backup` em `(unhealthy)` | [As cópias do banco pararam](#as-cópias-do-banco-pararam) |
 
 No `ps -a`, todos ficam `Up`, e quase todos também `(healthy)`. O `admin` é a exceção: ele faz o trabalho e sai, com `Exited (0)`.
 
@@ -72,7 +74,7 @@ sh update.sh
 
 **O que se percebe.** O robô não responde, e lembretes não saem. Em Configurações, Situação, "Envios automáticos" diz que estão atrasados. Nada se perde.
 
-**Confirme** se os dois estão de pé e o que está esperando há mais de um minuto:
+**Confirme** se os dois estão de pé e o que está esperando:
 
 ```bash
 docker compose ps worker redis
@@ -80,15 +82,16 @@ docker compose logs --since 30m worker
 ```
 
 ```sql
-SELECT type, count(*) AS quantos, min(available_at) AS desde,
-       max(attempts) AS tentativas, max(last_error) AS erro
+SELECT type, last_error AS erro, count(*) AS quantos, max(attempts) AS tentativas,
+       min(created_at) AS desde
 FROM outbox_events
-WHERE status IN ('pending', 'processing') AND available_at < now() - interval '1 minute'
-GROUP BY type
+WHERE status IN ('pending', 'processing')
+  AND (available_at < now() - interval '1 minute' OR last_error IS NOT NULL)
+GROUP BY type, last_error
 ORDER BY desde;
 ```
 
-**Resolva,** nesta ordem, conferindo o `/health` a cada passo:
+**Com `erro` preenchido,** o worker trabalha, e quem recusa é o outro lado: siga para [O WhatsApp está fora do ar](#o-whatsapp-está-fora-do-ar). **Com `erro` vazio,** ninguém está pegando a fila. Resolva nesta ordem, conferindo o `/health` a cada passo:
 
 1. Reinicie o que não estiver `(healthy)`. Pode reiniciar os dois sem medo: a fila de verdade está no banco, e o que ficou pela metade é retomado em até um minuto.
 
@@ -103,9 +106,7 @@ ORDER BY desde;
    docker compose up -d --no-deps --scale worker=2 worker
    ```
 
-3. Só um tipo de evento está parado, com `tentativas` subindo? O worker está bem, e o problema é daquele envio: siga para [Mensagens que o sistema desistiu de enviar](#mensagens-que-o-sistema-desistiu-de-enviar).
-
-**Depois,** o que atrasou sai sozinho, menos o que perdeu o sentido: lembrete de horário que já passou e resposta do robô com mais de duas horas. Peça à equipe que olhe Atendimentos.
+**Depois,** o que atrasou sai sozinho, menos o lembrete de horário que já passou. O robô responde só agora a quem escreveu durante a parada: peça à equipe que olhe Atendimentos.
 
 ## Mensagens que o sistema desistiu de enviar
 
@@ -132,17 +133,37 @@ Devolver tudo é seguro: antes de enviar, o worker confere de novo se ainda faz 
 
 **O que se percebe.** Clientes escrevem e não têm resposta, ou lembretes e códigos não chegam.
 
-**Confirme** de que lado está o problema:
+**1. As mensagens não saem?** Esta consulta mostra o que falhou. Em `pending`, o sistema ainda vai tentar, por cerca de uma hora; em `dead`, desistiu:
 
-| Onde olhar | O que diz |
+```sql
+SELECT last_error AS erro, status, count(*) AS quantos, max(attempts) AS tentativas,
+       min(created_at) AS desde
+FROM outbox_events
+WHERE last_error IS NOT NULL AND dismissed_at IS NULL
+GROUP BY last_error, status
+ORDER BY quantos DESC;
+```
+
+| `erro` | O que é |
 | --- | --- |
-| [Situação da Meta](https://metastatus.com/whatsapp-business-api) | Se a plataforma inteira está com problema. Nesse caso, só resta esperar |
-| `outbox:dead`, com `meta_190` | O token venceu ou foi revogado: gere outro ([WHATSAPP](WHATSAPP.md#1-variáveis-de-ambiente)) |
-| `outbox:dead`, com `meta_131042` | A forma de pagamento da conta falhou |
-| `outbox:dead`, com `meta_131031` | A Meta restringiu a conta: veja o motivo no Gerenciador do WhatsApp |
-| `outbox:dead`, com `messaging_unavailable` | Falta `WHATSAPP_ACCESS_TOKEN` em `deploy/.env` |
-| Log do site, "webhook de um número que não atende ninguém" | O número foi desligado no painel ou trocado: [registre o certo](WHATSAPP.md#3-ligar-o-número-ao-negócio) |
-| Nada chega, e nenhum log fala do webhook | A Meta não alcança o site: confira o endereço no painel do app |
+| `meta_190` | O token venceu ou foi revogado: gere outro ([WHATSAPP](WHATSAPP.md#1-variáveis-de-ambiente)) |
+| `meta_131042` | A forma de pagamento da conta falhou |
+| `meta_131031` | A Meta restringiu a conta: veja o motivo no Gerenciador do WhatsApp |
+| `messaging_unavailable` | Falta `WHATSAPP_ACCESS_TOKEN` em `deploy/.env` |
+| `http_5…`, `TimeoutError` ou `TypeError` | A Meta não respondeu. Se a [situação dela](https://metastatus.com/whatsapp-business-api) disser que há um problema, só resta esperar |
+| Outro `meta_…` | Os mais comuns estão em [WHATSAPP](WHATSAPP.md#6-conferir) |
+
+**2. As mensagens não entram?** Procure no log do site:
+
+```bash
+docker compose logs --since 30m web | grep -E 'not_from_meta|webhook'
+```
+
+| O que aparece | O que fazer |
+| --- | --- |
+| `not_from_meta` | `WHATSAPP_APP_SECRET` não é a chave secreta deste app. Copie-a de novo para `deploy/.env` e rode `sh update.sh` |
+| "webhook de um número que não atende ninguém" | O número foi desligado no painel ou trocado: [registre o certo](WHATSAPP.md#3-ligar-o-número-ao-negócio). **O que os clientes escreveram enquanto isso não volta:** avise o negócio |
+| Nada | A Meta não alcança o site: confira a [situação dela](https://metastatus.com/whatsapp-business-api) e o endereço do webhook no painel do app |
 
 **Enquanto durar,** avise os negócios:
 
@@ -152,7 +173,7 @@ Devolver tudo é seguro: antes de enviar, o worker confere de novo se ainda faz 
 **Depois que voltar:**
 
 1. O que os clientes escreveram chega sozinho: a Meta repete por até sete dias o que não conseguiu entregar.
-2. O que o sistema desistiu de enviar, devolva à fila com `outbox:dead -- --all`.
+2. O que estava em `pending` sai em até dez minutos. O que estava em `dead`, devolva à fila com `outbox:dead -- --all`.
 3. As conversas que ficaram sem resposta esperam pela equipe, em Atendimentos.
 
 ## Dois clientes no mesmo horário
@@ -181,12 +202,23 @@ SELECT pg_get_constraintdef(oid) AS protecao
 FROM pg_constraint WHERE conname = 'appointments_no_double_booking';
 ```
 
-Se a primeira voltou alguma linha, ou a segunda não voltou nenhuma, **é defeito grave.** Guarde a prova e pare de aceitar agendamentos até descobrir a causa:
+**A primeira voltou alguma linha, ou a segunda não voltou nenhuma?** É defeito grave, mas dá para consertar sem tirar os outros negócios do ar:
 
-```bash
-docker compose exec backup sh /backup.sh agora
-docker compose stop web worker
-```
+1. Guarde a prova, com uma cópia do banco: `docker compose exec backup sh /backup.sh agora`.
+2. Pelo painel do negócio, remarque um de cada par que a primeira consulta mostrou.
+3. Se faltava a proteção, recrie-a. O banco recusa enquanto houver um par sobreposto:
+
+   ```sql
+   ALTER TABLE appointments
+     ADD CONSTRAINT appointments_no_double_booking
+     EXCLUDE USING gist (
+       professional_id WITH =,
+       tstzrange(blocked_from, blocked_until, '[)') WITH &&
+     )
+     WHERE (status IN ('pending_confirmation', 'confirmed', 'completed'));
+   ```
+
+4. Chame quem programa, para descobrir quem a tirou. Se outro par aparecer com ela no lugar, pare tudo com `docker compose stop web worker`, sabendo que o painel para em todos os negócios. Para religar, `docker compose start web worker`.
 
 **2. Está tudo certo no sistema?** Veja o dia inteiro do negócio, com o que foi cancelado. Troque o endereço do negócio e a data:
 
@@ -231,12 +263,21 @@ df -h /
 | O que aparece | O que fazer |
 | --- | --- |
 | `web` reiniciando, com "Variáveis de ambiente inválidas" no log | Corrija em `deploy/.env` o que ele aponta e rode `sh update.sh` |
-| `web` em `Created` e `admin` em `Exited (1)` | Uma migration falhou, e alguém usou `docker compose up` em vez do `update.sh`. Suba a versão que está pronta com `docker compose up -d --no-deps --wait web worker` e siga para [A atualização parou na migration](#a-atualização-parou-na-migration) |
-| `postgres` fora ou `(unhealthy)` | Leia `docker compose logs --tail 50 postgres`. Se for falta de espaço, veja a linha do disco. Se não, `docker compose restart postgres`: o site volta sozinho em segundos |
+| `web` reiniciando ou `(unhealthy)` desde a última atualização, por outro motivo | [Volte a uma versão anterior](DEPLOY.md#voltar-a-uma-versão-anterior) |
+| `web` em `Created` e `admin` em `Exited (1)` | Uma migration falhou, e alguém usou `docker compose up` em vez do `update.sh`. Ponha a versão anterior no ar, com os três comandos abaixo, e siga para [A atualização parou na migration](#a-atualização-parou-na-migration) |
+| `postgres` fora ou `(unhealthy)` | Leia `docker compose logs --tail 50 postgres`. Se for falta de espaço, veja a linha do disco. Se não, `docker compose restart postgres`: o site volta sozinho em segundos. Se nem assim ele subir, os arquivos do banco se estragaram: [restaure a última cópia em um servidor novo](#restaurar-uma-cópia-do-banco) |
 | `df` com 100% de uso | `docker image prune -f` e `docker builder prune -f` apagam só o que sobrou de versões antigas. Se não bastar, leve cópias antigas de `deploy/backups` para fora do servidor |
 | Todos `(healthy)`, mas de fora não abre | É o caminho até o servidor: confira o DNS do domínio e se as portas 80 e 443 estão abertas |
 | O navegador reclama do certificado | Procure o motivo com `docker compose logs proxy`. Costuma ser DNS apontando para outro lugar, porta 443 fechada ou o [limite semanal](https://letsencrypt.org/docs/rate-limits/) da Let's Encrypt |
 | Nem o servidor responde | Reinicie-o pelo painel da hospedagem. A pilha volta sozinha em menos de um minuto |
+
+A versão anterior, sem passar pelas migrations (qual é ela: [DEPLOY](DEPLOY.md#voltar-a-uma-versão-anterior)):
+
+```bash
+git checkout VERSÃO
+docker compose build
+docker compose up -d --no-deps --wait web worker
+```
 
 Enquanto o site está fora, os avisos do WhatsApp não se perdem: a Meta os repete.
 
@@ -248,33 +289,48 @@ O `update.sh` parou no passo 4, e a versão antiga continua no ar. O motivo est�
 docker compose logs --since 15m postgres | grep ERROR
 ```
 
-Tentar de novo não adianta: o banco anotou a falha e recusa qualquer migration até alguém dizer que ela foi resolvida.
+Tentar de novo não adianta: o banco anotou a falha e recusa qualquer migration até alguém dizer que ela foi resolvida. Não rode `docker compose up` até lá: ele tiraria o site do ar.
 
-1. Volte à versão anterior do código, com `git checkout`, para trabalhar com calma.
-2. **A migration tem `BEGIN` no começo e `COMMIT` no fim?** Então nada dela ficou no banco. Sem os dois, o que veio antes do erro ficou, e precisa ser desfeito à mão. Na dúvida, [volte à cópia](#restaurar-uma-cópia-do-banco) que o passo 3 acabou de fazer.
-3. Com a migration corrigida, avise o banco e atualize:
+1. **Veja se ela deixou algo pela metade.** Abra `prisma/migrations/NOME-DA-MIGRATION/migration.sql`. Se começa com `BEGIN` e termina com `COMMIT`, nada ficou no banco: siga. Sem os dois, o que veio antes do erro ficou: [volte à cópia](#restaurar-uma-cópia-do-banco) que o passo 3 acabou de fazer, em vez dos passos 2 e 3 daqui.
+2. **Avise o banco** de que nada ficou:
 
    ```bash
    docker compose run --rm admin npx prisma migrate resolve --rolled-back NOME-DA-MIGRATION
-   sh update.sh
    ```
+
+3. **[Volte à versão anterior](DEPLOY.md#voltar-a-uma-versão-anterior).** É a que está no ar, e assim nada tenta a migration de novo por engano.
+4. **Com a migration corrigida,** atualize: `git checkout main`, `git pull` e `sh update.sh`.
 
 ## Restaurar uma cópia do banco
 
 Só quando o banco se perdeu ou foi estragado. **O que aconteceu depois da cópia some:** agendamentos, conversas e cadastros. As cópias saem a cada seis horas.
 
+**Se foi uma migration que falhou,** antes volte o código à versão anterior, com `git checkout VERSÃO` ([qual é ela](DEPLOY.md#voltar-a-uma-versão-anterior)). Senão o último comando a aplica de novo.
+
 ```bash
 ls -lh backups/
 docker compose stop web worker
-docker compose run --rm backup sh /backup.sh restaurar agendaia-20270101T060000Z.dump
-docker compose up -d --wait
+docker compose run --rm --no-deps backup sh /backup.sh restaurar agendaia-20270101T060000Z.dump
+docker compose up -d --build --wait
 ```
 
 - **O banco de antes não é apagado.** Ele troca de nome, para `agendaia_antes_` e a data, e o comando diz qual. Dá para consultá-lo em busca do que a cópia não tem: `docker compose exec postgres psql -U agendaia_owner NOME`. Quando não precisar mais, `docker compose exec postgres dropdb -U agendaia_owner NOME`.
-- **Em um servidor novo,** [instale](DEPLOY.md#instalar) até preencher o `.env`, ponha a cópia em `deploy/backups/` e rode os dois últimos comandos no lugar do `up` da instalação. As senhas do banco podem ser outras.
+- **Se o comando disser "não restaurou",** nada mudou: o motivo está logo acima. Tente a cópia anterior. O último comando religa o site com o banco que havia.
+- **Em um servidor novo,** [instale](DEPLOY.md#instalar) até preencher o `.env` e ponha a cópia em `deploy/backups/`. No lugar do `up` da instalação, rode `docker compose run --rm admin`, que prepara o banco, e os dois últimos comandos daqui. As senhas do banco podem ser outras.
 - **Avise os negócios** de quando é a cópia, para conferirem o que foi marcado depois. A conversa no WhatsApp de cada cliente mostra o que ele confirmou.
 - **Quem pediu para ser apagado depois da cópia volta** com ela: apague de novo, em Clientes.
 - Um lembrete que saiu depois da cópia pode sair outra vez.
+
+## As cópias do banco pararam
+
+O `docker compose ps` mostra `backup` como `(unhealthy)`: a última tem mais de sete horas. O resto funciona, e por isso o `/health` não acusa.
+
+```bash
+docker compose logs --tail 20 backup
+df -h /
+```
+
+Quase sempre é o disco cheio: libere espaço, como em [O site não abre](#o-site-não-abre). Ele tenta de novo a cada cinco minutos. Para não esperar, `docker compose exec backup sh /backup.sh agora`.
 
 ## Uma senha ou chave vazou
 
@@ -285,7 +341,19 @@ Troque primeiro, investigue depois. As senhas e chaves do sistema ficam em `depl
 | Chave da IA, token ou chave secreta da Meta | Revogue no painel de quem a deu, ponha a nova em `deploy/.env` e rode `sh update.sh` |
 | `DB_APP_PASSWORD` | Gere outra com `openssl rand -hex 32`, ponha em `deploy/.env` e rode `sh update.sh` |
 | `DB_OWNER_PASSWORD` | Gere outra e troque antes no banco: `docker compose exec postgres psql -U agendaia_owner agendaia -c "ALTER ROLE agendaia_owner PASSWORD 'A-NOVA'"`. Depois, em `deploy/.env`, e rode `sh update.sh` |
-| A senha de alguém do painel | Em Configurações, Equipe, desmarque "Pode entrar no painel": a pessoa sai de onde estiver. Ela cria outra senha em "Esqueci a senha", que só funciona com o provedor de e-mail ligado |
-| Não sei o quê, ou o servidor foi invadido | Troque tudo e derrube todas as sessões do painel: `docker compose exec postgres psql -U agendaia_owner agendaia -c "DELETE FROM sessions"` |
+| A senha de alguém do painel, ou o link do convite | Gere um link de senha nova, com o comando abaixo, e mande só à pessoa. Quando ela criar outra, a antiga deixa de valer, e quem estava com a conta aberta sai. Se ela não puder fazer isso já, tire o acesso em Configurações, Equipe, e devolva depois. Só não dá para tirar o do único dono |
+| Não sei o quê | Troque tudo, uma linha por vez, e derrube todas as sessões do painel: `docker compose exec postgres psql -U agendaia_owner agendaia -c "DELETE FROM sessions"` |
+
+```bash
+docker compose run --rm admin npm run password:link -- E-MAIL-DA-CONTA
+```
+
+O link vence em uma hora. **Confirme antes com quem está falando,** por um contato que você já tinha: quem o abre entra no lugar da pessoa. Serve também para o dono que esqueceu a senha, enquanto não houver provedor de e-mail.
+
+**Se alguém entrou no servidor,** não troque nada dentro dele: quem está lá lê as senhas novas.
+
+1. Revogue a chave da IA, o token e a chave secreta da Meta no painel de quem os deu.
+2. Suba [um servidor novo](#restaurar-uma-cópia-do-banco), com senhas geradas nele e uma cópia do banco de antes da invasão. Derrube as sessões, com o comando da última linha da tabela.
+3. Aponte o domínio para ele. Desligue o antigo sem apagar: é a prova do que houve.
 
 **Se dados de clientes vazaram,** o que inclui uma cópia do banco, avise no mesmo dia os negócios atingidos e procure um advogado. Quando há risco ou dano relevante, a LGPD manda cada negócio comunicar a ANPD e as pessoas, em geral em três dias úteis. O caminho está no [site da ANPD](https://www.gov.br/anpd/pt-br/canais_atendimento/agente-de-tratamento/comunicado-de-incidente-de-seguranca-cis).

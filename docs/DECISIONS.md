@@ -564,6 +564,7 @@ Só ele abre portas para fora. Cuida do certificado, do HTTPS e de quem insiste 
 
 **Por quê:** só se entra por convite (decisão 26), e no primeiro dia não há quem convide. Cadastro aberto traria cobrança e abuso, que não são do MVP.
 **O link aparece para quem roda o comando,** porque ainda não há e-mail (decisão 55). Vale uma vez e por 7 dias. Enquanto ninguém entrou, repetir o comando o troca; depois, o comando recusa.
+**Senha esquecida ou vazada, pelo mesmo caminho:** `npm run password:link` mostra o link que o e-mail levaria. Sem ele, o dono que perdesse a senha ficaria de fora para sempre, e quem a roubasse, dentro.
 
 ### 77. Produção recusa o que é de mentira
 
@@ -582,8 +583,8 @@ Fora de `localhost`, o build de produção não sobe com `AI_PROVIDER=fake`, com
 
 ### 79. Cópia do banco a cada seis horas, e restaurar não apaga nada
 
-**Por quê:** `pg_dump` não pede nada além do Postgres, e a cópia abre em outro servidor, com outras senhas. Restaurar troca o nome do banco atual em vez de apagá-lo: se a cópia não prestar, o que havia continua lá.
-**Custo aceito:** até seis horas de agendamentos podem se perder. Reduzir a minutos pede o arquivamento contínuo do Postgres, que os gerenciados costumam trazer.
+**Por quê:** `pg_dump` não pede nada além do Postgres, e a cópia abre em outro servidor, com outras senhas. Ela é restaurada em um banco à parte, e os nomes só trocam no fim: se não prestar, nada muda; se prestar, o que havia fica guardado.
+**Custo aceito:** até seis horas de agendamentos podem se perder, ou sete se o servidor inteiro se perder. Reduzir a minutos pede o arquivamento contínuo do Postgres, que os gerenciados costumam trazer.
 **Levá-las para fora do servidor é de quem o opera:** exige uma conta em outro lugar.
 
 ### 80. O worker mostra que está vivo com um arquivo

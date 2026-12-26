@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { addMinutes, adminDb, appointmentData, createBusiness } from "../support/fixtures";
@@ -5,7 +6,11 @@ import { addMinutes, adminDb, appointmentData, createBusiness } from "../support
 // As consultas de docs/RUNBOOK.md são coladas no meio de um incidente. Uma migration que mude uma
 // coluna delas tem que falhar aqui, e não naquela hora.
 const guide = readFileSync("docs/RUNBOOK.md", "utf8");
-const queries = [...guide.matchAll(/^```sql\n(.+?)^```/gms)].map(([, query]) => query ?? "");
+const blocks = [...guide.matchAll(/^ *```sql\n(.+?)^ *```/gms)].map(([, sql = ""]) => sql.trim());
+/** O único que grava. Os outros só leem. */
+const repair = blocks.find((sql) => sql.startsWith("ALTER TABLE")) ?? "";
+const queries = blocks.filter((sql) => sql !== repair);
+const protection = queries.find((query) => query.includes("AS protecao")) ?? "";
 
 describe("consultas do runbook", () => {
   it("estão no guia", () => {
@@ -22,11 +27,41 @@ describe("consultas do runbook", () => {
     await expect(attempt).resolves.toBeDefined();
   });
 
+  it("as da fila mostram também o envio que falhou e ainda vai ser tentado", async () => {
+    const { tenantId } = await createBusiness();
+    const lastError = `meta_${randomInt(1e6, 1e9)}`;
+    await adminDb.outboxEvent.create({
+      data: {
+        ...{ tenantId, type: "message.queued", payload: {}, dedupeKey: lastError },
+        ...{ attempts: 3, lastError, availableAt: addMinutes(new Date(), 5) },
+      },
+    });
+    const ofTheQueue = queries.filter((query) => query.includes("FROM outbox_events"));
+    expect(ofTheQueue).toHaveLength(2);
+    for (const query of ofTheQueue) {
+      expect(await adminDb.$queryRawUnsafe(query)).toContainEqual(
+        expect.objectContaining({ erro: lastError, tentativas: 3 }),
+      );
+    }
+  });
+
   it("a que confere a proteção contra conflito a encontra", async () => {
-    const protection = queries.find((query) => query.includes("AS protecao")) ?? "";
     expect(await adminDb.$queryRawUnsafe(protection)).toEqual([
       { protecao: expect.stringContaining("EXCLUDE USING gist") as string },
     ]);
+  });
+
+  it("a que recria a proteção a deixa como era", async () => {
+    const undo = new Error("desfaz");
+    const attempt = adminDb.$transaction(async (db) => {
+      const original = await db.$queryRawUnsafe(protection);
+      await db.$executeRaw`ALTER TABLE appointments DROP CONSTRAINT appointments_no_double_booking`;
+      expect(await db.$queryRawUnsafe(protection)).toEqual([]);
+      await db.$executeRawUnsafe(repair);
+      expect(await db.$queryRawUnsafe(protection)).toEqual(original);
+      throw undo;
+    });
+    await expect(attempt).rejects.toBe(undo);
   });
 
   it("a que procura dois clientes no mesmo horário acha o conflito, e só ele", async () => {

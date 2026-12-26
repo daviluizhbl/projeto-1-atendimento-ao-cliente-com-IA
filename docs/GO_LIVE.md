@@ -13,7 +13,7 @@ Comece pela Meta e pelo e-mail, que têm prazo de outras pessoas.
 | **Um servidor** | Nada vai ao ar | O tamanho está em [DEPLOY](DEPLOY.md#do-que-o-servidor-precisa). Perto dos clientes, as telas abrem mais rápido |
 | **Um domínio** | Não há HTTPS, nem webhook da Meta | Serve um subdomínio, como `agenda.suaempresa.com.br` |
 | **A conta na Meta:** app, conta do WhatsApp, o número de cada negócio, sete modelos aprovados e uma forma de pagamento | Só o painel funciona. A página pública também para, porque o código que confirma o celular vai pelo WhatsApp | O número não pode continuar em uso no aplicativo. A lista inteira está em [WHATSAPP](WHATSAPP.md#o-que-só-você-consegue-providenciar) |
-| **Um provedor de e-mail** | Só o dono entra no painel: ninguém é convidado, e quem esquece a senha fica de fora | Escolhido o provedor, ainda falta escrever a ligação com ele ([decisão 55](DECISIONS.md)). O código não envia e-mail de verdade |
+| **Um provedor de e-mail** | Só o dono entra no painel: ninguém é convidado, e quem esquece a senha depende de você | Escolhido o provedor, ainda falta escrever a ligação com ele ([decisão 55](DECISIONS.md)). O código não envia e-mail de verdade |
 | **Uma chave de IA,** da Anthropic ou da OpenAI | O robô atende pelo menu, e tudo funciona | Pode ficar para depois. Defina um limite de gasto por mês no provedor |
 | **Política de privacidade e termos de uso,** em duas páginas públicas | A Meta não publica o app sem o endereço dos termos | O AgendaIA não traz esses textos. Podem ficar em qualquer site |
 | **Contratos:** com cada negócio, e os de tratamento de dados da hospedagem, da Meta, da IA e do e-mail | Ninguém sabe quem responde pelos dados dos clientes | A LGPD separa quem decide sobre os dados, que é o negócio, de quem os trata por ele, que é você. Peça a um advogado |
@@ -24,7 +24,7 @@ Comece pela Meta e pelo e-mail, que têm prazo de outras pessoas.
 - [ ] **Em até 15 minutos depois dele,** abra `https://SEU-DOMÍNIO/convite#teste` em um celular, no 4G. O certo é "Este convite não vale mais". Se aparecer "Muitas tentativas", `TRUSTED_PROXY_COUNT` está baixo demais: todos dividem um limite só, e um visitante trancaria o login dos outros. O contrário, alto demais, o `check.sh` já acusa.
 - [ ] `timedatectl` diz `System clock synchronized: yes`.
 - [ ] Um serviço de monitoramento procura `"status":"ok"` em `/health` e avisa no seu celular. Prova: `docker compose stop redis`, espere o aviso e rode `docker compose start redis`. Nada se perde nem sai do ar enquanto isso.
-- [ ] As cópias do banco saem do servidor sozinhas, todo dia.
+- [ ] As cópias do banco saem do servidor sozinhas, de hora em hora ([como](DEPLOY.md#cópias-do-banco)).
 - [ ] Uma cópia foi [restaurada](RUNBOOK.md#restaurar-uma-cópia-do-banco) em outra máquina, e deu para entrar no painel de lá.
 - [ ] O servidor foi reiniciado uma vez, e o site voltou sozinho.
 - [ ] O SSH só aceita chave, e o `deploy/.env` está guardado em um gerenciador de senhas.
@@ -56,7 +56,7 @@ Pode abrir sem ela e ligar depois.
 - [ ] A ligação com ele foi escrita e testada, em `src/server/modules/email/`.
 - [ ] Um convite e um "Esqueci a senha" chegaram à caixa de entrada, e não ao spam.
 
-Dá para começar sem isto com um negócio em que só o dono usa o painel, desde que ele guarde bem a senha: não há outro jeito de recuperá-la.
+Dá para começar sem isto com um negócio em que só o dono usa o painel. Se ele esquecer a senha, [você gera um link novo](RUNBOOK.md#uma-senha-ou-chave-vazou).
 
 ## 6. Cada negócio novo
 
@@ -76,6 +76,7 @@ A ordem importa. Quem é dono faz os passos 2 a 6 pelo painel, no computador ou 
 
 Comece com um negócio só, de alguém que aceite avisar quando algo parecer estranho.
 
+- [ ] Todo dia, `docker compose ps` mostra tudo `(healthy)`, menos o `proxy`, que não tem checagem, e a cópia mais nova do banco fora do servidor tem menos de oito horas.
 - [ ] Todo dia, `docker compose run --rm admin npm run outbox:dead` não lista nada, ou o que lista tem explicação.
 - [ ] Todo dia, a agenda do painel bate com quem apareceu.
 - [ ] Ninguém ficou esperando em Atendimentos.
