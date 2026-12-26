@@ -26,7 +26,7 @@ O Docker reinicia sozinho o que morre, e tudo quando o servidor religa. O que el
 
 ## Do que o servidor precisa
 
-- **Linux de 64 bits, Git e [Docker](https://docs.docker.com/engine/install/) 25 ou mais novo,** com o Compose que vem junto.
+- **Linux de 64 bits, Git e [Docker](https://docs.docker.com/engine/install/) 28 ou mais novo,** com o Compose que vem junto. Nas versões anteriores, outras máquinas da mesma rede [alcançam a porta interna do site](https://docs.docker.com/engine/network/port-publishing/) sem passar pelo proxy.
 - **2 processadores, 4 GB de memória e 40 GB de disco,** para começar. Parada, a pilha usa cerca de 650 MB; montar uma versão nova pede mais 1,6 GB por alguns minutos.
 - **Um domínio apontando para ele** (registro A e, se ele tiver IPv6, AAAA) antes de instalar. É assim que a Let's Encrypt confere que o endereço é seu.
 - **Portas 80 e 443 abertas para todos,** a do SSH só para você, e nenhuma outra.
@@ -106,20 +106,27 @@ O [`update.sh`](../deploy/update.sh) monta a versão nova, confere as variáveis
 
 Na troca, quem está abrindo uma página espera cerca de um segundo. Quem estava salvando algo naquele instante pode ver um erro; tentar de novo não duplica nada.
 
-**Para voltar a uma versão anterior,** escolha-a em `git log --oneline`:
+### Voltar a uma versão anterior
+
+As últimas aparecem com `git log --oneline --first-parent -5`, da mais nova para a mais antiga. A primeira é a que está na pasta; a anterior costuma ser a segunda.
 
 ```bash
 git checkout VERSÃO
 sh update.sh
 ```
 
-As migrations não voltam: o banco fica com a estrutura nova, que a versão anterior também sabe usar. Para retomar a atual, `git checkout main` e `sh update.sh`.
+As migrations não voltam: o banco fica com a estrutura nova, que a versão anterior também sabe usar. Para retomar a atual, `git checkout main`, `git pull` e `sh update.sh`.
 
 ## Cópias do banco
 
-Saem a cada 6 horas, em `deploy/backups`, e ficam 14 dias.
+Saem a cada 6 horas, em `deploy/backups`, e ficam 14 dias. Se uma falhar, outra tentativa vem em 5 minutos.
 
-- **Leve-as para fora do servidor todo dia.** Se ele se perder, elas se perdem junto. De outra máquina, no `cron`: `rsync -a root@SERVIDOR:/CAMINHO/agendaia/deploy/backups/ copias-agendaia/`.
+- **Leve-as para fora do servidor, de hora em hora.** Se ele se perder, elas se perdem junto, e só resta a última que saiu: some o que foi marcado depois dela, até sete horas. De outra máquina, no `cron`:
+
+  ```bash
+  0 * * * * rsync -a root@SERVIDOR:/CAMINHO/agendaia/deploy/backups/ copias-agendaia/ && find copias-agendaia -name '*.dump' -mtime +14 -delete
+  ```
+
 - **Elas têm nome, telefone e conversas de clientes,** sem cifra, e só o `root` as lê. Guarde onde só você entra e cifre antes de pôr no serviço de outra empresa.
 - **Uma cópia só vale depois de testada.** Uma vez por mês, restaure uma em outra máquina: o passo a passo está em [RUNBOOK](RUNBOOK.md#restaurar-uma-cópia-do-banco).
 - **Guarde o `deploy/.env` em um gerenciador de senhas.** Ele não está nas cópias nem no Git.
@@ -130,8 +137,17 @@ Uma a mais, antes de algo arriscado: `docker compose exec backup sh /backup.sh a
 
 - **Cadastre `https://SEU-DOMÍNIO/health` em um serviço de monitoramento** que avise você, e peça que ele procure `"status":"ok"` na resposta. Olhar só o código HTTP não basta: com a fila parada ele continua 200, porque o painel funciona.
 - **Logs:** `docker compose logs -f web worker`. Cada linha é um JSON com `correlationId`, que liga o pedido do visitante ao que o worker fez depois. Não há nome, telefone nem texto de mensagem.
-- **Disco:** `df -h /`. Cada atualização deixa a versão antiga para trás. Uma vez por mês, `docker image prune -f` e `docker builder prune -f` apagam só o que ninguém usa.
+- **`docker compose ps`** deve mostrar todos `(healthy)`, menos o `proxy`, que não tem checagem própria. O `/health` não vê as cópias do banco: se elas pararem, é aqui que aparece.
 - **O sistema do servidor** também precisa de atualização. A pilha volta sozinha depois de reiniciar.
+
+**Uma vez por mês,** atualize o que não é nosso (proxy, Postgres e Redis), que o `update.sh` sozinho não troca, e apague o que as versões antigas deixaram no disco. O site some por uns dez segundos:
+
+```bash
+docker compose pull proxy postgres redis
+sh update.sh
+docker image prune -f
+docker builder prune -f
+```
 
 ## Em outra hospedagem
 
