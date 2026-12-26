@@ -7,6 +7,7 @@ const TODAY = "2026-12-24";
 describe("readWhen", () => {
   it.each([
     ["hoje", { date: "2026-12-24" }],
+    ["hj às 15h", { date: "2026-12-24", time: "15:00" }],
     ["Amanhã!", { date: "2026-12-25" }],
     ["depois de amanhã", { date: "2026-12-26" }],
     ["amanhã de manhã", { date: "2026-12-25" }],
@@ -63,6 +64,13 @@ describe("findWhen", () => {
       rest: "quero cortar o cabelo com o rafael",
     });
   });
+
+  it.each(["a segunda via da nota", "é a quinta vez que peço", "a segunda opção"])(
+    "%s: conta, e não diz dia",
+    (text) => {
+      expect(findWhen(text, TODAY)).not.toHaveProperty("date");
+    },
+  );
 
   it("com dois dias, não escolhe nenhum", () => {
     expect(findWhen("mudar de quinta para sexta às 10h", TODAY)).toEqual({

@@ -20,7 +20,7 @@ type Reader = (groups: Record<string, string | undefined>, today: string) => str
 const DATES: [pattern: RegExp, read: Reader][] = [
   [/\bdepois de amanha\b/g, (_, today) => addDaysToDate(today, 2)],
   [/\bamanha\b/g, (_, today) => addDaysToDate(today, 1)],
-  [/\bhoje\b/g, (_, today) => today],
+  [/\b(?:hoje|hj)\b/g, (_, today) => today],
   [
     /\b(?:dia )?(?<day>\d{1,2})\/(?<month>\d{1,2})(?:\/(?<year>\d{4}|\d{2}))?\b/g,
     ({ day, month, year }, today) => yearlyDate(Number(day), Number(month), year, today),
@@ -32,7 +32,11 @@ const DATES: [pattern: RegExp, read: Reader][] = [
   ],
   [/\bdia (?<day>\d{1,2})\b(?![:h])/g, ({ day }, today) => dayOfMonth(Number(day), today)],
   [
-    new RegExp(`\\b(?<weekday>${WEEKDAYS.join("|")})\\b(?: feira\\b)?`, "g"),
+    // "Segunda via" e "quinta vez" contam, e não dizem dia.
+    new RegExp(
+      `\\b(?<weekday>${WEEKDAYS.join("|")})\\b(?: feira\\b)?(?! (?:via|vez|opcao|parcela|sessao)\\b)`,
+      "g",
+    ),
     ({ weekday }, today) => {
       // O mesmo dia da semana é o da outra semana: para o de agora se diz "hoje".
       const ahead = (WEEKDAYS.indexOf(weekday ?? "") - weekdayOf(today) + 7) % 7 || 7;

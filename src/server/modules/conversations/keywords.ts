@@ -14,9 +14,10 @@ const PERSON = "(?:atendente|humano|pessoa|alguem|responsavel|gerente|recepcao|a
 const COMMANDS = {
   /** Não receber mais o que o negócio manda por conta própria. */
   stop: whole(
-    "parar|pare|stop|descadastrar",
-    `(?:parar?|pare) (?:de (?:mandar|enviar|receber) )?${NOTICES}`,
+    "parar|parem?|stop|descadastrar",
+    `(?:parar?|parem?) (?:de (?:me )?(?:mandar|enviar|receber) )?${NOTICES}`,
     `nao quero (?:mais )?(?:receber )?(?:mais )?${NOTICES}`,
+    `nao me (?:mandem?|enviem?) mais ${NOTICES}`,
   ),
   resume: whole(`(?:quero |voltar a )?receber(?: ${NOTICES})?`),
   menu: whole("menu|inicio|recomecar|voltar|sair|desisto|desistir|deixa(?: pra la)?|opcoes|ajuda"),
@@ -64,6 +65,12 @@ export function readAnswer(line: string, kind: Pending["kind"]): "yes" | "no" | 
   if (matches(yes, line)) return "yes";
   // "Não vou poder ir", para quem perguntou se é para cancelar, quer dizer o contrário.
   return matches(answer(kind === "cancel" ? NO : `${NO}|${UNABLE}`), line) ? "no" : null;
+}
+
+/** Só é resposta se todas as linhas dizem a mesma coisa. */
+export function readAnswers(lines: readonly string[], kind: Pending["kind"]): "yes" | "no" | null {
+  const [first = null, ...others] = new Set(lines.map((line) => readAnswer(line, kind)));
+  return others.length === 0 ? first : null;
 }
 
 /** "Não, obrigado" encerra o assunto. "Não posso, obrigado" é outra coisa. */
@@ -137,8 +144,9 @@ export function guessTopic(text: string): Topic | null {
 }
 
 const HEALTH =
-  /\b(?:emergencia|passando mal|desmai\w+|sangr\w+|infecc?\w+|alergi\w+|queimadura|gravida|gestante)\b/;
-const BILLING = /\b(?:estorn\w+|reembols\w+|cobran\w+|cobrad\w+|cobraram)\b/;
+  /\b(?:emergencia|passando mal|desmai\w+|sangr\w+|infecc?\w+|inch(?:ou|ad[oa]|aco)|alergi\w+|queim(?:ou|adura)|gravida|gestante)\b/;
+const BILLING =
+  /\b(?:estorn\w+|reembols\w+|cobran\w+|cobrad\w+|cobraram|(?:meu|o) dinheiro de volta|devolv\w+ (?:(?:o|meu) )*dinheiro)\b/;
 /** "Em duas vezes" é parcelar, e "a mais nova" é a filha. */
 const TWICE =
   "(?:(?<!em )(?:duas vezes|2 vezes|2x)|em dobro|a mais(?! (?:nov|velh|barat|proxim|simpl|rapid)))";

@@ -26,7 +26,7 @@ import {
   guessTopic,
   isMenuWord,
   isNoThanks,
-  readAnswer,
+  readAnswers,
   readCourtesy,
   readSensitive,
 } from "./keywords";
@@ -175,11 +175,11 @@ async function returnCourtesy(turn: Turn): Promise<Outcome> {
   return open ? introduce("Ainda falta a sua confirmação.", open) : SILENCE;
 }
 
-/** Só é resposta se tudo o que a pessoa escreveu diz a mesma coisa. */
-function answerTo({ spoken }: Turn, kind: Pending["kind"]): "yes" | "no" | null {
-  const [first = null, ...others] = new Set(spoken.map(({ text }) => readAnswer(text, kind)));
-  return others.length === 0 ? first : null;
-}
+const answerTo = ({ spoken }: Turn, kind: Pending["kind"]): "yes" | "no" | null =>
+  readAnswers(
+    spoken.map(({ text }) => text),
+    kind,
+  );
 
 /** Tudo o que ela escreveu responde a esta pergunta, que já tinha chegado. */
 const isAnswering = ({ spoken }: Turn, { messageId }: Pending): boolean =>

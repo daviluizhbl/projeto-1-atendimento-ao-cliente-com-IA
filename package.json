@@ -21,6 +21,7 @@
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration --project worker",
     "test:e2e": "playwright test",
+    "eval": "tsx --env-file-if-exists=.env evals/run.ts",
     "db:setup": "npm run db:migrate && npm run db:seed",
     "db:migrate": "prisma migrate deploy && tsx scripts/ensure-app-role.ts",
     "db:migrate:new": "tsx scripts/new-migration.ts",
