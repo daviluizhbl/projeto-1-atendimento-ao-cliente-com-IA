@@ -1,7 +1,7 @@
 import { visitorRoute } from "@/server/modules/public-page/public-route";
 import { actorOf, mustOwn } from "@/server/modules/public-page/visitor";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
-import { idParams } from "@/server/modules/scheduling/input";
+import { idParams } from "@/server/platform/http/fields";
 
 export const POST = visitorRoute({ params: idParams }, async ({ business, visitor, params }) => {
   const appointment = await cancelAppointment({

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { MessageStatus } from "@/generated/prisma/enums";
 import type { DeliveryUpdate } from "@/server/modules/messaging/provider";
 import { publish } from "@/server/modules/outbox/events";
-import { withTenant } from "@/server/platform/db";
+import { withTenant, type TenantDb } from "@/server/platform/db";
 
 /** Os avisos chegam fora de ordem: cada um só vale sobre estas situações. */
 const COMES_AFTER: Record<"sent" | "delivered" | "read", MessageStatus[]> = {
@@ -10,6 +10,19 @@ const COMES_AFTER: Record<"sent" | "delivered" | "read", MessageStatus[]> = {
   delivered: ["queued", "sent"],
   read: ["queued", "sent", "delivered"],
 };
+
+const FAILED = "delivery.failed";
+
+/** Quando a mensagem falhou pela última vez, pelo que o provedor já contou. */
+async function lastFailureOf(db: TenantDb, tenantId: string, eventId: string): Promise<Date> {
+  const prefix = `${FAILED}:${eventId}:`;
+  const failures = await db.outboxEvent.findMany({
+    where: { tenantId, type: FAILED, dedupeKey: { startsWith: prefix } },
+    select: { dedupeKey: true },
+  });
+  const times = failures.map(({ dedupeKey }) => Number(dedupeKey.slice(prefix.length)));
+  return new Date(Math.max(0, ...times));
+}
 
 /**
  * O provedor contou o que houve com uma mensagem nossa. A chave que mandamos com ela é o ID do
@@ -26,11 +39,15 @@ export async function recordDeliveryUpdate(
   await withTenant(tenantId, async (db) => {
     const event = await db.outboxEvent.findFirst({
       where: { tenantId, id },
-      select: { sentAt: true },
+      select: { status: true, sentAt: true },
     });
     if (!event) return;
-    // Saiu, mesmo que o worker tenha morrido antes de anotar: não pode sair de novo.
-    if (!event.sentAt) {
+    // Atrasado ou repetido, o aviso de um envio que já falhou não conta nada do reenvio.
+    if (!event.sentAt && at <= (await lastFailureOf(db, tenantId, id))) return;
+    // Saiu, mesmo que o worker tenha morrido antes de anotar: não pode sair de novo. A não ser
+    // que a fila já tenha desistido e ela falhou mesmo: aí, tentar de novo precisa mandá-la.
+    const isKnownFailure = status === "failed" && event.status === "dead";
+    if (!event.sentAt && !isKnownFailure) {
       await db.outboxEvent.updateMany({
         where: { tenantId, id, sentAt: null },
         data: { sentAt: at },
@@ -38,7 +55,9 @@ export async function recordDeliveryUpdate(
     }
     if (status === "failed") {
       const failure = { eventId: id, code: code ?? "unknown", unreachable };
-      await publish(db, tenantId, [{ type: "delivery.failed", payload: failure, subject: id }]);
+      // A Meta repete o aviso com a mesma hora. Com outra, é a falha de um novo envio.
+      const subject = `${id}:${at.getTime()}`;
+      await publish(db, tenantId, [{ type: FAILED, payload: failure, subject }]);
       return;
     }
     await db.message.updateMany({

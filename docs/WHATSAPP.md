@@ -4,7 +4,7 @@ O AgendaIA roda sem nada disto: o negócio de exemplo usa um canal simulado, e r
 
 > **Ainda não foi testado de verdade.** O código segue a documentação da Meta (Graph API `v27.0`) e foi conferido contra servidores de imitação. Nenhuma mensagem chegou a um telefone, e o prompt nunca rodou em um modelo real. Comece por um número de teste, com o seu próprio telefone do outro lado.
 >
-> **Espere a Fase 4 para atender clientes.** A caixa de entrada ainda não tem tela, e ninguém é avisado quando o robô chama a equipe.
+> **Ainda não é hora de atender clientes.** Faltam a avaliação da IA (Fase 5) e a instalação em produção (Fase 6).
 
 ## O que só você consegue providenciar
 
@@ -107,7 +107,7 @@ Categoria **Autenticação**, com o botão de copiar código. O texto é da pró
 | `ANTHROPIC_API_KEY` ou `OPENAI_API_KEY` | A chave do provedor escolhido |
 | `AI_INPUT_PRICE_PER_MTOK` e `AI_OUTPUT_PRICE_PER_MTOK` | Opcionais: os preços do modelo, para `ai_runs` estimar o custo de cada chamada |
 
-Reinicie o worker: só ele fala com a IA. Cada negócio ainda pode desligá-la em `ai_settings.enabled` (a tela é da Fase 4).
+Reinicie o worker: só ele fala com a IA. Cada negócio ainda pode desligá-la no painel, em Configurações, Robô.
 
 **Antes de atender clientes com ela,** falta a avaliação com mensagens rotuladas, que é da Fase 5. Até lá, teste com conversas suas.
 
@@ -116,10 +116,11 @@ Reinicie o worker: só ele fala com a IA. Cada negócio ainda pode desligá-la e
 Com os dois processos no ar, do seu telefone:
 
 1. Escreva "oi". Chega o menu.
-2. Marque um horário para hoje e responda SIM ao resumo. Ao recarregar o painel, ele aparece na agenda do dia.
+2. Marque um horário para hoje e responda SIM ao resumo. Em até 30 segundos ele aparece na agenda do dia, no painel.
 3. Escreva "remarcar" e depois "cancelar".
-4. Escreva "atendente". Entre no painel como dono e abra `/api/conversations?status=waiting_human` no mesmo navegador: a conversa está lá.
-5. Marque um horário para esse telefone por `POST /api/appointments` (a tela é da Fase 4). Chega o modelo `agendaia_marcado`.
+4. Escreva "atendente". Com o painel aberto como dono, em até 15 segundos aparece o aviso amarelo de que uma conversa espera pela equipe. Responda por lá.
+5. Marque pelo painel um horário para esse telefone. Chega o modelo `agendaia_marcado`.
+6. Abra o link da página pública e confirme o telefone. Chega o modelo `agendaia_codigo`.
 
 | Sintoma | O que olhar |
 | --- | --- |
@@ -127,15 +128,16 @@ Com os dois processos no ar, do seu telefone:
 | O webhook responde 503 `webhook_off` | Falta `WHATSAPP_APP_SECRET` |
 | O webhook responde 401 `not_from_meta` | O `WHATSAPP_APP_SECRET` é de outro app |
 | Responde 200, e nada acontece | O log avisa "webhook de um número que não atende ninguém": repita o passo 3 com o ID certo |
-| A mensagem entra, e a resposta não sai | O worker está parado (`/health` mostra a fila em `down`) ou o envio falha: veja `npm run outbox:dead` |
+| A mensagem entra, e a resposta não sai | O worker está parado (`/health` mostra a fila em `down`) ou o envio falha: veja Configurações, Situação |
 
-`npm run outbox:dead` lista o que o sistema desistiu de enviar, com o [código da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes). Corrigida a causa, `npm run outbox:dead -- ID` devolve à fila. Os mais comuns:
+No painel, Configurações, Situação mostra o que o sistema desistiu de enviar e o que a Meta aceitou e depois não entregou. Corrigida a causa, dá para tentar de novo por ali. `npm run outbox:dead` lista o de todos os negócios, com o [código da Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/support/error-codes), e `npm run outbox:dead -- ID` devolve à fila. Os códigos mais comuns:
 
 | Código | Quer dizer |
 | --- | --- |
 | `messaging_unavailable` | Falta o `WHATSAPP_ACCESS_TOKEN` no processo do worker |
 | `meta_190` | O token venceu ou foi revogado |
-| `meta_131026` | Esse número não tem WhatsApp |
+| `meta_130403` | O negócio bloqueou essa pessoa no WhatsApp. Desbloqueada, ela volta a receber |
+| `meta_131026` | O WhatsApp não entrega nesse número: não tem conta, não aceitou os termos novos ou usa uma versão antiga do aplicativo |
 | `meta_131030` | Número de teste: cadastre antes o telefone de quem vai receber |
 | `meta_131047` | Passaram 24 horas da última mensagem do cliente |
 | `meta_132001` | O modelo não existe nesta conta, com este nome e idioma, ou não foi aprovado |

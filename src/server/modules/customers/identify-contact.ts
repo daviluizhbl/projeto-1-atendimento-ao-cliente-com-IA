@@ -1,5 +1,6 @@
 import type { Contact } from "@/server/modules/messaging/provider";
 import type { TenantDb } from "@/server/platform/db";
+import { StaleLockError } from "@/server/platform/db/errors";
 import { mergeCustomers } from "./merge-customers";
 
 /**
@@ -16,9 +17,9 @@ export async function identifyContact(
   now: Date,
 ): Promise<string> {
   const findKnown = async () => {
-    // Se outro aviso está juntando estes cadastros, espera e lê o que ficou. NO KEY: quem
-    // remarca já segura o agendamento, e não pode ficar esperando por esta trava.
-    await db.$executeRaw`
+    // Se outro aviso está juntando estes cadastros, espera. NO KEY: quem só está respondendo a
+    // eles não precisa esperar por esta trava.
+    const locked = await db.$queryRaw<unknown[]>`
       SELECT 1 FROM customers
       WHERE tenant_id = ${tenantId}::uuid
         AND (phone = ${phone} OR whatsapp_user_id = ${whatsappUserId})
@@ -30,6 +31,8 @@ export async function identifyContact(
       },
       select: { id: true, name: true, phone: true, whatsappUserId: true },
     });
+    // Um deles só virou desta pessoa durante a espera, e não está travado.
+    if (known.length > locked.length) throw new StaleLockError();
     return {
       byPhone: known.find((customer) => phone !== null && customer.phone === phone),
       byUserId: known.find(
@@ -51,6 +54,11 @@ export async function identifyContact(
   const customer = byPhone ?? byUserId;
   if (!customer) throw new Error("O contato não tem telefone nem ID do WhatsApp.");
   if (byUserId && byUserId.id !== customer.id) {
+    // Os dois vão mudar: espera, na ordem de sempre, quem está mudando ou criando algo de um deles.
+    await db.$executeRaw`
+      SELECT 1 FROM customers
+      WHERE tenant_id = ${tenantId}::uuid AND id IN (${byUserId.id}::uuid, ${customer.id}::uuid)
+      ORDER BY id FOR UPDATE`;
     // Com outro telefone é outra pessoa, e só o ID mudou de dono.
     if (byUserId.phone === null) await mergeCustomers(db, tenantId, byUserId.id, customer.id, now);
     else await update(db, tenantId, byUserId.id, { whatsappUserId: null });

@@ -10,7 +10,8 @@ interface Named {
 export interface WaitlistItem {
   id: string;
   status: WaitlistStatus;
-  service: Named;
+  /** Com o preço de agora, que é o que vale ao aceitar. */
+  service: Named & { priceCents: number };
   /** Nulo: qualquer profissional. */
   professional: Named | null;
   from: Date;
@@ -53,7 +54,7 @@ export function listWaitlist(
         status: true,
         earliestAt: true,
         latestAt: true,
-        service: named,
+        service: { select: { ...named.select, priceCents: true } },
         professional: named,
         customer: named,
         offers: {

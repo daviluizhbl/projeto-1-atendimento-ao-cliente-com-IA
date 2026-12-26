@@ -14,6 +14,7 @@ export default defineConfig({
           name: "integration",
           include: ["tests/integration/**/*.test.ts"],
           globalSetup: "tests/support/global-setup.ts",
+          setupFiles: "tests/support/deadlocks.ts",
           testTimeout: 15_000,
         },
       },
@@ -23,6 +24,7 @@ export default defineConfig({
           name: "worker",
           include: ["tests/worker/**/*.test.ts"],
           globalSetup: "tests/support/global-setup.ts",
+          setupFiles: "tests/support/deadlocks.ts",
           env: isolatedEnv("worker"),
           // Cada teste sobe e derruba workers, que disputam o mesmo banco e a mesma fila.
           fileParallelism: false,

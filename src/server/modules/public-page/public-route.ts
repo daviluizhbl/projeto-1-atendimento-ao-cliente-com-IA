@@ -16,13 +16,7 @@ import { findVisitor, type Visitor } from "./visitor";
 export const PUBLIC_READS = { name: "public:read", points: 300, seconds: 60 };
 export const PUBLIC_WRITES = { name: "public:write", points: 60, seconds: 15 * 60 };
 
-// O mesmo formato do CHECK em tenants. O slug também entra no nome do cookie.
-const slugParams = z.object({
-  slug: z
-    .string()
-    .max(60)
-    .regex(/^[a-z0-9]+(-[a-z0-9]+)*$/),
-});
+const slugParams = z.object({ slug: z.string() });
 
 interface PublicInput<Params, Query, Body> extends RouteInput<Params, Query, Body> {
   business: PublicBusiness;

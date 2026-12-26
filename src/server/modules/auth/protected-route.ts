@@ -6,6 +6,7 @@ import {
   type RouteInput,
   type RouteSchemas,
 } from "@/server/platform/http/route";
+import { SessionChangedError } from "./errors";
 import type { Permission } from "./permissions";
 import { requirePermission, type Principal } from "./principal";
 import { readSessionToken } from "./session-cookie";
@@ -40,9 +41,16 @@ export function protectedRoute<Params = undefined, Query = undefined, Body = und
   );
 }
 
-async function authenticate(request: Request): Promise<Principal> {
-  const token = readSessionToken(request.headers);
+/** De quem é a tela que faz o pedido: a pessoa em um negócio, e não só a pessoa. */
+const MEMBER_HEADER = "x-member-id";
+
+async function authenticate({ headers }: Request): Promise<Principal> {
+  const token = readSessionToken(headers);
   const principal = token ? await findPrincipal(token) : null;
   if (!principal) throw new UnauthenticatedError();
+  // O pedido não diz em que negócio grava, porque isso sai da sessão. Sem esta conferência, uma
+  // aba que ficou para trás salvaria os dados de um negócio por cima dos de outro.
+  const shown = headers.get(MEMBER_HEADER);
+  if (shown !== null && shown !== principal.membershipId) throw new SessionChangedError();
   return principal;
 }

@@ -24,6 +24,8 @@ import { call, type Method } from "../support/http";
 // por isso a mensagem da equipe é procurada pelo ID, e não pela posição.
 
 const DRAFT = "Oi, Bia! A equipe já vai ver a cobrança e te responde por aqui.";
+/** Com identidade: a tela não mostra de novo a que já foi usada ou dispensada. */
+const suggestion = { id: expect.any(String), text: DRAFT };
 
 /** Uma IA que passa tudo para a equipe, com este rascunho. */
 const cautious: Interpret = () =>
@@ -62,8 +64,11 @@ async function waiting(): Promise<{ chat: Chat; id: string }> {
   return { chat, id: (await chat.stored()).id };
 }
 
-const send = (id: string, text: string, key?: string) =>
-  asStaff(reply, "POST", { params: { id }, body: { text }, key });
+/** Quem responde tem na tela a última mensagem do cliente. */
+const send = async (id: string, text: string, key?: string) => {
+  const { lastReceivedId } = await open(id);
+  return asStaff(reply, "POST", { params: { id }, body: { text, lastReceivedId }, key });
+};
 
 const messageOf = ({ messages }: { messages: { id: string }[] }, id: string) =>
   messages.find((message) => message.id === id);
@@ -109,6 +114,43 @@ describe("ver as conversas", () => {
     expect((await call(list, "GET", { cookie: session, query: { status: "x" } })).status).toBe(422);
   });
 
+  it("as que esperam pela equipe vêm pela prioridade e, depois, por quem espera há mais tempo", async () => {
+    const { tenantId, channel } = await createOpenBusiness();
+    const session = await signIn(tenantId, { role: "owner" });
+    const start = new Date("2027-03-01T12:00:00Z");
+    const arrivals = [
+      ["baixa", "financeiro", 0],
+      ["media", "agendamento", 1],
+      ["alta", "suporte", 3],
+      ["alta", "agendamento", 2],
+    ] as const;
+    for (const [priority, category, minute] of arrivals) {
+      const { id: customerId } = await adminDb.customer.create({
+        data: { tenantId, name: `${priority} ${minute}` },
+      });
+      const data = { tenantId, channelId: channel.id, customerId, priority, category };
+      const lastMessageAt = addMinutes(start, minute);
+      await adminDb.conversation.create({
+        data: { ...data, status: "waiting_human", lastMessageAt },
+      });
+    }
+    const namesWhere = async (query: Record<string, string>) => {
+      const { body } = await call(list, "GET", { cookie: session, query });
+      return body.conversations.map(
+        ({ customer }: { customer: { name: string } }) => customer.name,
+      );
+    };
+    const waitingOnes = { status: "waiting_human" };
+    expect(await namesWhere(waitingOnes)).toEqual(["alta 2", "alta 3", "media 1", "baixa 0"]);
+    expect(await namesWhere({ ...waitingOnes, category: "agendamento" })).toEqual([
+      "alta 2",
+      "media 1",
+    ]);
+    expect(await namesWhere({ priority: "alta" })).toEqual(["alta 3", "alta 2"]);
+    const wrong = { cookie: session, query: { category: "fofoca" } };
+    expect((await call(list, "GET", wrong)).status).toBe(422);
+  });
+
   it("de 50 em 50, sem pular nem repetir, mesmo com horários iguais", async () => {
     const own = await createOpenBusiness();
     const session = await signIn(own.tenantId, { role: "owner" });
@@ -141,7 +183,8 @@ describe("ver as conversas", () => {
     expect(conversation).toMatchObject({
       id,
       status: "waiting_human",
-      draft: DRAFT,
+      handoffReason: "sensitive",
+      draft: suggestion,
       customer: { phone: chat.phone },
       messages: [
         {
@@ -254,6 +297,43 @@ describe("assumir e responder", () => {
     expect(await chat.receive()).toEqual(["um", "dois", "três"]);
   });
 
+  it("quem não viu a última mensagem não responde sem querer a ela", async () => {
+    const { chat, id } = await waiting();
+    const { lastReceivedId } = await open(id);
+    await chat.say("melhor: pode cancelar tudo?");
+    const answer = { text: "Pode sim!", lastReceivedId };
+    const refused = await asStaff(reply, "POST", { params: { id }, body: answer });
+    expect([refused.status, refused.body.error.code]).toEqual([409, "unseen_message"]);
+    // Nem assumiu.
+    expect(await open(id)).toMatchObject({ status: "waiting_human", assignedTo: null });
+    expect(await chat.receive()).toEqual([]);
+  });
+
+  it("tentar de novo o que já saiu não manda outra, nem se o cliente escreveu no meio", async () => {
+    const { chat, id } = await waiting();
+    const first = await send(id, "Já vou ver!", "resposta-perdida");
+    await chat.say("obrigada");
+    const again = await send(id, "Já vou ver!", "resposta-perdida");
+    expect([again.status, again.body]).toEqual([201, first.body]);
+    expect(
+      await adminDb.message.count({ where: { conversationId: id, body: "Já vou ver!" } }),
+    ).toBe(1);
+  });
+
+  it("o rascunho some quando o cliente escreve de novo: ele não contava com isso", async () => {
+    const { chat, id } = await waiting();
+    expect((await open(id)).draft).toEqual(suggestion);
+    // Antes mesmo de o worker ver a mensagem.
+    await chat.write("deixa, já achei");
+    expect((await open(id)).draft).toBeNull();
+    await chat.receive();
+    expect((await open(id)).draft).toBeNull();
+
+    // Quem escreve a mesma coisa por conta própria não está aprovando nada.
+    const { body } = await send(id, DRAFT);
+    expect(messageOf(await open(id), body.id)).toMatchObject({ author: { type: "user" } });
+  });
+
   it("passadas 24 horas da última mensagem do cliente, explica por que não manda", async () => {
     const { id } = await waiting();
     await adminDb.message.updateMany({
@@ -265,7 +345,7 @@ describe("assumir e responder", () => {
     expect(body.error).toMatchObject({ code: "reply_window_closed" });
     // Nem assumiu: nada aconteceu.
     const conversation = await open(id);
-    expect(conversation).toMatchObject({ status: "waiting_human", draft: DRAFT });
+    expect(conversation).toMatchObject({ status: "waiting_human", draft: suggestion });
     expect(conversation.messages).toHaveLength(2);
   });
 
@@ -391,7 +471,7 @@ it("quem só atende não abre a caixa de entrada", async () => {
     await call(take, "POST", { cookie: session, params }),
     await call(release, "POST", { cookie: session, params, body: seen }),
     await call(close, "POST", { cookie: session, params, body: seen }),
-    await call(reply, "POST", { cookie: session, params, body: { text: "Oi" } }),
+    await call(reply, "POST", { cookie: session, params, body: { ...seen, text: "Oi" } }),
   ];
   expect(attempts.map(({ status }) => status)).toEqual(attempts.map(() => 403));
 });

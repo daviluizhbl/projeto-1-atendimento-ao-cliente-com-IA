@@ -1,6 +1,6 @@
 # Modelo de dados
 
-Fonte: [`prisma/schema.prisma`](../prisma/schema.prisma). O que o Prisma não expressa (constraint anti-conflito, CHECKs, índices parciais, gatilhos, papéis e RLS) está em SQL nas migrations `integrity_and_tenant_isolation`, `phase_1_hardening`, `phase_2_scheduling` e `phase_3_conversations`.
+Fonte: [`prisma/schema.prisma`](../prisma/schema.prisma). O que o Prisma não expressa (constraint anti-conflito, CHECKs, índices parciais, gatilhos, papéis e RLS) está em SQL nas migrations `integrity_and_tenant_isolation`, `phase_1_hardening`, `phase_2_scheduling`, `phase_3_conversations` e `phase_4_panel`.
 
 ## Convenções
 
@@ -18,10 +18,16 @@ erDiagram
     tenants ||--|| ai_settings : "configura a IA"
     tenants ||--o{ business_hours : "abre em"
     tenants ||--o{ business_closures : "fecha em"
+    tenants ||--o{ tenant_slugs : "já foi achado por"
+    tenants ||--o{ ready_answers : "ensina ao robô"
+    tenants ||--o{ member_invites : convida
     tenants ||--o{ professionals : emprega
     tenants ||--o{ services : oferece
     tenants ||--o{ memberships : "dá acesso"
     users ||--o{ memberships : possui
+    users ||--o| password_resets : "pede senha nova"
+    professionals |o--o{ member_invites : "entra como"
+    memberships |o--o{ member_invites : manda
     memberships ||--o{ sessions : abre
     professionals |o--o| memberships : "é o login de"
     professionals ||--o{ professional_shifts : "trabalha em"
@@ -33,7 +39,9 @@ erDiagram
 
 | Tabela | Guarda |
 | --- | --- |
-| `tenants` | Nome, slug do link público, fuso, situação |
+| `tenants` | Nome, slug do link público, telefone, endereço, formas de pagamento, fuso, situação |
+| `tenant_slugs` | Todo slug que o negócio já usou, inclusive o de hoje. Um gatilho em `tenants` o anota. Nenhum outro negócio pode pegá-lo |
+| `ready_answers` | O que o robô responde, e as palavras que chamam cada resposta |
 | `tenant_settings` | Passo dos horários, antecedência para cancelar e remarcar, prazo da oferta da lista de espera, horário de silêncio, retenção |
 | `business_hours` | Intervalos de funcionamento por dia da semana. Sem linha no dia = fechado |
 | `business_closures` | Feriados e folgas, dia inteiro |
@@ -45,6 +53,8 @@ erDiagram
 | `users` | Login do painel. É global: a mesma pessoa pode atuar em vários negócios |
 | `memberships` | Papel do usuário em um negócio e o profissional que ele é |
 | `sessions` | SHA-256 do token do cookie |
+| `member_invites` | Convite para a equipe: e-mail, papel, quem mandou por último e SHA-256 do segredo do link. Um em aberto por e-mail em cada negócio. Sem o hash, o e-mail não saiu |
+| `password_resets` | Pedido de senha nova: SHA-256 do segredo do link, prazo e quando foi usado. Um por pessoa: outro pedido troca o link |
 
 ## Agenda
 
@@ -98,11 +108,17 @@ stateDiagram-v2
     pending_confirmation --> confirmed
     pending_confirmation --> cancelled
     pending_confirmation --> rescheduled
+    pending_confirmation --> completed
+    pending_confirmation --> no_show
     confirmed --> completed
     confirmed --> no_show
     confirmed --> cancelled
     confirmed --> rescheduled
+    completed --> no_show : correção
+    no_show --> completed : correção
 ```
+
+Concluir e marcar falta só valem depois de o atendimento começar. A correção de falta para concluído volta a ocupar o horário e esbarra na constraint se alguém já o pegou. A hora em que terminou muda `ends_at` e, junto, `blocked_until`. Digitada errada, corrige-se para menos ou para mais, até a hora de agora, com a mesma constraint por trás.
 
 Remarcar marca o antigo como `rescheduled` (o que libera o horário) e cria outro com `rescheduled_from_id`, na mesma transação. O histórico não se perde.
 
@@ -130,9 +146,10 @@ erDiagram
 
 | Tabela | Garante |
 | --- | --- |
-| `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento o marca como `processing` e empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura. Termina em `done` ou, depois da última tentativa, em `dead` |
+| `outbox_events` | A intenção de enviar é gravada junto com a mudança. `dedupe_key` única impede registro duplo. Quem pega um evento o marca como `processing` e empurra `available_at`; se morrer no meio, o prazo vence e o evento volta à varredura. Termina em `done` ou em `dead`: depois da última tentativa, quando insistir não adianta, ou se a Meta avisa mais tarde que não entregou |
 | `outbox_events.ordering_key` e `sequence` | Dos eventos com a mesma chave, só o primeiro inacabado é processado: as respostas de uma conversa saem na ordem |
-| `outbox_events.sent_at` | O provedor já aceitou a mensagem: uma nova tentativa não a manda de novo. O ID do evento é o da mensagem e a chave que volta no aviso de entrega |
+| `outbox_events.sent_at` | O provedor já aceitou a mensagem: uma nova tentativa não a manda de novo. Volta a ser nulo se ele avisar depois que não a entregou. O ID do evento é o da mensagem e a chave que volta no aviso de entrega |
+| `outbox_events.dismissed_at` | A equipe viu o evento abandonado e deixou para lá: ele sai do aviso do painel, e a linha fica |
 | `idempotency_keys` | Clique duplo ou retry devolve o que a primeira vez criou, em vez de repetir a ação. Guarda o hash do pedido e o ID criado, por 24 horas |
 | `messages.external_id` único | Webhook repetido é descartado |
 | `reminders` único por agendamento e antecedência | O mesmo lembrete não é criado duas vezes |
@@ -153,17 +170,20 @@ Privilégios de `agendaia_tenant` que fogem do "ler, inserir, alterar e apagar o
 
 | Tabela | O que pode | Por quê |
 | --- | --- | --- |
-| `tenants` | Ler; alterar nome, slug, telefone e fuso | Suspender um negócio é decisão da plataforma |
+| `tenants` | Ler; alterar nome, slug, telefone, endereço, pagamento e fuso | Suspender um negócio é decisão da plataforma |
+| `tenant_slugs` | Ler e inserir | Link antigo não se solta |
+| `member_invites` | Sem apagar | O painel cancela. Quem apaga é a limpeza |
+| `password_resets` | Nada | É assunto do login, não de um negócio |
 | `tenant_settings`, `ai_settings` | Ler e alterar | Nascem junto com o negócio |
 | `users` | Ler id, nome, e-mail e situação de quem é da equipe | O hash da senha é ilegível |
 | `sessions` | Nada | Só o login mexe em sessão. Desativar alguém ou trocar a senha as encerra por gatilho |
-| `memberships` | Ler; alterar papel, profissional ligado, permissão extra e situação | Vínculo não troca de pessoa, e ninguém entra na equipe sem convite (Fase 4) |
+| `memberships` | Ler; alterar papel, profissional ligado, permissão extra e situação | Vínculo não troca de pessoa, e ninguém entra na equipe sem convite |
 | `messaging_channels` | Ler; ligar e desligar | Quem registrasse o número de outro receberia as conversas dele. Cadastrar é ação da plataforma |
 | `ai_runs` | Ler, inserir e apagar; alterar só `output` | Limpa a saída no prazo sem reescrever custo e latência |
 | `audit_logs` | Ler e inserir | Auditoria não se reescreve |
 | `professionals`, `services`, `customers`, `appointments`, `waitlist_*`, `reminders`, `outbox_events` | Sem apagar | Desativa, cancela ou anonimiza |
 
-`agendaia_system` lê `tenants`, `users` e `memberships`, e controla `sessions`. De `outbox_events` lê só `id`, `tenant_id`, `status`, `available_at`, `ordering_key` e `sequence`, o bastante para a varredura saber qual evento pegar. De `messaging_channels`, só de quem é o número e se está ligado, para o webhook descobrir o negócio. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
+`agendaia_system` lê `tenants`, `tenant_slugs`, `users` e `memberships`, e controla `sessions` e `password_resets`. Lê os convites e anota o aceite. Uma política do banco só o deixa criar conta e vínculo com um convite em aberto e no prazo para aquele e-mail e aquele papel, e só o deixa trocar uma senha com um pedido em aberto e no prazo da própria pessoa. De `outbox_events` lê só `id`, `tenant_id`, `status`, `available_at`, `ordering_key` e `sequence`, o bastante para a varredura saber qual evento pegar. De `messaging_channels`, só de quem é o número e se está ligado, para o webhook descobrir o negócio. Não enxerga cliente, agendamento nem conversa. As próximas fases ampliam isso em migration, com justificativa.
 
 Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a política e concede os privilégios. Um teste percorre o catálogo do Postgres e falha se alguma ficar de fora, ou se surgir outra política, view, função com os privilégios do dono ou privilégio que contorne o isolamento.
 
@@ -180,6 +200,8 @@ Tabela nova de negócio chama `app.protect_tenant_table`, que liga o RLS, cria a
 | `idempotency_keys.request_hash` e `scope` | Hash de um pedido que levava nome e telefone; no link, também o do telefone | Linha apagada após expirar |
 | `time_blocks.reason`, `professional_breaks.label` | Texto livre da equipe, que pode citar alguém | Some com o bloqueio ou a pausa. Não vai para a auditoria |
 | `users` | Nome e e-mail da equipe | Desativação |
+| `member_invites.email` | E-mail de quem foi convidado | Linha apagada depois de o convite ser aceito, cancelado ou vencer |
+| `ready_answers`, `tenants.address` | Texto livre da equipe, que pode citar alguém | A equipe edita ou apaga. Não vai para a auditoria |
 
 `audit_logs` e `outbox_events` guardam só IDs e campos de agenda; em `outbox_events.last_error` vai o código do erro, não a mensagem. No Redis, os contadores de limite guardam o IP e o hash do telefone ou do e-mail, por até uma hora; a fila guarda só IDs. As rotinas de retenção, exportação e exclusão são da Fase 5; o modelo já as comporta.
 

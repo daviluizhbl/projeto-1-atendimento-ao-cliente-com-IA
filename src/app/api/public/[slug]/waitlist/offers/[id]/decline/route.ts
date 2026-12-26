@@ -1,7 +1,7 @@
 import { visitorRoute } from "@/server/modules/public-page/public-route";
 import { actorOf, mustOwn } from "@/server/modules/public-page/visitor";
-import { idParams } from "@/server/modules/scheduling/input";
 import { declineOffer } from "@/server/modules/scheduling/waitlist/offers";
+import { idParams } from "@/server/platform/http/fields";
 
 /** Recusa este horário e continua na lista. */
 export const POST = visitorRoute({ params: idParams }, async ({ business, visitor, params }) => {

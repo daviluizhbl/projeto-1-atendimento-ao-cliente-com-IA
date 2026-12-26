@@ -80,8 +80,17 @@ async function findOpenings(
 ): Promise<Opening[]> {
   const { service, professionalIds } = await findServiceOffer(db, business.tenantId, choice);
   const agendas = await loadAgendas(db, business, professionalIds, span, moving?.id);
-  return listOpenings(agendas, { business, service, bookedBy, now }, span).filter(
-    // Ficar onde já está não é uma opção.
-    ({ startsAt }) => startsAt.getTime() !== moving?.startsAt.getTime(),
-  );
+  const openings = listOpenings(agendas, { business, service, bookedBy, now }, span);
+  return moving ? withoutCurrentPlace(openings, moving) : openings;
 }
+
+/** Ficar onde já está não é uma opção; trocar só quem atende, na mesma hora, é. */
+const withoutCurrentPlace = (
+  openings: Opening[],
+  { startsAt, professionalId }: NonNullable<SlotWish["moving"]>,
+): Opening[] =>
+  openings.flatMap((opening) => {
+    if (opening.startsAt.getTime() !== startsAt.getTime()) return [opening];
+    const professionalIds = opening.professionalIds.filter((id) => id !== professionalId);
+    return professionalIds.length > 0 ? [{ ...opening, professionalIds }] : [];
+  });

@@ -1,7 +1,7 @@
 import type { MemberRole } from "@/generated/prisma/enums";
 import type { Actor } from "@/server/modules/audit/record-audit";
 import { ForbiddenError } from "@/server/platform/errors";
-import type { Permission } from "./permissions";
+import { permissionToGrant, type Permission } from "./permissions";
 
 /** Quem está agindo, e em qual negócio. O tenant de uma requisição só pode sair daqui. */
 export interface Principal {
@@ -27,7 +27,7 @@ export function requirePermission(principal: Principal, permission: Permission):
  * não gerencia donos não mexe em um deles nem promove alguém a dono, inclusive a si.
  */
 export function requireTeamChange(principal: Principal, ...roles: MemberRole[]): void {
-  requirePermission(principal, roles.includes("owner") ? "owners.manage" : "team.manage");
+  for (const role of roles) requirePermission(principal, permissionToGrant(role));
 }
 
 export type ScheduleScope =

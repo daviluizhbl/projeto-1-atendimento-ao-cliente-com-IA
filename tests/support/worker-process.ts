@@ -11,11 +11,15 @@ const { WORKER_NOTES = "", WORKER_HANGS_AT, WORKER_SEND_MS = "0" } = process.env
 
 const note = (line: object) => appendFileSync(WORKER_NOTES, `${JSON.stringify(line)}\n`);
 
+const forever = () => new Promise<never>(() => {});
+let isHung = false;
+
 /** Avisa e para aqui para sempre: é neste ponto que o teste mata o processo. */
 async function hangAt(point: string): Promise<void> {
   if (WORKER_HANGS_AT !== point) return;
+  isHung = true;
   note({ hangingAt: point });
-  await new Promise(() => {});
+  await forever();
 }
 
 const handlers = createHandlers(null);
@@ -30,6 +34,8 @@ startWorker({
   resolveProvider: () => ({
     name: "fake",
     async send({ idempotencyKey }) {
+      // Os outros eventos param junto: sem isto, eles ainda sairiam até a morte do processo.
+      if (isHung) await forever();
       await hangAt("antes de enviar");
       await sleep(Number(WORKER_SEND_MS));
       note({ delivered: idempotencyKey });

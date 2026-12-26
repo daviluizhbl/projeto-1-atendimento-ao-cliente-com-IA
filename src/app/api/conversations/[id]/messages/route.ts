@@ -2,7 +2,7 @@ import { actorOf } from "@/server/modules/auth/principal";
 import { protectedRoute } from "@/server/modules/auth/protected-route";
 import { replyBody } from "@/server/modules/conversations/input";
 import { replyToCustomer } from "@/server/modules/conversations/staff-actions";
-import { idParams } from "@/server/modules/scheduling/input";
+import { idParams } from "@/server/platform/http/fields";
 import { requestKey } from "@/server/platform/idempotency";
 
 /** Responde ao cliente. Mandar o rascunho da IA, editado ou não, também passa por aqui. */

@@ -16,13 +16,21 @@ interface AuditedChange {
     | "appointment"
     | "time_block"
     | "professional"
+    | "service"
     | "waitlist_entry"
     | "waitlist_offer"
     | "customer"
-    | "conversation";
+    | "conversation"
+    /** O próprio negócio: funcionamento, políticas, IA e o que mais ele configura. */
+    | "business"
+    | "ready_answer"
+    | "messaging_channel"
+    | "membership"
+    | "member_invite"
+    | "outbox_event";
   entityId: string;
   action: string;
-  /** Só IDs e campos de agenda: nome, telefone e texto livre ficam na própria tabela. */
+  /** Só IDs, situações e números: nome, telefone e texto livre ficam na própria tabela. */
   before?: object;
   after?: object;
 }

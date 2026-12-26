@@ -632,6 +632,39 @@ describe("responder à oferta", () => {
     },
   );
 
+  it("aceitar assim que os dois viram um não trava quem já tem o cadastro que ficou", async () => {
+    const business = await createFullBusiness();
+    const { tenantId, customer } = business;
+    const whatsappUserId = "BR.1";
+    const other = await createCustomer(tenantId, { phone: null, whatsappUserId });
+    const entryId = await join(business, { customer: { id: other.id } });
+    await business.reopen();
+    const offer = await pendingOfferOf(entryId);
+
+    const all = await adminDb.$transaction(async (tx) => {
+      // Quem junta para aqui, já com os dois cadastros na mão.
+      await tx.$executeRaw`SELECT 1 FROM conversations WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      const merging = mergeWith(whatsappUserId, business);
+      await untilBlocking(tx);
+      const accepting = accept(tenantId, offer.id);
+      await untilBlocking(tx, 2);
+      // Na ordem de quem grava um PARAR: o cadastro e, depois, a espera.
+      const stopping = adminDb.$transaction(async (next) => {
+        await next.$executeRaw`SET LOCAL deadlock_timeout = '10s'`;
+        await next.$executeRaw`
+          SELECT 1 FROM customers WHERE id = ${customer.id}::uuid FOR NO KEY UPDATE`;
+        await untilBlocking(next);
+        await next.$executeRaw`
+          SELECT 1 FROM waitlist_entries WHERE id = ${entryId}::uuid FOR UPDATE`;
+      });
+      await untilBlocking(tx, 3);
+      return [merging, accepting, stopping];
+    });
+    await Promise.all(all);
+    expect(await entryOf(entryId)).toMatchObject({ customerId: customer.id, status: "booked" });
+    expect(await storedAppointments(tenantId)).toMatchObject([{ customerId: customer.id }]);
+  });
+
   it("recusar enquanto dois cadastros viram um também não trava nenhum dos dois", async () => {
     const business = await createFullBusiness();
     const { tenantId, customer } = business;

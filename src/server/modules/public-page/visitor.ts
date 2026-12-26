@@ -16,6 +16,8 @@ export interface Visitor {
   phone: string;
   /** Nulo para quem ainda não tem cadastro no negócio. */
   customerId: string | null;
+  /** Quando será preciso confirmar o telefone de novo. */
+  endsAt: Date;
 }
 
 /** Um cookie por negócio: confirmar o telefone em um não desfaz a visita ao outro. */
@@ -23,6 +25,25 @@ const cookieFor = (slug: string): string => `agendaia_customer_${slug}`;
 
 export const visitorCookie = ({ slug }: PublicBusiness, token: string): string =>
   serializeCookie(cookieFor(slug), token, VISIT_MS / 1000);
+
+export const expiredVisitorCookie = ({ slug }: PublicBusiness): string =>
+  serializeCookie(cookieFor(slug), "", 0);
+
+/** Encerra a visita: quem pegar o aparelho depois não marca nem vê nada em nome da pessoa. */
+export async function endVisit(
+  { tenantId, slug }: PublicBusiness,
+  headers: Headers,
+  now = new Date(),
+): Promise<void> {
+  const token = readCookie(headers, cookieFor(slug));
+  if (!token) return;
+  await withTenant(tenantId, (db) =>
+    db.phoneVerification.updateMany({
+      where: { tenantId, sessionTokenHash: sha256(token), sessionExpiresAt: { gt: now } },
+      data: { sessionExpiresAt: now },
+    }),
+  );
+}
 
 export async function findVisitor(
   { tenantId, slug }: PublicBusiness,
@@ -34,11 +55,12 @@ export async function findVisitor(
   return withTenant(tenantId, async (db) => {
     const verification = await db.phoneVerification.findFirst({
       where: { tenantId, sessionTokenHash: sha256(token), sessionExpiresAt: { gt: now } },
-      select: { phone: true },
+      select: { phone: true, sessionExpiresAt: true },
     });
-    if (!verification) return null;
-    const { phone } = verification;
-    return { id: sha256(phone), phone, customerId: await findCustomerByPhone(db, tenantId, phone) };
+    if (!verification?.sessionExpiresAt) return null;
+    const { phone, sessionExpiresAt: endsAt } = verification;
+    const customerId = await findCustomerByPhone(db, tenantId, phone);
+    return { id: sha256(phone), phone, customerId, endsAt };
   });
 }
 

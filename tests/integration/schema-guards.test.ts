@@ -31,7 +31,7 @@ describe("convenções do schema", () => {
     expect(withoutPolicy).toEqual(["sessions"]);
   });
 
-  it("só tenants e users existem fora de um negócio", async () => {
+  it("só o negócio, a pessoa e a senha dela existem fora de um negócio", async () => {
     const shared = await names(adminDb.$queryRaw`
       SELECT relname::text AS name FROM pg_class c
       WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
@@ -39,7 +39,7 @@ describe("convenções do schema", () => {
           SELECT 1 FROM pg_attribute a
           WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
       ORDER BY 1`);
-    expect(shared).toEqual(["_prisma_migrations", "tenants", "users"]);
+    expect(shared).toEqual(["_prisma_migrations", "password_resets", "tenants", "users"]);
   });
 
   it("nenhuma política além das conhecidas abre uma tabela", async () => {
@@ -50,11 +50,17 @@ describe("convenções do schema", () => {
         AND NOT (policyname = 'tenant_isolation' AND roles = '{agendaia_tenant}')
       ORDER BY 1`);
     expect(others).toEqual([
+      "member_invites system_access {agendaia_system}",
+      "memberships invited {agendaia_system}",
       "memberships system_access {agendaia_system}",
       "messaging_channels system_access {agendaia_system}",
       "outbox_events system_access {agendaia_system}",
+      "password_resets system_access {agendaia_system}",
       "sessions system_access {agendaia_system}",
+      "tenant_slugs system_access {agendaia_system}",
       "tenants system_access {agendaia_system}",
+      "users asked_for_reset {agendaia_system}",
+      "users invited {agendaia_system}",
       "users own_team {agendaia_tenant}",
       "users system_access {agendaia_system}",
     ]);

@@ -55,8 +55,13 @@ A página pública e o painel entram direto no **backend da agenda**, sem passar
 ```
 src/
   app/                    páginas e rotas HTTP (finas)
-  components/             interface
-  lib/                    funções puras: tempo, faixas, formatação
+    painel/               telas da equipe
+    agendar/[slug]/       página pública
+    api/                  rotas
+  components/             interface, uma pasta por assunto
+    api/                  como as telas falam com o servidor
+    form/, ui/            campos e peças básicas
+  lib/                    funções puras: tempo, faixas, formatação, leitura do que se digita
   server/
     platform/             infraestrutura transversal
       config/             variáveis de ambiente validadas
@@ -67,13 +72,18 @@ src/
       redis/              conexão
       idempotency.ts      pedido repetido não repete a ação
     modules/              regra de negócio
-      auth/               login, sessão, papéis                    F1
-      health/             checagens de saúde                       F1
+      auth/               login, sessão, papéis, equipe,           F1 → F4
+                          convite e senha nova
+      health/             checagens de saúde e avisos do painel    F1 → F4
       audit/              quem fez o quê                           F2
-      catalog/            serviços e quem os executa               F2 (leitura) → F4
+      business/           dados, funcionamento, feriados, regras   F4
+                          e respostas prontas
+      catalog/            serviços, profissionais e quem faz o quê F2 (leitura) → F4
       customers/          cadastro, telefone e PARAR               F2 → F4
+      email/              EmailProvider                            F4
       messaging/          MessagingProvider: envio, webhook        F2 → F3
-      outbox/             eventos e como são processados           F2
+      outbox/             eventos, como são processados e o que    F2 → F4
+                          foi abandonado
       public-page/        link público, código por telefone        F2 (API) → F4
       scheduling/         disponibilidade, agendamento, lembrete,  F2
                           bloqueio, turno e lista de espera
@@ -109,10 +119,13 @@ Quatro camadas. Esquecer um filtro, ou o próprio `withTenant`, não vaza dado:
 - E-mail e senha, com Argon2id. Sem serviço externo.
 - Sessão é um token aleatório de 256 bits em cookie `HttpOnly`, `SameSite=Lax` e `Secure` em produção. O banco guarda só o SHA-256 dele, então vazar a tabela não permite entrar.
 - Expira com 7 dias sem uso ou 30 dias no total. Suspender o negócio barra o acesso na requisição seguinte.
-- Desativar a pessoa ou o vínculo, ou trocar a senha, encerra as sessões no banco. Reativar depois não devolve o acesso a um aparelho perdido.
+- Desativar a pessoa ou o vínculo, ou trocar a senha, encerra as sessões no banco. Reativar depois não devolve o acesso a um aparelho perdido. Quem estava entrando com a senha antiga no instante da troca fica de fora: o login reconfere a senha na transação que abre a sessão.
 - Login limitado por e-mail + IP e por IP. Senha errada e e-mail inexistente recebem a mesma resposta, e os dois pagam o custo de conferir uma senha: nem o texto nem o tempo revelam quem tem conta.
 - Requisição que altera dados com `Origin` de outro site é recusada (CSRF).
-- Uma pessoa pode ter vínculo com mais de um negócio, com papel diferente em cada um.
+- Uma pessoa pode ter vínculo com mais de um negócio, com papel diferente em cada um. Trocar de negócio leva a sessão para o outro, com token novo e o prazo que ela já tinha.
+- **Entrar na equipe é por convite,** e a senha esquecida se troca por link ([decisão 53](DECISIONS.md#53-convite-e-senha-nova-vão-por-um-link-de-uso-único)). Os dois valem uma vez. Quem perde o direito de convidar faz vencer os convites que mandou.
+- **Sempre sobra um dono ativo.** Quem muda papel ou desativa alguém trava antes todos os donos do negócio, sempre na mesma ordem: dois que se rebaixassem ao mesmo tempo o deixariam sem nenhum. Ninguém muda o próprio papel nem se desativa.
+- Quem perde o acesso deixa as conversas que atendia, e elas voltam a esperar pela equipe.
 
 | Permissão | `owner` | `admin` | `staff` |
 | --- | :---: | :---: | :---: |
@@ -120,8 +133,9 @@ Quatro camadas. Esquecer um filtro, ou o próprio `withTenant`, não vaza dado:
 | Ver a agenda de todos | sim | sim | só com permissão |
 | Alterar a agenda de todos | sim | sim | não |
 | Serviços, profissionais e horários | sim | sim | não |
-| Dados e políticas do negócio | sim | sim | não |
+| Dados e políticas do negócio, envios que não chegaram | sim | sim | não |
 | Equipe do painel | sim | sim | não |
+| Cadastro de clientes | sim | sim | não |
 | Inbox de atendimentos | sim | sim | não |
 | Configurações da IA | sim | sim | não |
 | Gerenciar outros donos | sim | não | não |
@@ -135,19 +149,23 @@ Painel, página pública e conversa usam o mesmo caminho (`scheduling/book.ts`),
 
 1. **É pedido repetido?** Uma `Idempotency-Key` já usada devolve o agendamento que ela criou.
 2. **Trava as agendas** de quem pode atender. Pedidos para profissionais diferentes não esperam um pelo outro.
-3. **Só então lê a agenda** e confere o horário no motor: funcionamento, feriados, turnos, pausas, bloqueios, agendamentos e os intervalos de antes e depois. O cliente segue ainda a grade do negócio e a antecedência do serviço; a equipe encaixa em qualquer minuto livre do expediente. Sem profissional escolhido, vai para quem tem o dia mais vazio.
+3. **Só então lê a agenda,** o serviço e quem o executa, que podem ter mudado durante a espera, e confere o horário no motor: funcionamento, feriados, turnos, pausas, bloqueios, agendamentos e os intervalos de antes e depois. O cliente segue ainda a grade do negócio e a antecedência do serviço; a equipe encaixa em qualquer minuto livre do expediente. Sem profissional escolhido, vai para quem tem o dia mais vazio.
 4. **Grava tudo junto:** agendamento, lembretes, auditoria e eventos do outbox. Ou fica tudo, ou não fica nada.
 5. **Não deu?** Responde 409 `slot_unavailable` com até cinco horários livres próximos, buscados até uma semana antes ou depois.
 
 A [constraint do banco](DATA_MODEL.md#a-constraint-que-impede-conflito) continua por baixo. Um caminho novo que esqueça a trava ainda não grava dois atendimentos no mesmo horário.
 
+- **Quem pede de novo o horário que já é seu,** com o mesmo profissional, recebe o mesmo agendamento, no link e na conversa, até com outra chave ([decisão 37](DECISIONS.md#37-idempotency-key-obrigatória-em-tudo-o-que-cria)).
 - **Remarcar** segue os mesmos passos com o horário antigo já liberado dentro da transação: dá para empurrar em 15 minutos um atendimento de uma hora. Se o novo não couber, o antigo continua valendo.
 - **Cancelar e remarcar têm prazo** para o cliente (`tenant_settings`, duas horas por padrão). A equipe não tem.
-- **Bloqueio e turno novo** também travam a agenda. O que já estava marcado continua de pé: a resposta lista os atingidos em `affected`, e a equipe decide.
+- **Tudo o que muda quando dá para atender** também trava a agenda e, se puder ter aberto horário, avisa a lista de espera: bloqueio, turno, funcionamento, dia fechado, fuso, regras, serviço e quem o executa (`scheduling/working-time.ts`). O que já estava marcado continua de pé: a resposta lista os atingidos em `affected`, e a equipe resolve um por um na própria tela (`agenda/affected-list.tsx`).
+- **Confirmar, concluir e marcar falta** é da equipe. O desfecho só existe depois de o atendimento começar e pode ser corrigido, inclusive a hora em que terminou (`scheduling/outcome.ts`). A falta e o concluído que terminou antes devolvem à agenda o que sobrou do horário.
 
-**Ordem das travas.** Para duas transações nunca esperarem uma pela outra, todas pedem na mesma ordem: chave de idempotência, depois agendas (`lockAgendas` as ordena), depois linhas (agendamento, cliente, espera) e, por último, a conversa e as mensagens dela. Quem só libera horário, como cancelar, recusar uma oferta ou sair da espera, não trava a agenda. `lockEntry`, `lockConversation` e `lockOpenConversation` já travam o cliente antes da espera ou da conversa.
+**Ordem das travas.** Para duas transações nunca esperarem uma pela outra, todas pedem na mesma ordem: chave de idempotência, agendas (`lockAgendas` as ordena), vínculo de quem atende, cliente, agendamento, espera e, por último, a conversa e as mensagens dela. Dois clientes vão na ordem do ID. Quem só libera horário, como cancelar, recusar uma oferta ou sair da espera, não trava a agenda.
 
-Juntar dois cadastros da mesma pessoa é a exceção: reserva primeiro os clientes, com uma trava mais fraca, que não segura quem está remarcando. Se ainda assim duas transações se travarem, o banco desfaz uma delas. Marcar, remarcar e aceitar uma vaga tentam de novo, em vez de responder que o horário foi ocupado.
+O cliente vem antes do que é dele por causa de quem junta dois cadastros da mesma pessoa: segura os dois e só então passa o resto de um para o outro. `lockAppointment`, `lockEntry`, `lockConversation` e `lockOpenConversation` já o travam primeiro. Se o cadastro virou outro durante a espera, a trava que chega é a do que sumiu. Nesse caso `withTenant` desfaz a transação e a roda de novo, e ela trava o que ficou. Por isso `authorize` confere o dono depois da trava, mesmo que já o tenha conferido antes: o "sim" de quem acabou de virar outro cadastro não vale em nome do que sumiu, e a conversa recomeça o turno com o que ficou.
+
+Se ainda assim duas transações se travarem, o banco desfaz uma delas, e o log avisa: "impasse entre duas transações". Marcar, remarcar, aceitar uma vaga e receber uma mensagem tentam de novo na hora; a fila, em segundos. É sempre um defeito nosso, e por isso todo teste com banco falha quando acontece, mesmo que a segunda tentativa dê certo (`tests/support/deadlocks.ts`).
 
 ### Lista de espera
 
@@ -169,7 +187,7 @@ O que precisa acontecer depois de uma mudança vira uma linha em `outbox_events`
 | `conversation.received` | Assim que o cliente escreve | Um turno da conversa: entende, decide e grava a resposta |
 | `message.queued` | Assim que há uma resposta, do robô ou da equipe | Envia |
 | `appointment.changed` | Assim que a equipe marca, remarca ou cancela | Avisa o cliente, se ainda for verdade e o horário não tiver passado |
-| `delivery.failed` | Quando a Meta diz que não entregou o que tinha aceitado | Marca a mensagem e desfaz o que o envio deu como certo |
+| `delivery.failed` | Quando a Meta diz que não entregou o que tinha aceitado | Marca a mensagem, desfaz o que o envio deu como certo e leva o evento original a `dead` |
 | `agenda.released` | Assim que algo deixa de ocupar a agenda, fora do horário de silêncio | Oferece o horário a quem espera |
 | `waitlist.offered` | Assim que a oferta é criada | Avisa o cliente e anota que o aviso saiu |
 | `waitlist.offer_expired` | No prazo da oferta | Encerra e passa ao próximo |
@@ -182,7 +200,9 @@ O que precisa acontecer depois de uma mudança vira uma linha em `outbox_events`
 - **Uma de cada vez, na ordem.** Eventos com a mesma `ordering_key` esperam o anterior terminar. É assim que uma conversa tem um turno por vez e a segunda resposta não sai antes da primeira.
 - **No envio, ao menos uma vez.** A Meta não descarta mensagem repetida, então quem cuida disso somos nós. Aceito o envio, `sent_at` fica no evento, e nenhuma tentativa o repete. Se o processo morrer antes de anotar, quem anota é o aviso de entrega da Meta, que devolve a nossa chave. Só sai duas vezes se a nova tentativa chegar antes do aviso.
 - **Falhou?** Tenta de novo em 10 segundos, dobrando a espera até 10 minutos. São 12 tentativas, cerca de uma hora. Depois o evento vira `dead`, com erro no log.
-- **Não adianta insistir?** Número sem WhatsApp, modelo não aprovado ou janela de 24 horas fechada vão direto a `dead` (`messaging/whatsapp/error-codes.ts`). `npm run outbox:dead` lista o que parou e, com o ID, devolve à fila.
+- **Não adianta insistir?** Número sem WhatsApp, modelo não aprovado ou janela de 24 horas fechada vão direto a `dead` (`messaging/whatsapp/error-codes.ts`).
+- **Não chegou, a equipe vê.** O painel avisa no menu e lista em Configurações, Situação, tanto o que a fila abandonou quanto o que a Meta aceitou e depois não entregou. `npm run outbox:dead` lista o de todos os negócios.
+- **Tentar de novo não manda coisa velha.** Quem processa confere tudo outra vez. Uma resposta de conversa só sai se ainda for a última palavra; a do robô, só por duas horas, o tempo em que ele lembra do que perguntou. O aviso de cancelamento não sai se, depois dele, a pessoa foi marcada de novo para a mesma hora.
 
 A mensagem é montada na hora de enviar, com os dados daquele momento. Lembrete de horário cancelado, oferta já respondida e negócio suspenso não geram envio.
 
@@ -198,11 +218,15 @@ A decisão segue esta ordem e para na primeira que servir:
 2. **A equipe está cuidando?** O robô se cala. Só responde a MENU, enquanto ninguém assumiu, e ao SIM ou NÃO de um lembrete ou de uma vaga que acabou de sair.
 3. **Assunto sensível** (saúde, cobrança, reclamação) vai para a equipe, com ou sem IA.
 4. **SIM ou NÃO** a uma pergunta. Se parece ser a um lembrete ou a uma vaga que ficou para trás, o robô mostra a pergunta de novo, com "Só para eu não errar:", e espera outra resposta.
-5. **Palavras-chave:** menu, número da lista, serviço, profissional, dia e hora. "Corte amanhã às 15h" se resolve aqui.
+5. **Palavras-chave:** menu, número da lista, serviço, profissional, dia e hora, e o que o negócio ensinou: endereço, pagamento e respostas prontas (`conversations/facts.ts`). "Corte amanhã às 15h" e "tem estacionamento?" se resolvem aqui.
 6. **IA,** para o que sobrou.
 7. **Sem IA,** o assunto que der para reconhecer no meio da frase.
 
 Não bastou? O robô pede para repetir e mostra o que estava em aberto. Na segunda vez seguida, chama a equipe.
+
+- **Palavra conhecida no meio de uma frase maior** recebe a resposta dela, mas conta como não entendida. Se não era isso que a pessoa perguntou, insistir a leva à equipe.
+- **Preço, horário e resposta pronta** que ela acabou de ler saem mais uma vez, e na terceira quem responde é a equipe: a mesma resposta não se repete para sempre.
+- **Assunto que o negócio deixou com a equipe** vai para ela, seja a palavra ou a IA que o reconheça, mesmo que a pergunta venha junto de um pedido ("queria marcar amanhã, vocês aceitam pix?"). Só citar não conta. Cobrança e reclamação vão sempre, e por isso nem aparecem entre o que o robô pode resolver sozinho.
 
 ### O "sim" que autoriza a gravar
 
@@ -227,14 +251,16 @@ stateDiagram-v2
     waiting_human --> human : alguém assume ou responde
     waiting_human --> automated : a equipe devolve
     human --> automated : a equipe devolve
+    human --> waiting_human : quem atendia perdeu o acesso
     automated --> closed : a equipe encerra
     waiting_human --> closed : a equipe encerra
     human --> closed : a equipe encerra
 ```
 
-- **O robô chama a equipe** quando o cliente pede, o assunto é sensível ou o negócio não quer automatizá-lo, a IA tem pouca certeza ou devolve saída inválida, não entendeu duas vezes seguidas, já respondeu 30 vezes em uma hora ou a resposta não saiu. O motivo fica na auditoria.
-- **Rascunho.** A resposta que a IA sugeriu espera a revisão e só sai se alguém mandar. Enviada sem mudar nada, conta como da IA, com o nome de quem aprovou. Editada, é de quem editou.
-- **Quem responde assume a conversa.** Dela em diante, só a equipe a encerra ou devolve, e precisa ter visto a última mensagem: se chegou outra, 409 `unseen_message`.
+- **O robô chama a equipe** quando o cliente pede, o assunto é sensível ou o negócio não quer automatizá-lo, a IA tem pouca certeza ou devolve saída inválida, não entendeu duas vezes seguidas, já respondeu 30 vezes em uma hora ou a resposta não saiu. O motivo fica na auditoria e aparece na conversa. O painel avisa em todas as telas de quem cuida da caixa de entrada.
+- **Rascunho.** A resposta que a IA sugeriu espera a revisão e só sai se alguém mandar. Enviada sem mudar nada, conta como da IA, com o nome de quem aprovou. Editada, é de quem editou. Se o cliente escreve de novo, ela some: respondia a outra coisa.
+- **Quem responde assume a conversa.** Dela em diante, só a equipe a encerra ou devolve. Responder, encerrar e devolver exigem ter visto a última mensagem: se chegou outra, 409 `unseen_message`.
+- **Assumida e sem resposta, também avisa:** na hora para quem a assumiu e, passados dez minutos, para todos que cuidam da caixa de entrada.
 - **Passadas 24 horas** da última mensagem do cliente, o WhatsApp não entrega texto livre: 409 `reply_window_closed`.
 - **Encerrada, acabou.** Quem escreve de novo começa outra conversa, com o robô.
 
@@ -243,6 +269,30 @@ stateDiagram-v2
 - **Lembrete, vaga e mudança de horário entram no histórico.** Se perguntam algo, é a eles que o próximo SIM ou NÃO responde, e depois o robô volta ao que a pessoa estava marcando. Se a Meta avisa que o lembrete não chegou, o horário deixa de esperar confirmação.
 - **PARAR** cala lembretes, vagas e o aviso de horário marcado. Mudança e cancelamento feitos pela equipe continuam avisando, para ninguém perder a viagem.
 - **Quem escreveu** é reconhecido pelo telefone, já com o nono dígito, pelo ID que a Meta dá à pessoa ou pelos dois. Quando os dois chegam juntos e eram de cadastros separados, eles viram um só (`customers/merge-customers.ts`), e o PARAR dado em qualquer um dos dois continua valendo. O robô nunca exige telefone.
+
+## Telas
+
+| Endereço | O que é | Quem abre |
+| --- | --- | --- |
+| `/painel` | O dia: horários, quem falta confirmar, faltas e ocupação de cada profissional | todos |
+| `/painel/agenda` | Quadro por profissional, de dia ou de semana. Marca, remarca, cancela, bloqueia e diz como o atendimento terminou | todos |
+| `/painel/atendimentos` | Conversas: por que o robô chamou, sugestão da IA, responder, assumir, devolver e encerrar | dono e administração |
+| `/painel/clientes` | Busca, cadastro, histórico e PARAR | dono e administração |
+| `/painel/servicos`, `/painel/profissionais` | Cadastros, com turnos e pausas | dono e administração |
+| `/painel/configuracoes` | Negócio, funcionamento, regras, equipe, robô, respostas prontas, WhatsApp e lembretes, situação | dono e administração |
+| `/agendar/{slug}` | Página pública: marcar | qualquer pessoa |
+| `/agendar/{slug}/horarios` | Ver, remarcar e cancelar os próprios horários | quem confirmou o telefone |
+| `/login`, `/esqueci-a-senha`, `/redefinir-senha`, `/convite` | Acesso | qualquer pessoa |
+
+- **Lê no servidor, grava pela API.** A página chama os módulos direto, dentro de `<Suspense>`, e o navegador recebe primeiro o esqueleto. Tudo o que grava passa por `useRequest` (`components/api/`), que segura o clique duplo, repete a mesma `Idempotency-Key` enquanto o pedido é o mesmo, põe cada erro ao lado do campo e, no fim, atualiza a página.
+- **Internet lenta não prende ninguém.** A espera pela resposta fica fora das transições do React: dentro de uma, nenhum link da tela abriria até ela chegar. Se algo não foi salvo e a pessoa já está em outra tela, um aviso diz o quê e fica até alguém fechar. Na página pública, só até ela mudar de página: o aparelho pode passar a outra pessoa.
+- **Formulário manda só o que a pessoa mudou** (`components/form/edits.ts`). Uma tela aberta há tempo não desfaz o que outra gravou, e o campo em que ninguém mexeu acompanha o servidor.
+- **Cada pedido do painel diz de quem é a tela,** em `x-member-id`. Se em outra aba a pessoa trocou de negócio ou de conta, o servidor responde 412 `session_changed`, nada é gravado e a tela pede para recarregar.
+- **A tela não decide.** O que cada papel vê, se um horário serve e o que ainda dá para mudar vêm do servidor. Página de quem não tem permissão aparece como se não existisse. O código HTTP é 200, e não 404: o esqueleto já saiu quando o servidor descobre quem pediu.
+- **A hora é a do negócio,** não a do aparelho. O fuso vai do servidor para cada tela que mostra ou pede uma hora.
+- **O Next guarda escondidas as últimas páginas,** com o que foi digitado nelas. Por isso sair, trocar de negócio e "Não é você?" recarregam ou limpam a aba, e o que não foi salvo em um formulário some quando se sai da página. Só a resposta a um cliente fica guardada na aba, até sair ou ser enviada.
+- **Atualiza sozinha.** De quanto em quanto tempo está na [decisão 58](DECISIONS.md#58-as-telas-perguntam-de-tempos-em-tempos-se-algo-mudou).
+- **Versão nova no ar recarrega a página aberta,** mas espera quem está com um cadastro pela metade, um diálogo aberto, um pedido a caminho ou um aviso do que não foi salvo (`api/version.ts`). A resposta pela metade e o que se escolheu na página pública voltam depois dela. A versão nasce no build, e a API a repete em `x-app-version`. Quem fizer mais de um build da mesma versão define `APP_VERSION` igual em todos.
 
 ## API
 
@@ -253,41 +303,74 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | Rota | Faz |
 | --- | --- |
 | `GET /availability` | Horários livres de um serviço, até 31 dias por consulta |
-| `GET` e `POST /appointments` | Lista a agenda; marca |
+| `GET` e `POST /appointments`, `GET /appointments/{id}` | Lista a agenda; marca; detalha |
+| `GET /appointments/{id}/openings` | Para onde ele pode ir. O horário que ocupa conta como livre |
 | `POST /appointments/{id}/reschedule` e `/cancel` | Remarca; cancela |
+| `POST /appointments/{id}/confirm`, `/complete` e `/no-show` | Confirma a presença; conclui, na hora prevista ou antes; marca falta |
 | `GET` e `POST /time-blocks`, `DELETE /time-blocks/{id}` | Bloqueios |
-| `GET` e `PUT /professionals/{id}/schedule` | Turnos e pausas da semana. Só dono e administração |
 | `GET` e `POST /waitlist`, `DELETE /waitlist/{id}` | Lista de espera |
+| `GET /alerts` | Quantas conversas esperam pela equipe, quantas alguém assumiu e estão sem resposta, e quantos envios não chegaram. Vem nulo para quem não cuida disso |
 
-**Página pública** (`/api/public/{slug}`), sem cadastro. As três últimas exigem telefone confirmado.
+**Cadastros e configurações** (`/api`), só para dono e administração. As listas não têm rota: a página as lê no servidor.
+
+| Rota | Faz |
+| --- | --- |
+| `POST /services`, `PATCH /services/{id}` | Serviço, com quem o executa |
+| `POST /professionals`, `PATCH /professionals/{id}` | Profissional, com o que ele faz |
+| `GET` e `PUT /professionals/{id}/schedule` | Turnos e pausas da semana |
+| `PATCH /business/profile`, `/policies` e `/ai` | Dados, regras e robô |
+| `PUT /business/slug`, `/hours` e `/reminders` | Link público, funcionamento e lembretes |
+| `POST /business/closures`, `DELETE /business/closures/{id}` | Dia fechado |
+| `POST /business/answers`, `PATCH` e `DELETE /business/answers/{id}` | Respostas prontas |
+| `PUT /business/channels/{id}` | Liga e desliga o número de WhatsApp |
+| `GET /customers`, `PATCH /customers/{id}`, `PUT /customers/{id}/notices` | Busca; corrige o cadastro; liga e desliga os avisos |
+| `PATCH /team/{id}` | Papel, profissional ligado e acesso |
+| `POST /team/invites`, `POST /team/invites/{id}/resend`, `DELETE /team/invites/{id}` | Convida; reenvia; cancela |
+| `POST /stuck-events` | Tenta de novo ou deixa para lá o que a fila abandonou |
+
+`PATCH` leva só o que mudou. Das listas de marcar (quem faz o serviço, o que o robô resolve sozinho), leva o que entra e o que sai. `PUT` troca o valor ou a lista inteira.
+
+**Acesso** (`/api/auth`).
+
+| Rota | Faz |
+| --- | --- |
+| `POST /login`, `POST /logout`, `GET /me` | Entra; sai; diz quem está logado |
+| `POST /switch` | Leva a sessão para outro negócio da mesma pessoa |
+| `POST /password-reset` e `/password-reset/confirm` | Pede o link; troca a senha |
+| `POST /invite` e `/invite/accept` | Mostra de quem é o convite; aceita |
+
+**Página pública** (`/api/public/{slug}`), sem cadastro. De `/appointments` em diante, exige telefone confirmado.
 
 | Rota | Faz |
 | --- | --- |
 | `GET /` | O negócio e os serviços que dá para marcar |
 | `GET /availability` | Horários que o cliente pode marcar |
 | `POST /verifications` e `/verifications/{id}/confirm` | Manda o código; confere e abre a visita |
-| `GET` e `POST /appointments`, `POST /appointments/{id}/reschedule` e `/cancel` | Os próprios horários |
+| `DELETE /visit` | "Não é você?": encerra a visita |
+| `GET` e `POST /appointments`, `GET /appointments/{id}/openings`, `POST /appointments/{id}/reschedule` e `/cancel` | Os próprios horários. Marcar leva o preço que a pessoa viu |
 | `GET` e `POST /waitlist`, `DELETE /waitlist/{id}` | A própria espera |
-| `POST /waitlist/offers/{id}/accept` e `/decline` | Responde a uma oferta |
+| `POST /waitlist/offers/{id}/accept` e `/decline` | Responde a uma oferta. Aceitar também leva o preço |
 
 **Caixa de entrada** (`/api/conversations`), só para dono e administração.
 
 | Rota | Faz |
 | --- | --- |
-| `GET /` | As abertas, da mais recente à mais antiga, de 50 em 50. `status` filtra, inclusive as encerradas |
-| `GET /{id}` | Histórico em páginas, rascunho, até quando dá para responder e a última mensagem recebida |
+| `GET /` | As abertas, de 50 em 50, filtradas por `status`, `category` e `priority`. As que esperam pela equipe vêm por prioridade; as outras, da mais recente à mais antiga |
+| `GET /{id}` | Histórico em páginas, por que o robô chamou, rascunho, até quando dá para responder e a última mensagem recebida |
 | `POST /{id}/messages` | Responde ao cliente e assume a conversa. É também por onde sai o rascunho |
 | `POST /{id}/take` | Assume |
-| `POST /{id}/release` e `/close` | Devolve ao robô; encerra. Levam `lastReceivedId`, a última mensagem vista |
+| `POST /{id}/release` e `/close` | Devolve ao robô; encerra |
+
+Responder, devolver e encerrar levam `lastReceivedId`, a última mensagem que a pessoa viu.
 
 **WhatsApp** (`/api/webhooks/whatsapp`), só para a Meta: `GET` confirma o endereço, e `POST` recebe os avisos, com assinatura. Sem uma no formato certo, o corpo nem é lido. O que não é de ninguém (número desconhecido ou desligado, negócio suspenso) também recebe 200, para a Meta não insistir. Se algo não pôde ser guardado, a resposta é 500, e ela repete o aviso inteiro por até sete dias: o que já tinha entrado não entra de novo.
 
-Marcar, remarcar, bloquear, entrar na espera, aceitar oferta e responder a um cliente exigem o cabeçalho `Idempotency-Key`: quem chama gera uma chave por intenção e a repete se precisar tentar de novo. Ela vale 24 horas e, no link, acompanha o telefone: confirmar de novo no meio do pedido não o repete. As outras ações não precisam: repetidas, não mudam mais nada. Algumas respondem como na primeira vez; recusar uma oferta já respondida dá 409, e remover um bloqueio que não existe mais, 404.
+Marcar, remarcar, bloquear, entrar na espera, aceitar oferta, confirmar o código do celular, responder a um cliente, convidar e criar serviço, profissional, dia fechado ou resposta pronta exigem o cabeçalho `Idempotency-Key`: quem chama gera uma chave por intenção e a repete se precisar tentar de novo. Ela vale 24 horas e, no link, acompanha o telefone: confirmar de novo no meio do pedido não o repete. As outras ações não precisam: repetidas, não mudam mais nada. Algumas respondem como na primeira vez; recusar uma oferta já respondida dá 409, e remover um bloqueio que não existe mais, 404.
 
 ### Quem é o cliente na página pública
 
 - Um código de seis dígitos chega ao telefone, vale 10 minutos e aceita cinco palpites. O banco guarda só o hash, e o código não passa pelo outbox.
-- Acertar abre uma visita de uma hora, em cookie `HttpOnly` próprio de cada negócio. O banco guarda só o SHA-256 dele.
+- Acertar abre uma visita de uma hora, em cookie `HttpOnly` próprio de cada negócio. O banco guarda só o SHA-256 dele. O código vale uma vez; o mesmo pedido, repetido, abre a mesma visita.
 - A visita dá acesso ao que é daquele telefone naquele negócio. O que é de outra pessoa responde 404, como se não existisse.
 
 ### Limites
@@ -299,11 +382,18 @@ Marcar, remarcar, bloquear, entrar na espera, aceitar oferta e responder a um cl
 | Página pública, escrita | IP | 60 a cada 15 minutos |
 | Códigos enviados | telefone | 5 por hora, sem contar os que não saíram |
 | Códigos enviados | IP | 20 a cada 15 minutos |
+| Pedidos de senha nova | conta | 5 por hora |
+| Pedidos de senha nova | IP | 20 por hora |
+| Trocar a senha pelo link | IP | 30 a cada 15 minutos |
+| Abrir ou aceitar convite | IP | 30 a cada 15 minutos |
+| Convites enviados, contando os reenvios | negócio | 30 por hora |
 | Esperas abertas, para quem entra pelo link | cliente | 5 |
 | Horários futuros, para quem marca pelo link ou pela conversa | cliente | 10 |
 | Avisos do WhatsApp com assinatura errada | IP | 30 por minuto |
 | Chamadas à IA | conversa | 60 a cada 24 horas |
 | Respostas do robô | conversa | 30 por hora |
+| Respostas prontas | negócio | 50, com até 10 palavras cada |
+| Endereços do link público, contando os antigos | negócio | 5 |
 
 O de horários futuros é aproximado: pedidos simultâneos para profissionais diferentes podem passar um pouco dele.
 
@@ -315,7 +405,9 @@ O de horários futuros é aproximado: pedidos simultâneos para profissionais di
 | IA devolve JSON inválido | Registra em `ai_runs`, tenta de novo e, na segunda, chama a equipe. Nada é gravado na agenda | 3 |
 | Redis fora | Painel e página pública seguem. Os limites passam para a memória do processo. Eventos esperam no outbox | 1 (login), 2 |
 | WhatsApp fora | O evento fica no outbox e é tentado de novo por cerca de uma hora; depois vira `dead`. O código por telefone falha na hora, com aviso | 2 (mecanismo), 3 (Meta) |
-| Worker fora | Conversas, lembretes e ofertas atrasam, sem se perder. `/health` acusa quando um evento passa de um minuto parado | 2 |
+| E-mail fora | O convite fica na lista da equipe, com o aviso de que o e-mail não saiu, e dá para reenviar. Quem pediu senha nova pede de novo | 4 |
+| Internet de quem usa a tela | O pedido desiste em 20 segundos, sem travar o resto da tela, e diz como tentar de novo. A mesma chave impede que a segunda tentativa repita a primeira | 4 |
+| Worker fora | Conversas, lembretes e ofertas atrasam, sem se perder. `/health` e a página Situação acusam quando um evento passa de um minuto parado | 2, 4 |
 | Worker morre no meio | O prazo do evento vence e outro worker o retoma. No banco nada se repete. A mensagem que já tinha saído só vai de novo se a Meta não avisar antes que a recebeu | 2, 3 |
 | Dois clientes no mesmo horário | Um fica com ele. Os outros recebem alternativas | 1 (constraint), 2 |
 | Banco sobrecarregado | Quem espera mais de dois segundos por uma conexão recebe 503 e pode tentar de novo com a mesma chave | 2 |
@@ -367,7 +459,7 @@ O backend decide o que fazer com isso. Os limiares abaixo são o padrão de `ai_
 
 ## Contratos dos provedores
 
-Ficam em `modules/ai` e `modules/messaging`. O resto do sistema só conhece a interface.
+Ficam em `modules/ai`, `modules/messaging` e `modules/email`. O resto do sistema só conhece a interface.
 
 ```ts
 interface AiProvider {
@@ -381,15 +473,21 @@ interface MessagingProvider {
   /** Sem `externalId`, a mensagem foi aceita, mas o provedor não disse com que ID. */
   send(message: OutboundMessage, signal: AbortSignal): Promise<{ externalId: string | null }>;
 }
+
+interface EmailProvider {
+  readonly name: string;
+  /** O que dizer vai em dados; quem escreve o e-mail é o provedor. Ainda não há um de verdade. */
+  send(email: OutboundEmail, signal: AbortSignal): Promise<void>;
+}
 ```
 
 - **O que parte do negócio vai em dados,** não em texto pronto: fora de uma conversa recente a Meta só aceita modelos aprovados, e quem escreve a frase é o adapter (`messaging/wording.ts`). A resposta dentro de uma conversa vai em texto.
 - **O webhook fica fora do contrato.** Conferir a assinatura e ler o aviso é assunto só da Meta (`messaging/whatsapp/`). De lá saem `InboundMessage` e `DeliveryUpdate`, que já são do sistema.
-- **Os `fake`** não falam com ninguém. O de mensagens só registra que enviaria e, em desenvolvimento, escreve o código de verificação no log. O de IA usa regras simples no lugar do modelo.
+- **Os `fake`** não falam com ninguém. Os de mensagem e de e-mail só registram que enviariam e, em desenvolvimento, escrevem no log o código de verificação ou o link. O de IA usa regras simples no lugar do modelo.
 
 ## Observabilidade
 
 - Log em JSON (pino) com `correlationId` em toda linha. Ele entra pelo cabeçalho `x-correlation-id` ou é gerado, volta na resposta de páginas e rotas e segue no evento do outbox: o log do worker aponta para o pedido que originou o envio.
 - Chaves sensíveis (senha, token, cookie, telefone, e-mail, nome, texto de mensagem) são censuradas pelo logger no primeiro e no segundo nível do objeto. É rede de proteção: lista e nível mais fundo passam, e a regra continua sendo não mandá-las.
 - Erro de página também aparece no console do próprio Next, fora do JSON. Por isso `withTenant` e `withSystem` tiram os dados da consulta da mensagem de erro do Prisma antes de ela subir.
-- `GET /health`: `ok`, `degraded` (Redis fora ou evento parado há mais de um minuto; o painel funciona) ou `down` com 503 (banco fora). Evento `dead` não aparece aqui: está no log e em `npm run outbox:dead`.
+- `GET /health`: `ok`, `degraded` (Redis fora ou evento parado há mais de um minuto; o painel funciona) ou `down` com 503 (banco fora). Evento `dead` não aparece aqui: está no log, em `npm run outbox:dead` e no painel do negócio, que avisa no menu e lista em Configurações, Situação.

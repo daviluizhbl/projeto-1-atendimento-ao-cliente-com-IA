@@ -36,6 +36,12 @@ const wanted = ({ service }: OpenBusinessFixture, clock: string) => ({
   customerName: "Alguém",
 });
 
+/** O mesmo pedido, pela página pública: vai junto o preço que o cliente viu. */
+const priced = (business: OpenBusinessFixture, clock: string) => ({
+  ...wanted(business, clock),
+  expectedPriceCents: business.service.priceCents,
+});
+
 /** Quem espera demais por uma conexão recebe 503, e insiste com a mesma chave. */
 async function insist(ask: () => Promise<Answer>): Promise<Answer> {
   const answer = await ask();
@@ -60,7 +66,7 @@ describe("pedidos simultâneos para o mesmo horário", () => {
   it.each([2, 10, 100])("de %i clientes, exatamente um consegue", async (count) => {
     const business = await createOpenBusiness();
     const people = await visitors(business, count);
-    const body = wanted(business, "10:00");
+    const body = priced(business, "10:00");
     const answers = await Promise.all(
       people.map((who, index) =>
         insist(() => call(bookByCustomer, "POST", { ...who, key: `pedido-${index}`, body })),
@@ -76,7 +82,7 @@ describe("pedidos simultâneos para o mesmo horário", () => {
     const people = await visitors(business, 10);
     const answers = await Promise.all([
       ...people.map((who) =>
-        call(bookByCustomer, "POST", { ...who, body: wanted(business, "10:00") }),
+        call(bookByCustomer, "POST", { ...who, body: priced(business, "10:00") }),
       ),
       ...people.map(() => call(bookByStaff, "POST", { cookie, body: wanted(business, "10:00") })),
     ]);
@@ -91,7 +97,7 @@ describe("pedidos simultâneos para o mesmo horário", () => {
       people.map((who, index) =>
         call(bookByCustomer, "POST", {
           ...who,
-          body: wanted(business, index % 2 ? "10:00" : "10:15"),
+          body: priced(business, index % 2 ? "10:00" : "10:15"),
         }),
       ),
     );
@@ -104,7 +110,7 @@ describe("pedidos simultâneos para o mesmo horário", () => {
     const people = await visitors(business, 20);
     const answers = await Promise.all(
       people.map((who) =>
-        call(bookByCustomer, "POST", { ...who, body: wanted(business, "10:00") }),
+        call(bookByCustomer, "POST", { ...who, body: priced(business, "10:00") }),
       ),
     );
     expectWinners(answers, 3, slot("10:00"));
@@ -115,7 +121,7 @@ describe("pedidos simultâneos para o mesmo horário", () => {
   it("clique repetido dez vezes ao mesmo tempo marca uma vez só", async () => {
     const business = await createOpenBusiness();
     const who = await visit(business);
-    const click = { ...who, key: "mesmo-clique", body: wanted(business, "10:00") };
+    const click = { ...who, key: "mesmo-clique", body: priced(business, "10:00") };
     const answers = await Promise.all(
       Array.from({ length: 10 }, () => call(bookByCustomer, "POST", click)),
     );
@@ -132,7 +138,7 @@ describe("pedidos simultâneos para o mesmo horário", () => {
       business.team.map(({ id }) =>
         call(bookByCustomer, "POST", {
           ...who,
-          body: { ...wanted(business, "10:00"), professionalId: id },
+          body: { ...priced(business, "10:00"), professionalId: id },
         }),
       ),
     );
@@ -261,9 +267,13 @@ describe("outras disputas pela mesma agenda", () => {
     });
     const others = await visitors(business, 5);
     const answers = await Promise.all([
-      call(accept, "POST", { ...waiting, params: { ...waiting.params, id: offer.id } }),
+      call(accept, "POST", {
+        ...waiting,
+        params: { ...waiting.params, id: offer.id },
+        body: { expectedPriceCents: service.priceCents },
+      }),
       ...others.map((who) =>
-        call(bookByCustomer, "POST", { ...who, body: wanted(business, "10:00") }),
+        call(bookByCustomer, "POST", { ...who, body: priced(business, "10:00") }),
       ),
     ]);
     expectWinners(answers, 1, slot("10:00"));
@@ -277,7 +287,7 @@ describe("outras disputas pela mesma agenda", () => {
       const who = await visit(business);
       const until = addMinutes(at(clock, DAY), 60).toISOString();
       const [booked, blocked] = await Promise.all([
-        call(bookByCustomer, "POST", { ...who, body: wanted(business, clock) }),
+        call(bookByCustomer, "POST", { ...who, body: priced(business, clock) }),
         call(block, "POST", {
           cookie,
           body: { professionalId: null, startsAt: slot(clock), endsAt: until },

@@ -7,7 +7,7 @@ import { PASSWORD } from "./fixtures";
 export const uniqueIp = (): string =>
   `2001:db8:${randomBytes(4).toString("hex").match(/.{4}/g)?.join(":")}::1`;
 
-export type Method = "GET" | "POST" | "PUT" | "DELETE";
+export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 interface RequestOptions {
   body?: unknown;

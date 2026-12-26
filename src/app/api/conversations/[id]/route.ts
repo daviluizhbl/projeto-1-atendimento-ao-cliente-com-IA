@@ -1,7 +1,7 @@
 import { protectedRoute } from "@/server/modules/auth/protected-route";
 import { readConversation } from "@/server/modules/conversations/inbox";
 import { historyQuery } from "@/server/modules/conversations/input";
-import { idParams } from "@/server/modules/scheduling/input";
+import { idParams } from "@/server/platform/http/fields";
 
 export const GET = protectedRoute(
   { permission: "inbox.manage", params: idParams, query: historyQuery },

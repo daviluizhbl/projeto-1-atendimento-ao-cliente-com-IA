@@ -235,6 +235,28 @@ const refusals: [rule: string, situation: string, write: () => Promise<unknown>]
       }),
   ],
   [
+    "member_invites_normalized_email",
+    "convite para e-mail com maiúsculas",
+    () =>
+      adminDb.memberInvite.create({
+        data: { tenantId, email: "Ana@exemplo.test", role: "staff", expiresAt: startsAt },
+      }),
+  ],
+  [
+    "member_invites_one_outcome",
+    "convite aceito e cancelado",
+    () =>
+      adminDb.memberInvite.updateMany({
+        where: { tenantId },
+        data: { acceptedAt: startsAt, revokedAt: startsAt },
+      }),
+  ],
+  [
+    "ready_answers_reachable",
+    "resposta pronta que nenhuma palavra aciona",
+    () => adminDb.readyAnswer.updateMany({ where: { tenantId }, data: { keywords: [] } }),
+  ],
+  [
     "messages_direction_matches_author",
     "mensagem recebida que não é do cliente",
     () => adminDb.message.updateMany({ where: { tenantId }, data: { authorType: "ai" } }),
@@ -301,6 +323,21 @@ describe("um de cada vez", () => {
     await expectDatabaseError(open(), PG.uniqueViolation, "conversations_one_open_per_customer");
     await adminDb.conversation.update({ where: { id }, data: { status: "closed" } });
     expect((await open()).status).toBe("automated");
+  });
+
+  it("cada e-mail tem um convite no ar por negócio, e outro só depois de aceito ou cancelado", async () => {
+    const data = {
+      tenantId,
+      email: "bia@exemplo.test",
+      role: "staff",
+      expiresAt: startsAt,
+    } as const;
+    const invite = () => adminDb.memberInvite.create({ data });
+    const { id } = await invite();
+
+    await expectDatabaseError(invite(), PG.uniqueViolation, "member_invites_one_open_per_email");
+    await adminDb.memberInvite.update({ where: { id }, data: { revokedAt: startsAt } });
+    expect((await invite()).acceptedAt).toBeNull();
   });
 
   it("quem espera recebe uma oferta por vez", async () => {

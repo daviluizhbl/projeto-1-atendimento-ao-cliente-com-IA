@@ -1,7 +1,7 @@
 import { actorOf } from "@/server/modules/auth/principal";
 import { protectedRoute } from "@/server/modules/auth/protected-route";
 import { takeConversation } from "@/server/modules/conversations/staff-actions";
-import { idParams } from "@/server/modules/scheduling/input";
+import { idParams } from "@/server/platform/http/fields";
 
 /** Passa a cuidar da conversa no lugar do robô. */
 export const POST = protectedRoute(

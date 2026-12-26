@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { GET } from "@/app/api/webhooks/whatsapp/route";
+import type { Prisma } from "@/generated/prisma/client";
 import { SYSTEM } from "@/server/modules/audit/record-audit";
 import { queueMessage } from "@/server/modules/conversations/outgoing";
 import { receiveMessage } from "@/server/modules/conversations/receive";
+import { updateCustomer } from "@/server/modules/customers/directory";
 import type { Contact } from "@/server/modules/messaging/provider";
 import { INVALID_SIGNATURES } from "@/server/modules/messaging/whatsapp/admit-meta";
 import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
 import { withTenant } from "@/server/platform/db";
+import { expectDeadlock } from "../support/deadlocks";
 import {
   addMinutes,
   adminDb,
@@ -184,6 +187,28 @@ describe("mensagem de cliente", () => {
     expect(await bodies()).toEqual([...texts].sort());
   });
 
+  it("desfeita pelo banco em um impasse, tenta de novo: não espera a Meta repetir", async () => {
+    expectDeadlock();
+    const { tenantId, channel, customer } = await createOpenBusiness();
+    const phone = digits(customer.phone ?? "");
+    await deliver(inboundWebhook(channel.externalId, { phone, text: "Oi" }));
+
+    let arriving: ReturnType<typeof deliver> | undefined;
+    await adminDb.$transaction(async (tx) => {
+      // Assim quem descobre o impasse é quem recebe a mensagem, um segundo depois de parar.
+      await tx.$executeRaw`SET LOCAL deadlock_timeout = '10s'`;
+      // Na ordem contrária à do app, que ninguém deveria usar.
+      await tx.$executeRaw`SELECT 1 FROM conversations WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      arriving = deliver(inboundWebhook(channel.externalId, { phone, text: "Tem horário?" }));
+      await untilBlocking(tx);
+      // Só passa daqui quando o banco desfaz a outra, que já tinha o cliente.
+      await tx.$executeRaw`SELECT 1 FROM customers WHERE id = ${customer.id}::uuid FOR UPDATE`;
+    });
+    expect((await arriving)?.status).toBe(200);
+    const bodies = (await storedMessages(tenantId)).map(({ body }) => body);
+    expect(bodies.sort()).toEqual(["Oi", "Tem horário?"]);
+  });
+
   it("escrita em um relógio adiantado, vale a hora em que chegou", async () => {
     const { tenantId, channel } = await createOpenBusiness();
     const ahead = addMinutes(new Date(), 60);
@@ -284,6 +309,18 @@ describe("reconhecer quem escreveu", () => {
     },
     work: (minute: number) => processEvents(tenantId, addMinutes(NOW, minute)),
   });
+
+  /** Conversa até o robô perguntar, e responde "sim" e "parar" juntos no minuto 4. */
+  async function agreeAndStop(business: OpenBusinessFixture, from: Contact, texts: string[]) {
+    const { write, work } = talk(business);
+    let replies = "";
+    for (const [turn, text] of texts.entries()) {
+      await write(from, turn * 2, text);
+      replies = JSON.stringify(await work(turn * 2 + 1));
+    }
+    expect(replies).toContain("Responda SIM ou NÃO");
+    await write(from, 4, "sim\nparar");
+  }
 
   it("com ou sem o nono dígito, é a mesma pessoa", async () => {
     const { tenantId, channel } = await createOpenBusiness();
@@ -471,6 +508,73 @@ describe("reconhecer quem escreveu", () => {
     expect(kept).toMatchObject({ id: customer.id, optedOutAt: expect.any(Date) });
   });
 
+  it.each([
+    ["remarcar", ["remarcar", "quinta às 11h"], "Remarcado"],
+    ["cancelar", ["cancelar"], "Cancelado"],
+  ])("%s e parar no cadastro que some, enquanto os dois viram um", async (_, texts, done) => {
+    const business = await createOpenBusiness();
+    const { tenantId, customer } = business;
+    const { write, work } = talk(business);
+    const { phone } = customer;
+    const whatsappUserId = "BR.444";
+    const onlyId = { phone: null, whatsappUserId };
+    const { id } = await createCustomer(tenantId, onlyId);
+    await bookFor(business, { customer: { id } });
+
+    await agreeAndStop(business, onlyId, texts);
+    const { merging, working } = await adminDb.$transaction(async (tx) => {
+      // Quem muda o horário para aqui, já com ele na mão.
+      await tx.$executeRaw`SELECT 1 FROM reminders WHERE tenant_id = ${tenantId}::uuid FOR UPDATE`;
+      const working = work(5);
+      await untilBlocking(tx);
+      const merging = write({ phone, whatsappUserId }, 4, "👍").catch((error: unknown) => error);
+      await untilBlocking(tx, 2);
+      return { merging, working };
+    });
+    expect(await merging).toBeUndefined();
+    const replies = JSON.stringify(await working);
+    expect(replies).toContain("não vai mais receber");
+    expect(replies).toContain(`${done}: Corte com Rita, quinta-feira, 04/03`);
+    const appointments = await storedAppointments(tenantId);
+    expect(new Set(appointments.map((moved) => moved.customerId))).toEqual(new Set([customer.id]));
+    expect(await storedCustomers(tenantId)).toMatchObject([
+      { id: customer.id, whatsappUserId, optedOutAt: expect.any(Date) },
+    ]);
+  });
+
+  it.each(["chega o ID dela pela primeira vez", "a equipe corrige o telefone dela"])(
+    "remarcar e parar enquanto %s: um espera o outro, e valem os dois",
+    async (news) => {
+      const business = await createOpenBusiness();
+      const { tenantId, customer } = business;
+      const { write, work } = talk(business);
+      const { id, phone } = customer;
+      await bookFor(business);
+      await agreeAndStop(business, { phone, whatsappUserId: null }, ["remarcar", "quinta às 11h"]);
+
+      const isStaff = news.startsWith("a equipe");
+      const after = { phone: isStaff ? uniquePhone() : phone, whatsappUserId: "BR.333" };
+      const change = async () => {
+        if (!isStaff) return write(after, 4, "👍");
+        await updateCustomer(tenantId, id, { phone: after.phone }, staffActor());
+      };
+      const { changing, working } = await adminDb.$transaction(async (tx) => {
+        // Quem muda o cadastro para aqui, com ele na mão e o dado novo por gravar.
+        await tx.$executeRaw`SELECT 1 FROM customers WHERE id = ${id}::uuid FOR KEY SHARE`;
+        const changing = change().catch((error: unknown) => error);
+        await untilBlocking(tx);
+        const working = work(5);
+        await untilBlocking(tx, 2);
+        return { changing, working };
+      });
+      expect(await changing).toBeUndefined();
+      expect(JSON.stringify(await working)).toContain("Remarcado: Corte com Rita, quinta-feira");
+      expect(await storedCustomers(tenantId)).toMatchObject([
+        { id, phone: after.phone, optedOutAt: expect.any(Date) },
+      ]);
+    },
+  );
+
   it("responder enquanto os cadastros viram um não trava nenhum dos dois", async () => {
     const business = await createOpenBusiness();
     const { tenantId, customer } = business;
@@ -579,6 +683,42 @@ describe("reconhecer quem escreveu", () => {
     });
     expect(open).toMatchObject([{ customerId: customer.id }]);
     expect(open[0]?.messages).toHaveLength(4);
+  });
+
+  it("escrever de um telefone novo enquanto os cadastros viram um não trava a mensagem seguinte", async () => {
+    const { tenantId, channel, customer } = await createOpenBusiness();
+    const userId = "BR.999";
+    const other = await createCustomer(tenantId, { phone: null, whatsappUserId: userId });
+    const phone = uniquePhone();
+    const lock = (tx: Prisma.TransactionClient, id: string) =>
+      tx.$executeRaw`SELECT 1 FROM customers WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
+
+    const { arriving, following } = await adminDb.$transaction(async (tx) => {
+      // Quem junta os cadastros está terminando: o ID já passou para o que fica.
+      const gone = { name: null, whatsappUserId: null, anonymizedAt: new Date() };
+      await tx.customer.update({ where: { id: other.id }, data: gone });
+      await tx.customer.update({ where: { id: customer.id }, data: { whatsappUserId: userId } });
+      const arriving = deliver(
+        inboundWebhook(channel.externalId, { phone: digits(phone), userId }),
+      );
+      await untilBlocking(tx);
+      // A seguinte, com o telefone antigo e o ID, ainda vê os dois e os trava nesta ordem.
+      const following = adminDb.$transaction(async (next) => {
+        await next.$executeRaw`SET LOCAL deadlock_timeout = '10s'`;
+        await lock(next, customer.id);
+        await untilBlocking(next);
+        await lock(next, other.id);
+      });
+      await untilBlocking(tx, 2);
+      return { arriving, following };
+    });
+    await following;
+    expect((await arriving).status).toBe(200);
+    expect(await adminDb.customer.findUnique({ where: { id: customer.id } })).toMatchObject({
+      phone,
+      whatsappUserId: userId,
+    });
+    expect(await storedMessages(tenantId)).toHaveLength(1);
   });
 
   it("o telefone por um aviso e o ID por outro, no mesmo instante: um cadastro só, sem erro", async () => {

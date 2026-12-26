@@ -40,6 +40,8 @@ Falta ligar as contas de verdade: o que depende de você está em [PROGRESS](PRO
 - **Lembrete novo vale para o que for marcado depois.** Se a tela prometer mais, os já marcados precisam ganhar os deles.
 - **Link antigo reservado.** Quem troca o slug não pode perder o anterior para um concorrente: o QR code impresso continua por aí.
 
+Falta um provedor de e-mail de verdade, para o convite e a senha nova chegarem a alguém: veja [PROGRESS](PROGRESS.md#bloqueios).
+
 ## Fase 5: Qualidade
 
 - `evals/` com 100 mensagens ou mais em pt-BR, rotuladas à mão (intenção, categoria e entidades). Inclui gíria, erro de digitação, áudio transcrito, data ambígua, cliente irritado, tentativa de prompt injection e pedido fora do escopo.
@@ -48,7 +50,7 @@ Falta ligar as contas de verdade: o que depende de você está em [PROGRESS](PRO
 - Teto diário de mensagens pagas por negócio. Os códigos por telefone têm limite por pessoa e por IP, mas nada segura um ataque vindo de muitos endereços.
 - Avisos de vulnerabilidade nas dependências (Dependabot). Os lembretes do próprio Next ficam desligados porque criam arquivo no repositório.
 - Revisão de segurança: política de conteúdo (CSP) com nonce e aviso quando uma conta sofre tentativas de muitos endereços.
-- LGPD: exportação, anonimização e retenção de cada coluna listada em [DATA_MODEL](DATA_MODEL.md#dados-pessoais-lgpd); limpeza de sessões, códigos e chaves de idempotência vencidos, de eventos concluídos do outbox e de logins sem nenhum vínculo.
+- LGPD: exportação, anonimização e retenção de cada coluna listada em [DATA_MODEL](DATA_MODEL.md#dados-pessoais-lgpd); limpeza de sessões, códigos, convites e chaves de idempotência vencidos, de eventos concluídos do outbox e de logins sem nenhum vínculo.
 
 ## Fase 6: Entrega
 
@@ -58,7 +60,7 @@ O checklist inclui conferir `TRUSTED_PROXY_COUNT` contra o proxy real. Errado, e
 
 O proxy também precisa limitar pedidos por endereço. Os limites do app protegem senha, telefone e custo, não a máquina: em uma medição, 200 conexões insistindo sem parar, mesmo em uma rota que não existe, deixaram o painel até 6 segundos mais lento.
 
-Entram nele também os passos de [WHATSAPP](WHATSAPP.md) e o relógio do servidor sincronizado (NTP): é ele que diz se um "sim" veio depois do resumo.
+Entram nele também o provedor de e-mail, os passos de [WHATSAPP](WHATSAPP.md) e o relógio do servidor sincronizado (NTP): é ele que diz se um "sim" veio depois do resumo.
 
 O worker sobe junto: hoje ele roda com `tsx`, que é dependência de desenvolvimento, e precisa entrar no build. O Redis de produção precisa de `maxmemory-policy noeviction`, exigência do BullMQ.
 
@@ -76,6 +78,7 @@ O worker sobe junto: hoje ele roda com `tsx`, que é dependência de desenvolvim
 
 ## Depois do MVP
 
+- Tela da lista de espera, no painel e na página pública. A API e a distribuição das vagas já existem.
 - Pagamento e sinal (`payment_status` já existe).
 - Google Calendar em duas vias.
 - App móvel nativo.

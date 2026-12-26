@@ -12,6 +12,7 @@ const NO_REAL_SERVICE = {
   WHATSAPP_APP_SECRET: "segredo-so-dos-testes",
   WHATSAPP_VERIFY_TOKEN: "verificacao-so-dos-testes",
   WHATSAPP_ACCESS_TOKEN: "",
+  EMAIL_PROVIDER: "fake",
   AI_PROVIDER: "fake",
   AI_MODEL: "",
   AI_PROMPT_VERSION: "",

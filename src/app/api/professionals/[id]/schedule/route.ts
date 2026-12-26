@@ -1,10 +1,11 @@
 import { actorOf } from "@/server/modules/auth/principal";
 import { protectedRoute } from "@/server/modules/auth/protected-route";
-import { idParams, weeklyScheduleBody } from "@/server/modules/scheduling/input";
+import { weeklyScheduleBody } from "@/server/modules/scheduling/input";
 import {
   getWeeklySchedule,
   replaceWeeklySchedule,
 } from "@/server/modules/scheduling/weekly-schedule";
+import { idParams } from "@/server/platform/http/fields";
 
 export const GET = protectedRoute(
   { permission: "catalog.manage", params: idParams },

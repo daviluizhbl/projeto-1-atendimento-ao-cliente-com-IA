@@ -7,7 +7,7 @@ import type { DeliveryProblem } from "../provider";
 const UNREACHABLE = new Set([
   130403, // o negócio bloqueou esta pessoa no WhatsApp
   131021, // o número é o do próprio negócio
-  131026, // não há WhatsApp neste número
+  131026, // não há WhatsApp neste número, ou a pessoa não aceitou os termos novos, ou não atualizou
 ]);
 
 const REFUSED = new Set([

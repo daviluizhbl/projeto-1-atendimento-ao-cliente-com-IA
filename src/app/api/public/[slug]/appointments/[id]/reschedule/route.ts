@@ -1,7 +1,8 @@
 import { visitorRoute } from "@/server/modules/public-page/public-route";
 import { actorOf, mustOwn } from "@/server/modules/public-page/visitor";
-import { idParams, rescheduleBody } from "@/server/modules/scheduling/input";
+import { rescheduleBody } from "@/server/modules/scheduling/input";
 import { rescheduleAppointment } from "@/server/modules/scheduling/reschedule";
+import { idParams } from "@/server/platform/http/fields";
 import { requestKey } from "@/server/platform/idempotency";
 
 /** Devolve o agendamento novo, que ocupa o lugar do antigo. */

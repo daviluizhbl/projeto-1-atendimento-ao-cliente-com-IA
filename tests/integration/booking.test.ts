@@ -239,7 +239,8 @@ describe("agendar", () => {
     const request = { professionalId: second?.id ?? "" };
     expect((await bookFor(business, request)).professional.id).toBe(second?.id);
 
-    const error = await failure(bookFor(business, request));
+    const customer = { name: "Outra pessoa", phone: uniquePhone() };
+    const error = await failure(bookFor(business, { ...request, customer }));
     expect(error).toBeInstanceOf(SlotUnavailableError);
     const { alternatives } = error as SlotUnavailableError;
     expect(alternatives).toHaveLength(5);

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Principal } from "@/server/modules/auth/principal";
 import { permissionsOf } from "@/server/modules/auth/permissions";
-import { listDayAgenda } from "@/server/modules/scheduling/day-agenda";
+import { loadBoard } from "@/server/modules/scheduling/board";
 import {
   adminDb,
   appointmentData,
@@ -49,12 +49,12 @@ const principal = (overrides: {
 });
 
 const summary = async (who: Principal) =>
-  (await listDayAgenda(who, NOON)).map(
+  (await loadBoard(who, { from: "2027-03-01", to: "2027-03-01" })).appointments.map(
     ({ startsAt, professionalName }) =>
       `${startsAt.toISOString().slice(5, 16)} ${professionalName}`,
   );
 
-describe("listDayAgenda", () => {
+describe("os agendamentos do dia no quadro", () => {
   it("quem vê tudo recebe o dia local inteiro, em ordem, sem o horário antigo de remarcação", async () => {
     const everything = [
       "03-01T13:00 Colega",

@@ -16,7 +16,8 @@ jobs:
   # Os mesmos passos do README, numa máquina limpa: se este job passa, o README funciona.
   verificar:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Leva uns 12 minutos, quase metade no navegador: a folga é para uma máquina mais lenta.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:

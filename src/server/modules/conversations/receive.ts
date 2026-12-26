@@ -3,10 +3,8 @@ import { identifyContact } from "@/server/modules/customers/identify-contact";
 import type { InboundMessage } from "@/server/modules/messaging/provider";
 import { publish } from "@/server/modules/outbox/events";
 import { withTenant } from "@/server/platform/db";
-import { postgresErrorCode } from "@/server/platform/db/errors";
+import { isDeadlock, isDuplicate } from "@/server/platform/db/errors";
 import { lockOpenConversation } from "./open-conversation";
-
-const UNIQUE_VIOLATION = "23505";
 
 interface Channel {
   id: string;
@@ -23,8 +21,9 @@ export async function receiveMessage(
     await store(channel, message, now);
   } catch (error) {
     // A mesma pessoa em dois avisos ao mesmo tempo, um com o telefone e outro só com o ID. Quem
-    // perde a disputa tenta de novo: agora vê o outro cadastro, e junta os dois.
-    if (postgresErrorCode(error) !== UNIQUE_VIOLATION) throw error;
+    // perde a disputa tenta de novo: agora vê o outro cadastro, e junta os dois. O mesmo vale para
+    // quem o banco desfez em um impasse. Sem isto, a mensagem esperaria a Meta repetir o aviso.
+    if (!isDuplicate(error) && !isDeadlock(error)) throw error;
     await store(channel, message, now);
   }
 }

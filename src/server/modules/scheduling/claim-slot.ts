@@ -1,7 +1,7 @@
 import { localDate } from "@/lib/time";
 import { findServiceOffer, type ServiceOffer } from "@/server/modules/catalog/service-offer";
 import { withTenant, type TenantDb } from "@/server/platform/db";
-import { postgresErrorCode } from "@/server/platform/db/errors";
+import { isDeadlock, postgresErrorCode } from "@/server/platform/db/errors";
 import { loadAgendas, lockAgendas } from "./agenda-data";
 import { loadBusiness, type Business } from "./business";
 import { SlotUnavailableError } from "./errors";
@@ -14,7 +14,6 @@ class SlotTakenError extends Error {
 }
 
 const EXCLUSION_VIOLATION = "23P01";
-const DEADLOCK = "40P01";
 
 /**
  * Executa uma escrita que disputa um horário. Quem perde a disputa recebe os horários livres
@@ -30,7 +29,7 @@ export async function claimSlot<T>(
     return await withTenant(tenantId, work).catch((error: unknown) => {
       // Duas transações se travaram, e o banco desfez esta. Isso não diz que o horário foi
       // ocupado: com a outra já adiante, a segunda tentativa relê a agenda e descobre.
-      if (postgresErrorCode(error) !== DEADLOCK) throw error;
+      if (!isDeadlock(error)) throw error;
       return withTenant(tenantId, work);
     });
   } catch (error) {
@@ -60,10 +59,14 @@ export async function lockPlace(
   wish: SlotWish,
   also: readonly string[] = [],
 ): Promise<Place> {
+  const { professionalIds } = await findServiceOffer(db, tenantId, wish);
+  await lockAgendas(db, [...professionalIds, ...also]);
+  // De novo, com a agenda parada: alguém pode ter mudado o serviço, quem o executa ou uma
+  // política pelo painel enquanto a trava não vinha. Quem entrou agora não está travado.
   const business = await loadBusiness(db, tenantId);
   const offer = await findServiceOffer(db, tenantId, wish);
-  await lockAgendas(db, [...offer.professionalIds, ...also]);
-  return { business, ...offer };
+  const locked = offer.professionalIds.filter((id) => professionalIds.includes(id));
+  return { business, ...offer, professionalIds: locked };
 }
 
 /** Relê a agenda, agora parada, e escolhe quem atende. */

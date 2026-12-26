@@ -48,6 +48,9 @@ const envSchema = z
         .default("v27.0"),
     ),
 
+    /** Um provedor de verdade entra aqui e em modules/email/. */
+    EMAIL_PROVIDER: blankable(z.enum(["off", "fake"], { error: "use off ou fake" }).default("off")),
+
     AI_PROVIDER: blankable(
       z
         .enum(["off", "fake", "anthropic", "openai"], {

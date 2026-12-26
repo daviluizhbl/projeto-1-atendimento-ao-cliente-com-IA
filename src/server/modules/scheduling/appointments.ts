@@ -3,6 +3,7 @@ import type { AppointmentSource, AppointmentStatus } from "@/generated/prisma/en
 import { recordAudit, type Actor } from "@/server/modules/audit/record-audit";
 import type { BookableService } from "@/server/modules/catalog/service-offer";
 import { withTenant, type TenantDb } from "@/server/platform/db";
+import { StaleLockError } from "@/server/platform/db/errors";
 import { NotFoundError } from "@/server/platform/errors";
 import { MINUTE_MS, occupiedRange } from "./availability";
 import {
@@ -25,7 +26,7 @@ export interface AppointmentSummary {
   professional: { id: string; name: string };
 }
 
-const SUMMARY = {
+export const SUMMARY = {
   id: true,
   status: true,
   startsAt: true,
@@ -36,7 +37,7 @@ const SUMMARY = {
 } as const;
 
 /** Ainda vão acontecer: podem ser remarcados e cancelados. */
-const ACTIVE: AppointmentStatus[] = ["pending_confirmation", "confirmed"];
+export const ACTIVE: AppointmentStatus[] = ["pending_confirmation", "confirmed"];
 
 export const isActive = (status: AppointmentStatus): boolean => ACTIVE.includes(status);
 
@@ -102,13 +103,28 @@ export async function findAppointment(db: TenantDb, tenantId: string, id: string
   return appointment;
 }
 
-/** O agendamento como está agora, sem que ninguém mais o altere até o fim da transação. */
+/**
+ * O agendamento como está agora, sem que ninguém mais o altere até o fim da transação.
+ *
+ * O cliente vem antes: quem junta dois cadastros segura os clientes enquanto espera pelos
+ * agendamentos. NO KEY UPDATE desde já, porque a mesma transação pode gravar um PARAR: pedir mais
+ * força depois travaria com quem está mudando o cadastro.
+ */
 export async function lockAppointment(db: TenantDb, tenantId: string, id: string) {
+  const [customer] = await db.$queryRaw<{ id: string }[]>`
+    SELECT id FROM customers
+    WHERE tenant_id = ${tenantId}::uuid AND id = (
+      SELECT customer_id FROM appointments
+      WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
+    )
+    FOR NO KEY UPDATE`;
   await db.$executeRaw`
     SELECT 1 FROM appointments
     WHERE tenant_id = ${tenantId}::uuid AND id = ${id}::uuid
     FOR UPDATE`;
-  return findAppointment(db, tenantId, id);
+  const appointment = await findAppointment(db, tenantId, id);
+  if (appointment.customerId !== customer?.id) throw new StaleLockError();
+  return appointment;
 }
 
 /** O encerrado não muda mais, e o cliente precisa avisar com a antecedência do negócio. */

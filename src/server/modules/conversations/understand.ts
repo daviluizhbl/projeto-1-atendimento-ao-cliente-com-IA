@@ -156,6 +156,20 @@ function planFrom(
   };
 }
 
-/** A categoria em que cada pedido entra, para o negócio poder deixar algum só com a equipe. */
-export const categoryOf = ({ goal }: Plan): ConversationCategory =>
-  goal === "cancel" ? "cancelamentos" : "agendamento";
+/**
+ * O assunto de cada pedido, para o negócio poder deixar algum só com a equipe. Nulo no que
+ * sempre pode: o menu, uma pessoa, e dizer que vem, que ainda vai ser perguntado.
+ */
+export function categoryOf(meaning: Meaning): ConversationCategory | null {
+  switch (meaning.kind) {
+    case "plan":
+      return meaning.plan.goal === "cancel" ? "cancelamentos" : "agendamento";
+    case "prices":
+    case "info":
+      return "agendamento";
+    case "attendance":
+    case "menu":
+    case "human":
+      return null;
+  }
+}

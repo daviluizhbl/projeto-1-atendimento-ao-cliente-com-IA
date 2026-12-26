@@ -2,20 +2,34 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { POST as cancel } from "@/app/api/appointments/[id]/cancel/route";
+import { POST as complete } from "@/app/api/appointments/[id]/complete/route";
+import { POST as confirm } from "@/app/api/appointments/[id]/confirm/route";
+import { POST as noShow } from "@/app/api/appointments/[id]/no-show/route";
+import { GET as moves } from "@/app/api/appointments/[id]/openings/route";
 import { POST as reschedule } from "@/app/api/appointments/[id]/reschedule/route";
+import { GET as readAppointment } from "@/app/api/appointments/[id]/route";
 import { GET as listAppointments, POST as book } from "@/app/api/appointments/route";
 import { GET as availability } from "@/app/api/availability/route";
+import { DELETE as dropAnswer, PATCH as saveAnswer } from "@/app/api/business/answers/[id]/route";
+import { PUT as switchChannel } from "@/app/api/business/channels/[id]/route";
+import { DELETE as reopenDay } from "@/app/api/business/closures/[id]/route";
 import { POST as closeChat } from "@/app/api/conversations/[id]/close/route";
 import { POST as reply } from "@/app/api/conversations/[id]/messages/route";
 import { POST as releaseChat } from "@/app/api/conversations/[id]/release/route";
 import { GET as readChat } from "@/app/api/conversations/[id]/route";
 import { POST as takeChat } from "@/app/api/conversations/[id]/take/route";
 import { GET as listChats } from "@/app/api/conversations/route";
+import { PUT as saveNotices } from "@/app/api/customers/[id]/notices/route";
+import { PATCH as saveCustomer } from "@/app/api/customers/[id]/route";
+import { GET as searchCustomers } from "@/app/api/customers/route";
+import { PATCH as saveProfessional } from "@/app/api/professionals/[id]/route";
 import {
   GET as readSchedule,
   PUT as saveSchedule,
 } from "@/app/api/professionals/[id]/schedule/route";
+import { POST as addProfessional } from "@/app/api/professionals/route";
 import { POST as cancelByVisitor } from "@/app/api/public/[slug]/appointments/[id]/cancel/route";
+import { GET as movesByVisitor } from "@/app/api/public/[slug]/appointments/[id]/openings/route";
 import { POST as rescheduleByVisitor } from "@/app/api/public/[slug]/appointments/[id]/reschedule/route";
 import {
   GET as visitorAppointments,
@@ -26,6 +40,13 @@ import { DELETE as leaveByVisitor } from "@/app/api/public/[slug]/waitlist/[id]/
 import { POST as accept } from "@/app/api/public/[slug]/waitlist/offers/[id]/accept/route";
 import { POST as decline } from "@/app/api/public/[slug]/waitlist/offers/[id]/decline/route";
 import { GET as visitorWaits, POST as waitByVisitor } from "@/app/api/public/[slug]/waitlist/route";
+import { PATCH as saveService } from "@/app/api/services/[id]/route";
+import { POST as addService } from "@/app/api/services/route";
+import { POST as handleStuck } from "@/app/api/stuck-events/route";
+import { PATCH as saveMember } from "@/app/api/team/[id]/route";
+import { DELETE as revokeInvite } from "@/app/api/team/invites/[id]/route";
+import { POST as resendInvite } from "@/app/api/team/invites/[id]/resend/route";
+import { POST as invite } from "@/app/api/team/invites/route";
 import { DELETE as deleteBlock } from "@/app/api/time-blocks/[id]/route";
 import { GET as listBlocks, POST as block } from "@/app/api/time-blocks/route";
 import { DELETE as leave } from "@/app/api/waitlist/[id]/route";
@@ -39,6 +60,7 @@ import {
   adminDb,
   appointmentData,
   createCustomer,
+  createMember,
   createOpenBusiness,
   uniquePhone,
 } from "../support/fixtures";
@@ -98,6 +120,19 @@ async function createTarget(phone: string) {
       body: "Olá!",
     },
   });
+  const closure = await adminDb.businessClosure.create({
+    data: { tenantId, date: new Date("2030-12-25"), kind: "holiday", name: "Natal" },
+  });
+  const answer = await adminDb.readyAnswer.create({
+    data: { tenantId, title: "Vagas", keywords: ["vaga"], answer: "Temos." },
+  });
+  const { membership } = await createMember(tenantId, { role: "staff" });
+  const openInvite = await adminDb.memberInvite.create({
+    data: { tenantId, email: `${customer.id}@exemplo.test`, role: "staff", expiresAt: endsAt },
+  });
+  const stuck = await adminDb.outboxEvent.create({
+    data: { tenantId, type: "x", payload: {}, dedupeKey: "parado", status: "dead", attempts: 8 },
+  });
   return {
     ...business,
     customer,
@@ -108,6 +143,11 @@ async function createTarget(phone: string) {
     offer,
     conversation,
     message,
+    closure,
+    answer,
+    membership,
+    openInvite,
+    stuck,
   };
 }
 
@@ -142,6 +182,25 @@ const day = { from: DAY, to: DAY };
 const hour = { startsAt: slot("13:00") };
 const window = { from: slot("10:00"), until: slot("10:30") };
 const noShifts = { shifts: [], breaks: [] };
+const person = { role: "staff", professionalId: null, canViewAllSchedules: false };
+const readyAnswer = { title: "Vagas", keywords: ["vaga"], answer: "Não temos." };
+const serviceOf = (...professionalIds: string[]) => ({
+  name: "Serviço novo",
+  description: "",
+  durationMinutes: 30,
+  priceCents: 10_00,
+  bufferBeforeMinutes: 0,
+  bufferAfterMinutes: 0,
+  minAdvanceMinutes: 0,
+  maxAdvanceDays: 30,
+  active: true,
+  professionalIds,
+});
+const professionalOf = (...serviceIds: string[]) => ({
+  name: "Profissional novo",
+  active: true,
+  serviceIds,
+});
 
 describe("o dono de um negócio com os IDs de outro", () => {
   const asOwner = (route: RouteHandler, method: Method, options: object = {}) =>
@@ -247,7 +306,10 @@ describe("o dono de um negócio com os IDs de outro", () => {
     [
       "responder a um cliente de lá",
       () =>
-        asOwner(reply, "POST", { params: { id: theirs.conversation.id }, body: { text: "Oi" } }),
+        asOwner(reply, "POST", {
+          params: { id: theirs.conversation.id },
+          body: { text: "Oi", lastReceivedId: null },
+        }),
     ],
     ...(
       [
@@ -262,12 +324,178 @@ describe("o dono de um negócio com os IDs de outro", () => {
           body: { lastReceivedId: null },
         }),
     ]),
+    [
+      "abrir um agendamento de lá",
+      () => asOwner(readAppointment, "GET", { params: { id: theirs.appointment.id } }),
+    ],
+    [
+      "ver para onde um agendamento de lá pode ir",
+      () => asOwner(moves, "GET", { params: { id: theirs.appointment.id }, query: day }),
+    ],
+    ...(
+      [
+        ["confirmar", confirm, undefined],
+        ["concluir", complete, { endedAt: null }],
+        ["marcar falta em", noShow, undefined],
+      ] as const
+    ).map(([action, route, body]): [string, () => Promise<Answer>] => [
+      `${action} um agendamento de lá`,
+      () => asOwner(route, "POST", { params: { id: theirs.appointment.id }, body }),
+    ]),
+    [
+      "mudar um serviço de lá",
+      () =>
+        asOwner(saveService, "PATCH", {
+          params: { id: theirs.service.id },
+          body: { name: "Outro", professionals: { add: [], remove: [theirs.professional.id] } },
+        }),
+    ],
+    [
+      "mudar um profissional de lá",
+      () =>
+        asOwner(saveProfessional, "PATCH", {
+          params: { id: theirs.professional.id },
+          body: { name: "Outro", services: { add: [], remove: [theirs.service.id] } },
+        }),
+    ],
+    [
+      "corrigir o cadastro de um cliente de lá",
+      () =>
+        asOwner(saveCustomer, "PATCH", {
+          params: { id: theirs.customer.id },
+          body: { name: "Outro", phone: null },
+        }),
+    ],
+    [
+      "calar os avisos de um cliente de lá",
+      () =>
+        asOwner(saveNotices, "PUT", {
+          params: { id: theirs.customer.id },
+          body: { wantsNotices: false },
+        }),
+    ],
+    [
+      "reabrir um feriado de lá",
+      () => asOwner(reopenDay, "DELETE", { params: { id: theirs.closure.id } }),
+    ],
+    [
+      "mudar uma resposta pronta de lá",
+      () => asOwner(saveAnswer, "PATCH", { params: { id: theirs.answer.id }, body: readyAnswer }),
+    ],
+    [
+      "apagar uma resposta pronta de lá",
+      () => asOwner(dropAnswer, "DELETE", { params: { id: theirs.answer.id } }),
+    ],
+    [
+      "desligar um número de lá",
+      () =>
+        asOwner(switchChannel, "PUT", {
+          params: { id: theirs.channel.id },
+          body: { active: false },
+        }),
+    ],
+    [
+      "desativar alguém da equipe de lá",
+      () =>
+        asOwner(saveMember, "PATCH", {
+          params: { id: theirs.membership.id },
+          body: { ...person, active: false },
+        }),
+    ],
+    [
+      "reenviar um convite de lá",
+      () => asOwner(resendInvite, "POST", { params: { id: theirs.openInvite.id } }),
+    ],
+    [
+      "cancelar um convite de lá",
+      () => asOwner(revokeInvite, "DELETE", { params: { id: theirs.openInvite.id } }),
+    ],
   ])("não consegue %s: 404, e nada muda lá", async (_, attempt) => {
     const before = await snapshot(theirs.tenantId);
     const { status, body } = await attempt();
     expect(status).toBe(404);
     expect(JSON.stringify(body)).not.toContain("Cliente dos dois");
     expect(await snapshot(theirs.tenantId)).toEqual(before);
+  });
+
+  it.each<[string, () => Promise<Answer>]>([
+    [
+      "um serviço seu a um profissional de lá",
+      () => asOwner(addService, "POST", { body: serviceOf(theirs.professional.id) }),
+    ],
+    [
+      "um profissional seu a um serviço de lá",
+      () => asOwner(addProfessional, "POST", { body: professionalOf(theirs.service.id) }),
+    ],
+    [
+      "um serviço seu, já cadastrado, a um profissional de lá",
+      () =>
+        asOwner(saveService, "PATCH", {
+          params: { id: mine.service.id },
+          body: { professionals: { add: [theirs.professional.id], remove: [] } },
+        }),
+    ],
+    [
+      "um profissional seu, já cadastrado, a um serviço de lá",
+      () =>
+        asOwner(saveProfessional, "PATCH", {
+          params: { id: mine.professional.id },
+          body: { services: { add: [theirs.service.id], remove: [] } },
+        }),
+    ],
+    [
+      "alguém da sua equipe a um profissional de lá",
+      () =>
+        asOwner(saveMember, "PATCH", {
+          params: { id: mine.membership.id },
+          body: { ...person, professionalId: theirs.professional.id, active: true },
+        }),
+    ],
+    [
+      "um convite seu a um profissional de lá",
+      () =>
+        asOwner(invite, "POST", {
+          body: {
+            ...person,
+            email: "convite@exemplo.test",
+            professionalId: theirs.professional.id,
+          },
+        }),
+    ],
+  ])("não consegue ligar %s, e nada muda dos dois lados", async (_, attempt) => {
+    const before = [await snapshot(mine.tenantId), await snapshot(theirs.tenantId)];
+    expect([404, 422]).toContain((await attempt()).status);
+    expect([await snapshot(mine.tenantId), await snapshot(theirs.tenantId)]).toEqual(before);
+  });
+
+  it("tirar dos seus cadastros quem é de lá não muda nada lá", async () => {
+    const before = await snapshot(theirs.tenantId);
+    const removals = [
+      await asOwner(saveService, "PATCH", {
+        params: { id: mine.service.id },
+        body: { professionals: { add: [], remove: [theirs.professional.id] } },
+      }),
+      await asOwner(saveProfessional, "PATCH", {
+        params: { id: mine.professional.id },
+        body: { services: { add: [], remove: [theirs.service.id] } },
+      }),
+    ];
+    expect(removals.map(({ status }) => status)).toEqual([200, 200]);
+    expect(await snapshot(theirs.tenantId)).toEqual(before);
+  });
+
+  it("não devolve à fila nem cala um envio de lá", async () => {
+    const before = await snapshot(theirs.tenantId);
+    for (const action of ["retry", "dismiss"]) {
+      const body = { action, ids: [theirs.stuck.id] };
+      expect((await asOwner(handleStuck, "POST", { body })).body).toEqual({ count: 0 });
+    }
+    expect(await snapshot(theirs.tenantId)).toEqual(before);
+  });
+
+  it("procurar pelo telefone de quem é cliente dos dois acha só o seu", async () => {
+    const { body } = await asOwner(searchCustomers, "GET", { query: { search: samePhone } });
+    expect(body.customers.map(({ id }: { id: string }) => id)).toEqual([mine.customer.id]);
   });
 
   it("as listas trazem só o que é seu, mesmo filtrando pelo profissional de lá", async () => {
@@ -313,10 +541,14 @@ describe("quem confirmou o telefone em um negócio, com os IDs de outro", () => 
       () => asVisitor(rescheduleByVisitor, "POST", theirs.appointment.id, { body: hour }),
     ],
     [
+      "ver para onde remarcar",
+      () => asVisitor(movesByVisitor, "GET", theirs.appointment.id, { query: day }),
+    ],
+    [
       "marcar um serviço de lá",
       () =>
         asVisitor(bookByVisitor, "POST", undefined, {
-          body: { ...hour, ...named, serviceId: theirs.service.id },
+          body: { ...hour, ...named, serviceId: theirs.service.id, expectedPriceCents: 0 },
         }),
     ],
     [
@@ -334,7 +566,10 @@ describe("quem confirmou o telefone em um negócio, com os IDs de outro", () => 
         }),
     ],
     ["sair da espera de lá", () => asVisitor(leaveByVisitor, "DELETE", theirs.entry.id)],
-    ["aceitar a oferta de lá", () => asVisitor(accept, "POST", theirs.offer.id)],
+    [
+      "aceitar a oferta de lá",
+      () => asVisitor(accept, "POST", theirs.offer.id, { body: { expectedPriceCents: 0 } }),
+    ],
     ["recusar a oferta de lá", () => asVisitor(decline, "POST", theirs.offer.id)],
   ])("não consegue %s: 404, e nada muda lá", async (_, attempt) => {
     const before = await snapshot(theirs.tenantId);
@@ -412,10 +647,17 @@ describe("toda rota da API exige quem é", async () => {
   const OPEN = [
     "POST auth/login",
     "POST auth/logout",
+    // Quem abre estas ainda não tem como entrar: o que vale é o segredo do link.
+    "POST auth/invite",
+    "POST auth/invite/accept",
+    "POST auth/password-reset",
+    "POST auth/password-reset/confirm",
     "GET public/[slug]",
     "GET public/[slug]/availability",
     "POST public/[slug]/verifications",
     "POST public/[slug]/verifications/[id]/confirm",
+    // Sair sem ter entrado não é erro.
+    "DELETE public/[slug]/visit",
   ];
   const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 

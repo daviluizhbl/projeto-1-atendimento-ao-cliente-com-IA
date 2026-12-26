@@ -1,6 +1,8 @@
 "use client";
 
 import { useActionState } from "react";
+import { tellOtherTabs } from "@/components/api/session";
+import { forgetReplies } from "@/components/inbox/kept-reply";
 import { PendingButton } from "@/components/pending-button";
 
 const TIMEOUT_MS = 20_000;
@@ -16,6 +18,8 @@ async function signOut(): Promise<{ failed: boolean }> {
     return { failed: true };
   }
 
+  forgetReplies();
+  tellOtherTabs();
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- navegação completa: a agenda não pode continuar na memória da aba
   window.location.assign("/login");
   // Nunca termina, de propósito: o botão segue em "Saindo…" até a página sair da tela.
@@ -30,6 +34,7 @@ export function LogoutButton() {
     <>
       <form action={submit}>
         <PendingButton
+          type="submit"
           pending={isPending}
           pendingLabel="Saindo…"
           variant="outline"

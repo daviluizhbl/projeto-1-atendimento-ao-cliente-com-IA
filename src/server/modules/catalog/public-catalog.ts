@@ -4,6 +4,8 @@ export interface PublicCatalog {
   business: {
     name: string;
     phone: string | null;
+    address: string | null;
+    paymentMethods: string | null;
     timezone: string;
     cancelMinNoticeMinutes: number;
     rescheduleMinNoticeMinutes: number;
@@ -27,7 +29,9 @@ export function describeCatalog(tenantId: string): Promise<PublicCatalog> {
       select: {
         cancelMinNoticeMinutes: true,
         rescheduleMinNoticeMinutes: true,
-        tenant: { select: { name: true, phone: true, timezone: true } },
+        tenant: {
+          select: { name: true, phone: true, address: true, paymentMethods: true, timezone: true },
+        },
       },
     });
     const byActive = { professional: { active: true } };

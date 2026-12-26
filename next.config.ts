@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { NextConfig } from "next";
 
 const SECURITY_HEADERS = {
@@ -12,7 +13,12 @@ const SECURITY_HEADERS = {
     "frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
 };
 
+// O build roda em mais de um processo, e todos leem este arquivo: o número é o do primeiro. Quem faz
+// mais de um build da mesma versão define o seu, igual em todos.
+const APP_VERSION = (process.env.APP_VERSION ??= randomUUID());
+
 const nextConfig: NextConfig = {
+  env: { APP_VERSION },
   cacheComponents: true,
   partialPrefetching: true,
   typedRoutes: true,

@@ -7,6 +7,7 @@ import { GET as availability } from "@/app/api/public/[slug]/availability/route"
 import { GET as catalog } from "@/app/api/public/[slug]/route";
 import { POST as confirm } from "@/app/api/public/[slug]/verifications/[id]/confirm/route";
 import { POST as sendCode } from "@/app/api/public/[slug]/verifications/route";
+import { DELETE as endVisit } from "@/app/api/public/[slug]/visit/route";
 import { DELETE as leave } from "@/app/api/public/[slug]/waitlist/[id]/route";
 import { POST as accept } from "@/app/api/public/[slug]/waitlist/offers/[id]/accept/route";
 import { POST as decline } from "@/app/api/public/[slug]/waitlist/offers/[id]/decline/route";
@@ -54,6 +55,8 @@ describe("catálogo do link público", () => {
       business: {
         name: "Negócio de teste",
         phone: null,
+        address: null,
+        paymentMethods: null,
         timezone: "America/Sao_Paulo",
         cancelMinNoticeMinutes: 120,
         rescheduleMinNoticeMinutes: 120,
@@ -102,6 +105,26 @@ describe("horários livres para o cliente", () => {
     expect(openings[0]).toEqual({
       startsAt: slot("09:00"),
       professionalIds: [business.professional.id],
+    });
+  });
+
+  it("de cada horário, diz primeiro quem tem o dia mais vazio", async () => {
+    const business = await createOpenBusiness({ professionals: 3 });
+    const [busiest, busy, idle] = business.team.map(({ id }) => id);
+    const morning = [busiest, busiest, busy].map((professionalId, index) =>
+      appointmentData(business, {
+        startsAt: addMinutes(at("09:00", DAY), index * 30),
+        professionalId,
+      }),
+    );
+    await adminDb.appointment.createMany({ data: morning });
+
+    const query = { from: DAY, to: DAY, serviceId: business.service.id };
+    const { openings } = (await call(availability, "GET", { params: slugOf(business), query }))
+      .body;
+    expect(openings).toContainEqual({
+      startsAt: slot("15:00"),
+      professionalIds: [idle, busy, busiest],
     });
   });
 });
@@ -184,6 +207,29 @@ describe("código por telefone", () => {
     const answers = await Promise.all([attempt(id, code), attempt(id, code), attempt(id, code)]);
     expect(answers.map(({ status }) => status).sort()).toEqual([204, 422, 422]);
     expect((await attempt(id, code)).status).toBe(422);
+  });
+
+  it("a resposta da confirmação se perdeu: repetir o pedido abre a mesma visita", async () => {
+    const { id, code } = await requestCode();
+    const key = randomUUID();
+    const repeat = () =>
+      call(confirm, "POST", { params: { ...slugOf(business), id }, body: { code }, key });
+    const cookieOf = ({ headers }: Awaited<ReturnType<typeof repeat>>) =>
+      headers.get("set-cookie")?.split(";")[0];
+    const seen = (cookie?: string) =>
+      call(myAppointments, "GET", { params: slugOf(business), cookie });
+
+    const lost = await repeat();
+    const again = await repeat();
+    expect([lost.status, again.status]).toEqual([204, 204]);
+    expect((await seen(cookieOf(again))).status).toBe(200);
+    // Uma visita só: o cookie que ninguém recebeu não fica valendo por aí.
+    expect((await seen(cookieOf(lost))).status).toBe(401);
+
+    // Com outro código não é o mesmo pedido, nem depois que a pessoa saiu.
+    expect((await attempt(id, wrongFor(code))).status).toBe(422);
+    await call(endVisit, "DELETE", { params: slugOf(business), cookie: cookieOf(again) });
+    expect((await repeat()).status).toBe(422);
   });
 
   it("código vencido, de outro negócio ou inexistente dá o mesmo erro", async () => {
@@ -317,6 +363,7 @@ describe("cliente marcando pelo link", () => {
         serviceId: business.service.id,
         startsAt: slot(clock),
         customerName: "Bia",
+        expectedPriceCents: business.service.priceCents,
         ...extra,
       },
     });
@@ -366,7 +413,12 @@ describe("cliente marcando pelo link", () => {
       const { status, body } = await call(book, "POST", {
         ...visitor,
         key,
-        body: { serviceId: roomy.service.id, startsAt: slot("10:00"), customerName: "Bia" },
+        body: {
+          serviceId: roomy.service.id,
+          startsAt: slot("10:00"),
+          customerName: "Bia",
+          expectedPriceCents: roomy.service.priceCents,
+        },
       });
       expect(status).toBe(201);
       ids.push(body.appointment.id);
@@ -376,12 +428,53 @@ describe("cliente marcando pelo link", () => {
     expect(someoneElse).not.toBe(original);
   });
 
+  it("a resposta se perdeu e a pessoa corrigiu o nome: o horário já é dela, e fica um só", async () => {
+    const roomy = await createOpenBusiness({ professionals: 2 });
+    const { tenantId, service, professional } = roomy;
+    const visitor = await visit(roomy);
+    const ask = (customerName: string, professionalId: string | null, who = visitor) =>
+      call(book, "POST", {
+        ...who,
+        body: {
+          ...{ serviceId: service.id, professionalId, startsAt: slot("10:00"), customerName },
+          expectedPriceCents: service.priceCents,
+        },
+      });
+    const lost = await ask("Bia", professional.id);
+    // Cada tentativa é outro pedido, com outra chave: mudou o nome, ou a visita venceu no meio.
+    const later = await visit(roomy, visitor.phone);
+    const answers = [
+      await ask("Bia Prado", professional.id),
+      await ask("Bia", professional.id, later),
+    ];
+    for (const { status, body } of answers) {
+      expect(status).toBe(201);
+      expect(body.appointment).toEqual(lost.body.appointment);
+    }
+    const { id } = lost.body.appointment;
+    expect(await adminDb.appointment.count({ where: { tenantId } })).toBe(1);
+    expect(await adminDb.auditLog.count({ where: { tenantId, action: "booked" } })).toBe(1);
+
+    // Para outra pessoa continua ocupado. Com quem estiver livre, é para mais alguém: são dois.
+    expect((await ask("Caio", professional.id, await visit(roomy))).status).toBe(409);
+    const second = await ask("Filha da Bia", null);
+    expect(second.status).toBe(201);
+    expect(second.body.appointment.professional.id).toBe(roomy.team[1]?.id);
+
+    // E o que foi cancelado não volta: marcar de novo é um pedido novo.
+    await call(cancel, "POST", { ...visitor, params: { ...visitor.params, id } });
+    const anew = await ask("Bia", professional.id);
+    expect(anew.status).toBe(201);
+    expect(anew.body.appointment.id).not.toBe(id);
+  });
+
   it("sem confirmar o telefone, não marca nem vê nada", async () => {
     const params = slugOf(business);
     const body = {
       serviceId: business.service.id,
       startsAt: slot("12:00"),
       customerName: "Bia",
+      expectedPriceCents: business.service.priceCents,
     };
     const before = await adminDb.appointment.count({ where: { tenantId: business.tenantId } });
     for (const cookie of [undefined, `agendaia_customer_${business.tenant.slug}=inventado`]) {
@@ -407,6 +500,29 @@ describe("cliente marcando pelo link", () => {
     ]) {
       expect((await bookAs(visitor, "12:00", extra)).status).toBe(422);
     }
+  });
+
+  it("o sim vale pelo preço que a pessoa viu: se mudou, não marca", async () => {
+    const priced = await createOpenBusiness();
+    const visitor = await visit(priced);
+    const { id, priceCents: seen } = priced.service;
+    const ask = (expectedPriceCents?: number) =>
+      call(book, "POST", {
+        ...visitor,
+        body: { serviceId: id, startsAt: slot("10:00"), customerName: "Bia", expectedPriceCents },
+      });
+    const silent = await ask();
+    expect(silent.status).toBe(422);
+    expect(Object.keys(silent.body.error.fields)).toEqual(["expectedPriceCents"]);
+
+    await adminDb.service.update({ where: { id }, data: { priceCents: seen + 500 } });
+    expect(await ask(seen)).toMatchObject({
+      status: 409,
+      body: { error: { code: "price_changed" } },
+    });
+    const booked = await ask(seen + 500);
+    expect(booked.status).toBe(201);
+    expect(booked.body.appointment.priceCents).toBe(seen + 500);
   });
 
   it("a página não revela nem troca o nome que já está no cadastro", async () => {
@@ -486,7 +602,12 @@ describe("cliente marcando pelo link", () => {
     const attempt = () =>
       call(book, "POST", {
         ...visitor,
-        body: { serviceId: roomy.service.id, startsAt: slot("16:00"), customerName: "Bia" },
+        body: {
+          serviceId: roomy.service.id,
+          startsAt: slot("16:00"),
+          customerName: "Bia",
+          expectedPriceCents: roomy.service.priceCents,
+        },
       });
     expect(await attempt()).toMatchObject({
       status: 409,
@@ -547,7 +668,7 @@ describe("lista de espera pelo link", () => {
       {
         id: joined.body.id,
         status: "waiting",
-        service: { id: business.service.id, name: "Corte" },
+        service: { id: business.service.id, name: "Corte", priceCents: 50_00 },
         professional: null,
         from: slot("10:00"),
         until: slot("10:30"),
@@ -566,12 +687,36 @@ describe("lista de espera pelo link", () => {
     expect(entries).toMatchObject([{ status: "offered", offer: { id, startsAt: slot("10:00") } }]);
 
     const params = { ...scene.visitor.params, id };
-    const accepted = await call(accept, "POST", { ...scene.visitor, params });
+    const body = { expectedPriceCents: entries[0].service.priceCents };
+    const accepted = await call(accept, "POST", { ...scene.visitor, params, body });
     expect(accepted).toMatchObject({
       status: 201,
       body: { appointment: { startsAt: slot("10:00"), status: "confirmed" } },
     });
     expect((await call(myWaits, "GET", scene.visitor)).body.entries).toEqual([]);
+  });
+
+  it("o sim à oferta também vale pelo preço que a pessoa viu", async () => {
+    const scene = await fullHour();
+    const { id } = await offer(scene);
+    const { id: serviceId, priceCents: seen } = scene.business.service;
+    const take = (body: object) =>
+      call(accept, "POST", { ...scene.visitor, params: { ...scene.visitor.params, id }, body });
+
+    const silent = await take({});
+    expect(silent.status).toBe(422);
+    expect(Object.keys(silent.body.error.fields)).toEqual(["expectedPriceCents"]);
+
+    await adminDb.service.update({ where: { id: serviceId }, data: { priceCents: seen + 40_00 } });
+    expect(await take({ expectedPriceCents: seen })).toMatchObject({
+      status: 409,
+      body: { error: { code: "price_changed" } },
+    });
+    // Nada foi marcado, e a oferta continua de pé para quem aceitar o preço novo.
+    const [entry] = (await call(myWaits, "GET", scene.visitor)).body.entries;
+    expect(entry).toMatchObject({ offer: { id }, service: { priceCents: seen + 40_00 } });
+    const accepted = await take({ expectedPriceCents: entry.service.priceCents });
+    expect(accepted.body.appointment.priceCents).toBe(seen + 40_00);
   });
 
   it("recusa a oferta e continua esperando", async () => {
@@ -589,7 +734,8 @@ describe("lista de espera pelo link", () => {
     const { id } = await offer(scene);
     const stranger = await visit(scene.business);
     const toOffer = { ...stranger, params: { ...stranger.params, id } };
-    expect((await call(accept, "POST", toOffer)).status).toBe(404);
+    const body = { expectedPriceCents: scene.business.service.priceCents };
+    expect((await call(accept, "POST", { ...toOffer, body })).status).toBe(404);
     expect((await call(decline, "POST", toOffer)).status).toBe(404);
     const toEntry = { ...stranger, params: { ...stranger.params, id: scene.joined.body.id } };
     expect((await call(leave, "DELETE", toEntry)).status).toBe(404);

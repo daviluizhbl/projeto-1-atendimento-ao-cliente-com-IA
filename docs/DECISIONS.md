@@ -238,6 +238,7 @@ Marcar, remarcar, bloquear, entrar na espera e aceitar oferta. Sem o cabeçalho,
 
 **Por quê:** no celular a resposta se perde e a pessoa toca de novo; sem a chave, seriam dois horários. É obrigatória para que uma tela nova não possa esquecê-la.
 **Como:** vale por operação e por pessoa, durante 24 horas. No link, a pessoa é o telefone, não a visita: quem precisou confirmá-lo de novo no meio do pedido não marca duas vezes. Repetir com os mesmos dados devolve o que já foi criado; com outros dados, 422. A chave é gravada na transação do pedido: se ele falhar, ela não fica gasta.
+**Quem pede de novo o horário que já é seu recebe o mesmo,** no link e na conversa, até com outra chave. É o caso de quem perdeu a resposta e corrigiu o nome antes de repetir: "ocupado", por ela mesma, a faria marcar outro. Só vale com o mesmo profissional: na mesma hora, com outro, é para mais alguém. Se ela recomeça e escolhe outra hora, o resumo diz o que já está marcado.
 
 ### 38. Lista de espera: cada horário a uma pessoa por vez, por ordem de chegada
 
@@ -259,6 +260,7 @@ Na página pública, seis dígitos mandados pelo canal do negócio abrem uma vis
 **Por quê:** sem provar que o telefone é seu, qualquer um cancelaria o horário dos outros. E ninguém cria senha para cortar o cabelo.
 **Fora do outbox:** a pessoa está na tela esperando, e o código ficaria gravado no banco.
 **Contra adivinhação:** cinco palpites por código e cinco códigos por hora dão, no máximo, 25 chances em um milhão por hora.
+**Um código, uma visita.** Só o mesmo pedido, repetido com a mesma chave, abre de novo a que ele tinha aberto: a resposta se perde, e o código certo não pode passar por errado.
 **Nada revela quem é cliente:** a resposta é igual para telefone conhecido e desconhecido, e o nome do cadastro não aparece, porque um número pode ter mudado de dono.
 **Um telefone não toma a agenda:** com dez horários futuros, o próximo é com a equipe.
 **Custo aceito:** alguém pode gastar os cinco códigos por hora do telefone de outra pessoa, que nesse tempo só marca pelo estabelecimento. E um negócio sem canal de mensagem ligado mostra os horários, mas não marca pelo link.
@@ -331,6 +333,8 @@ Quando a Meta manda o telefone e o ID juntos, e cada um estava em um cadastro, o
 
 **Por quê:** resolve o que a decisão 28 deixou em aberto. O telefone fica porque é por ele que a página pública e a equipe procuram.
 **O robô nunca pede telefone:** o ID basta para conversar, marcar e lembrar.
+**Quem esperava por um cadastro que sumiu recomeça,** em outra transação, e já encontra o que ficou.
+**Descartado:** travar o que ficou sem soltar o que sumiu (duas transações paravam uma à outra), repetir toda transação que o banco desfizer (esconderia o defeito) e uma trava só para o negócio inteiro (uma pessoa pararia todas).
 **Custo aceito:** quem troca de número ganha outro ID na Meta, e os dois cadastros continuam separados.
 
 ### 50. Quem responde assume a conversa
@@ -355,3 +359,114 @@ Encerrar ou devolver ao robô exige ter visto a última mensagem do cliente.
 
 **Por quê:** cadastrar número é ação da plataforma (decisão 27), e ela ainda não tem painel. O comando serve a quem instala e não abre caminho nenhum no app.
 **Um número ativo por negócio:** lembrete e aviso precisam saber por onde sair.
+
+## Painel e página pública
+
+### 53. Convite e senha nova vão por um link de uso único
+
+Completa a decisão 26. O link do convite vale 7 dias; o de senha, uma hora. Pedir outro mata o anterior, também quando os dois pedidos chegam juntos. Quem ainda não tem conta escolhe nome e senha ali; quem já tem só ganha o vínculo e entra com a senha de sempre.
+
+**O segredo vai depois do `#`,** trecho que o navegador não manda ao servidor: não cai no log de ninguém. O banco guarda só o SHA-256 dele.
+**O convite vale enquanto quem o mandou puder dá-lo.** Quem perde o acesso, ou deixa de ser dono, faz vencer os que mandou. Senão, um dono de saída convidaria o próprio segundo e-mail e voltaria por ele. Vence em vez de sumir: outra pessoa reenvia pela lista da equipe e passa a responder por ele.
+**O banco também cobra:** o papel do app só cria conta e vínculo com um convite em aberto e no prazo para aquele e-mail e aquele papel, e só troca uma senha com um pedido em aberto e no prazo da própria pessoa.
+**Nada revela quem tem conta:** pedir senha nova responde igual, e no mesmo tempo, para qualquer e-mail.
+
+### 54. Link antigo fica reservado para sempre
+
+Todo endereço que o negócio já usou fica em `tenant_slugs` e leva ao de hoje. São no máximo cinco, contando o atual.
+
+**Por quê:** o cartão impresso e o QR code continuam por aí. Se outro negócio pegasse o endereço, levaria os clientes junto.
+**Por que o teto:** sem ele, um negócio reservaria todos os nomes bons.
+
+### 55. E-mail atrás de interface própria, ainda sem provedor
+
+`EMAIL_PROVIDER` aceita `off` e `fake`, e nenhum dos dois envia de verdade.
+
+**Por quê:** escolher o provedor traz conta, domínio verificado e custo, e cabe a quem é dono do projeto. Escolhido, falta escrever um adapter em `modules/email/`.
+**Fora do outbox,** como o código por telefone (decisão 39): o link vale como senha e não pode ficar gravado. Se o envio falha, a tela da equipe diz que o e-mail não saiu e deixa reenviar.
+**Custo aceito:** até lá, em produção ninguém é convidado nem recupera a senha sozinho. As telas dizem isso, em vez de fingir que enviaram.
+
+### 56. O que o negócio conta ao robô sai com o texto da equipe
+
+Endereço, formas de pagamento e até 50 respostas prontas, cada uma com as palavras que a chamam. Quem liga a pergunta à resposta é código, antes da IA.
+
+**Por quê:** é a decisão 41 de novo: sai na hora, sem custo e sempre igual, até com a IA fora do ar. E o robô nunca inventa um endereço.
+**Palavra no meio de uma frase maior também responde,** mas conta como não entendida, a não ser que a IA confirme que era uma dúvida sobre o negócio. "Posso levar meu cachorro no estacionamento?" pode não ser sobre a vaga, e quem insiste chega à equipe. Quem repete a mesma pergunta também, até a que o robô entende: na terceira vez, o que faltava não estava na resposta.
+**O prompt não mudou:** a IA não conhece essas respostas. Ensiná-las a ela pede a avaliação da Fase 5.
+**Custo aceito:** a resposta só sai se o cliente usar uma das palavras cadastradas.
+
+### 57. A equipe corrige como um atendimento terminou
+
+Concluído vira falta, e falta vira concluído. Se a falta tinha liberado o horário e outra pessoa já o ocupou, o sistema recusa. O concluído também pode terminar mais cedo: o que sobra volta para a agenda, como a decisão 8 previa.
+
+**Por quê:** marcar falta para quem só se atrasou é um toque errado de balcão, e o registro precisa contar o que aconteceu.
+**Só depois de começar:** antes da hora marcada não há o que concluir.
+
+### 58. As telas perguntam de tempos em tempos se algo mudou
+
+O aviso de que o robô chamou a equipe, a cada 15 segundos, inclusive com a aba escondida. A conversa aberta, a cada 5; a lista de conversas, a cada 10; o dia, a agenda e a ficha do cliente, a cada 30.
+
+**Por quê:** não exige nada novo no servidor, aguenta internet ruim e continua igual sem Redis e sem worker.
+**Descartado:** WebSocket e SSE. Uma conexão presa por aba pede infraestrutura própria para ganhar poucos segundos.
+**Quando o servidor recusa porque algo mudou (409),** a tela se atualiza junto com o recado.
+**A página pública não pergunta.** Ela sabe até quando vale, e se atualiza quando o dia vira ou quando a confirmação do celular vence. O que era da pessoa sai da tela sozinho.
+**Custo aceito:** o aviso pode atrasar 15 segundos, ou mais se o navegador puser a aba escondida para dormir. Não há som nem notificação do aparelho.
+
+### 59. Quem espera pela equipe aparece por prioridade
+
+Primeiro as de prioridade alta e, entre iguais, quem espera há mais tempo. As outras listas vão da mais recente à mais antiga.
+
+**Por quê:** com a mais recente no topo, a reclamação de ontem ficaria no fim da fila.
+
+### 60. O pedido da página pública leva o preço que a pessoa viu
+
+Completa a decisão 40. Se o preço mudou, nada é marcado, e o resumo volta com o novo. Quem escolhe "tanto faz" também vê no resumo o nome de quem vai atender, e é com essa pessoa que marca.
+
+**Por quê:** o "sim" vale para o que estava na tela, como na conversa (decisão 42).
+**Aceitar uma oferta pelo link** segue a mesma regra, para quando houver tela.
+**"Não é você?"** encerra a visita no servidor e tira da aba o que é da pessoa: celular, nome e horários. O navegador guarda escondidas as últimas páginas, e o próximo a usar o aparelho as veria. Antes de marcar, o serviço e a hora escolhidos ficam: são de quem está com o aparelho agora. O nome digitado só volta para o celular com que foi digitado.
+
+### 61. Diálogo e lista de escolha são os do navegador
+
+`<dialog>` e `<select>` nativos, e os ícones do `lucide-react` (licença ISC), única dependência nova do app na fase. Nos testes, o `axe-core`, que já vinha com o ESLint, audita contraste, nomes e papéis em cada tela.
+
+**Por quê:** os nativos já resolvem foco, teclado e leitor de tela, e no celular abrem o seletor que a pessoa conhece.
+
+### 62. O que a fila abandonou se resolve no painel
+
+Substitui essa parte da decisão 52. Em Configurações, Situação, dono e administração veem o que não chegou e para quem era, e tentam de novo ou deixam para lá. O comando continua, para quem cuida da instalação.
+
+**Por quê:** quem sente falta do lembrete é o negócio, não quem instalou o sistema.
+**O que a Meta aceitou e depois não entregou entra na mesma lista.** Quem não soube do cancelamento faz a viagem à toa do mesmo jeito.
+**Tentar de novo não manda coisa velha:** quem processa decide com os dados daquele momento. Resposta de conversa só sai se ninguém escreveu depois dela.
+**Custo aceito:** um cliente sem WhatsApp gera um item por aviso. A lista diz que o problema é o número, e corrigir o telefone no cadastro resolve os próximos.
+
+### 63. Formulário manda só o que mudou
+
+Corrigir um cadastro é `PATCH`, com os campos em que a pessoa mexeu. De uma lista de marcar, vai o que entrou e o que saiu. O que não foi salvo some quando ela sai da página.
+
+**Por quê:** mandar o formulário inteiro devolveria ao valor de antes o que outra pessoa mudou nesse meio-tempo, sem avisar ninguém.
+**Descartado:** conferir a versão do cadastro e recusar. Barraria até quem mexeu em outro campo, e a pessoa teria de digitar tudo de novo.
+**Custo aceito:** no mesmo campo, vale quem salvou por último. O mesmo para horários, turnos e lembretes, que se trocam inteiros.
+
+### 64. Cada pedido do painel diz de quem é a tela
+
+O cabeçalho `x-member-id` leva o vínculo que a página mostrava. Se a sessão já é de outro negócio ou de outra conta, o servidor responde 412 e não grava nada.
+
+**Por quê:** o cookie é um só para todas as abas. Quem atende em dois negócios salvaria o horário de um por cima do horário do outro, e a tela diria que deu certo.
+**Não é permissão:** o que a pessoa pode fazer continua vindo da sessão.
+
+### 65. Ninguém responde sem ver a última mensagem
+
+Completa a decisão 50: responder também exige ter visto o que o cliente escreveu por último. A sugestão da IA some quando ele escreve de novo.
+
+**Por quê:** a resposta certa para a pergunta anterior pode ser a errada para esta.
+**Conversa assumida também cobra.** Se o cliente escreveu e ninguém respondeu, o aviso acende na hora para quem a assumiu e, passados dez minutos, para todos.
+**A resposta pela metade** fica na aba, por conversa, até ser enviada ou a pessoa sair do painel.
+
+### 66. Painel aberto conta como uso
+
+O aviso pergunta a cada 15 segundos (decisão 58), e cada pergunta renova a sessão. Com o painel aberto, o limite de 7 dias sem uso não chega; o de 30 dias, sim.
+
+**Por quê:** o balcão deixa o painel aberto o dia inteiro, e cair no meio do expediente esconderia justamente o aviso.
+**Custo aceito:** quem esquece o painel aberto em um aparelho alheio continua dentro. Sair, trocar a senha ou perder o acesso encerra na hora.

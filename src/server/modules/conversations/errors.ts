@@ -6,7 +6,10 @@ export class ConversationClosedError extends AppError {
   }
 }
 
-/** Encerrar ou devolver ao robô o que ninguém leu deixaria o cliente sem resposta. */
+/**
+ * Encerrar ou devolver ao robô o que ninguém leu deixaria o cliente sem resposta. Responder sem
+ * ler diria "sim" à pergunta anterior.
+ */
 export class UnseenMessageError extends AppError {
   constructor() {
     super("unseen_message", 409, "Chegou mensagem nova nesta conversa. Leia antes de continuar.");

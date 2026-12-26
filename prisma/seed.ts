@@ -5,6 +5,7 @@ import type { AppointmentStatus } from "@/generated/prisma/enums";
 import { instantAt, localDate } from "@/lib/time";
 import { hashPassword } from "@/server/modules/auth/passwords";
 import { createPrismaClient } from "@/server/platform/db/connection";
+import { seedConversations } from "./seed-conversations";
 
 // Negócio de exemplo: uma barbearia com a agenda cheia de uma semana atrás até a próxima.
 // Tudo aqui é fictício. Os telefones usam uma faixa claramente falsa (+55 11 90000-00NN).
@@ -69,6 +70,21 @@ const CUSTOMERS = [
   ...["Caio Fontes", "Débora Nunes", "Eduardo Prado", null],
 ];
 
+/** O que o robô sabe responder além de preço e horário. Palavras como `plain` as deixa. */
+const READY_ANSWERS = [
+  {
+    title: "Estacionamento",
+    // Só "vaga" chamaria também quem pergunta por um horário.
+    keywords: ["estacionamento", "estacionar", "vaga de carro", "vaga para carro"],
+    answer: "Temos convênio com o estacionamento ao lado: a primeira hora é por nossa conta.",
+  },
+  {
+    title: "Atraso",
+    keywords: ["atraso", "atrasar", "atrasado", "atrasada"],
+    answer: "Esperamos até 10 minutos. Depois disso, a gente remarca para não atrasar os outros.",
+  },
+];
+
 const FIXED_HOLIDAYS = [
   { monthDay: "01-01", name: "Confraternização Universal" },
   { monthDay: "04-21", name: "Tiradentes" },
@@ -82,17 +98,20 @@ const FIXED_HOLIDAYS = [
 
 /** Apaga e recria o negócio de exemplo. Não toca em nenhum outro. */
 export async function seedDemo(prisma: PrismaClient, now = new Date()): Promise<void> {
-  await prisma.tenant.deleteMany({ where: { slug: SLUG } });
+  // Por qualquer endereço que já tenha usado: ele pode ter sido trocado pelo painel.
+  await prisma.tenant.deleteMany({ where: { slugs: { some: { slug: SLUG } } } });
   await prisma.user.deleteMany({ where: { email: { in: Object.values(DEMO_LOGINS) } } });
 
   const today = localDate(now, TIMEZONE);
   const holidays = upcomingHolidays(today);
 
-  const { id: tenantId } = await prisma.tenant.create({
+  const { id: tenantId, messagingChannels } = await prisma.tenant.create({
     data: {
       slug: SLUG,
       name: "Barbearia do Largo",
       phone: "+551190000000",
+      address: "Rua do Largo, 120, Centro",
+      paymentMethods: "Pix, cartão de débito ou crédito e dinheiro",
       timezone: TIMEZONE,
       settings: { create: {} },
       aiSettings: { create: { assistantName: "Lara", tone: "descontraído e direto" } },
@@ -102,7 +121,9 @@ export async function seedDemo(prisma: PrismaClient, now = new Date()): Promise<
         create: [{ minutesBefore: 24 * 60, asksForConfirmation: true }, { minutesBefore: 2 * 60 }],
       },
       messagingChannels: { create: { provider: "fake", externalId: `fake-${SLUG}` } },
+      readyAnswers: { create: READY_ANSWERS },
     },
+    select: { id: true, messagingChannels: { select: { id: true } } },
   });
 
   const services = await prisma.service.createManyAndReturn({
@@ -145,7 +166,16 @@ export async function seedDemo(prisma: PrismaClient, now = new Date()): Promise<
     }
   }
   await prisma.appointment.createMany({ data: appointments });
-  await createTeam(prisma, tenantId, professionals);
+  const ownerId = await createTeam(prisma, tenantId, professionals);
+  const [channel] = messagingChannels;
+  if (!channel) return;
+  await seedConversations(prisma, {
+    tenantId,
+    channelId: channel.id,
+    customerIds: customers.map(({ id }) => id),
+    memberId: ownerId,
+    now,
+  });
 }
 
 async function createProfessional(
@@ -175,11 +205,12 @@ async function createProfessional(
   });
 }
 
+/** Devolve o vínculo do dono. */
 async function createTeam(
   prisma: PrismaClient,
   tenantId: string,
   [rafael, diego]: Professional[],
-): Promise<void> {
+): Promise<string> {
   const passwordHash = await hashPassword(DEMO_PASSWORD);
   const team = [
     { email: DEMO_LOGINS.owner, name: "Marina Duarte", role: "owner" },
@@ -199,6 +230,8 @@ async function createTeam(
       data: { email, name, passwordHash, memberships: { create: { tenantId, ...membership } } },
     });
   }
+  const { id } = await prisma.membership.findFirstOrThrow({ where: { tenantId, role: "owner" } });
+  return id;
 }
 
 // ─────────────────────────────── Agenda fictícia ───────────────────────────────

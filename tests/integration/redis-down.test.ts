@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { POST as staffBook } from "@/app/api/appointments/route";
 import { POST as reply } from "@/app/api/conversations/[id]/messages/route";
+import { GET as readConversation } from "@/app/api/conversations/[id]/route";
 import { GET as listConversations } from "@/app/api/conversations/route";
 import { POST as publicBook } from "@/app/api/public/[slug]/appointments/route";
 import { POST as confirm } from "@/app/api/public/[slug]/verifications/[id]/confirm/route";
@@ -68,7 +69,8 @@ describe("com o Redis fora do ar", () => {
       body: { code },
     });
     const visit = confirmed.headers.get("set-cookie")?.split(";")[0];
-    const booking = { params, cookie: visit, body: wish("11:00") };
+    const body = { ...wish("11:00"), expectedPriceCents: service.priceCents };
+    const booking = { params, cookie: visit, body };
     expect((await call(publicBook, "POST", booking)).status).toBe(201);
     expect(performance.now() - startedAt).toBeLessThan(5_000);
     expect(await adminDb.appointment.count({ where: { tenantId } })).toBe(2);
@@ -91,7 +93,10 @@ describe("com o Redis fora do ar", () => {
     const cookie = await signIn(tenantId, { role: "admin" });
     const { conversations } = (await call(listConversations, "GET", { cookie })).body;
     expect(conversations).toMatchObject([{ customer: { phone }, lastMessage: { text: "Oi" } }]);
-    const answer = { cookie, params: { id: conversations[0].id }, body: { text: "Oi, Bia!" } };
+    const params = { id: conversations[0].id };
+    const { body: opened } = await call(readConversation, "GET", { cookie, params });
+    const { lastReceivedId } = opened.conversation;
+    const answer = { cookie, params, body: { text: "Oi, Bia!", lastReceivedId } };
     expect((await call(reply, "POST", answer)).status).toBe(201);
     expect(performance.now() - startedAt).toBeLessThan(5_000);
     // Os dois esperam no banco até o worker ter o Redis de volta.

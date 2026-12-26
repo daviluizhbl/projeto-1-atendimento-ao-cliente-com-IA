@@ -1,8 +1,8 @@
 # AgendaIA
 
-Agendamento com IA para negócios de hora marcada: barbearias, salões, clínicas e consultórios. Vários negócios usam a mesma instalação, isolados entre si. O cliente final vai marcar pelo WhatsApp ou por uma página pública; a equipe trabalha pelo painel.
+Agendamento com IA para negócios de hora marcada: barbearias, salões, clínicas e consultórios. Vários negócios usam a mesma instalação, isolados entre si. O cliente final marca pelo WhatsApp ou por uma página pública; a equipe trabalha pelo painel.
 
-**Situação: Fase 3 de 6 (IA, WhatsApp e fila).** Já funcionam o login com papéis, um painel que mostra a agenda do dia, a API de tudo o que acontece com um horário e a conversa que marca, remarca e cancela, com IA ou pelo menu. Até existirem as contas da Meta e do provedor de IA, os dois são simulados: veja [como ligá-los](docs/WHATSAPP.md). As telas de marcar, a caixa de entrada e a página pública ainda não existem. O que vem depois está no [roteiro](docs/ROADMAP.md), e o que foi testado, no [progresso](docs/PROGRESS.md).
+**Situação: Fase 4 de 6 (painel e página pública).** Já funcionam o painel (dia, agenda, atendimentos, clientes, cadastros, equipe e configurações), a página em que o cliente marca sozinho e a conversa que marca, remarca e cancela, com IA ou pelo menu. O WhatsApp, a IA e o e-mail são simulados até existirem as contas: veja [como ligar os dois primeiros](docs/WHATSAPP.md). O que vem depois está no [roteiro](docs/ROADMAP.md), e o que foi testado, no [progresso](docs/PROGRESS.md).
 
 ## Rodar na sua máquina
 
@@ -20,12 +20,14 @@ Abra http://localhost:3000 e entre com uma das contas da barbearia de exemplo. A
 
 | E-mail | Papel | O que vê |
 | --- | --- | --- |
-| `owner@agendaia.test` | Dono(a) | A agenda de todos |
-| `admin@agendaia.test` | Administração | A agenda de todos |
+| `owner@agendaia.test` | Dono(a) | Tudo |
+| `admin@agendaia.test` | Administração | Tudo, sem mexer nos donos |
 | `rafael@agendaia.test` | Equipe | Só a própria agenda |
 | `diego@agendaia.test` | Equipe, com permissão extra | A agenda de todos |
 
-Tudo no exemplo é fictício. `npm run db:seed` recria a barbearia com a agenda em volta do dia de hoje; rode de novo se ela ficar vazia depois de uma semana.
+A página pública da barbearia é http://localhost:3000/agendar/barbearia-do-largo.
+
+Tudo no exemplo é fictício. `npm run db:seed` recria a barbearia com a agenda em volta do dia de hoje e cinco conversas, duas delas à espera da equipe; rode de novo se ela ficar vazia depois de uma semana.
 
 **Conversas, lembretes e lista de espera** rodam em outro processo. Em outro terminal:
 
@@ -33,7 +35,7 @@ Tudo no exemplo é fictício. `npm run db:seed` recria a barbearia com a agenda 
 npm run worker
 ```
 
-Nenhuma mensagem sai de verdade: a barbearia de exemplo usa um canal simulado. O código que a página pública pede por telefone aparece no log do `npm run dev`.
+Nada sai de verdade: a barbearia de exemplo usa um canal simulado. O código que a página pública pede por telefone, o link do convite e o da senha nova aparecem no terminal do `npm run dev`.
 
 **Porta ocupada?** Suba com `POSTGRES_PORT=5433 REDIS_PORT=6380 docker compose up -d --wait` e troque as portas nas URLs do `.env`.
 

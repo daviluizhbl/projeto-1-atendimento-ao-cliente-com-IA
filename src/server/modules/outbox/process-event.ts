@@ -16,6 +16,8 @@ export const MAX_RETRY_MS = 10 * 60_000;
 
 export interface ReceivedEvent<Payload> extends EventRef {
   payload: Payload;
+  /** Quando aconteceu o que ele conta. */
+  createdAt: Date;
   now: Date;
 }
 
@@ -208,7 +210,8 @@ async function recordFailure(
 
 /**
  * O provedor tinha aceitado a mensagem de um evento e depois avisou que ela não chegou: desfaz
- * o que o envio tinha dado como certo.
+ * o que o envio tinha dado como certo, e o evento passa a contar entre os abandonados. Para quem
+ * esperava a mensagem, dá no mesmo que ela não ter saído.
  */
 export async function undoDelivery(
   db: TenantDb,
@@ -217,9 +220,16 @@ export async function undoDelivery(
 ): Promise<void> {
   const { eventId, ...failure } = payload;
   const event = await db.outboxEvent.findFirst({ where: { tenantId, id: eventId } });
-  if (!event || event.status === "dead") return;
+  if (!event) return;
+  const { status } = event;
   // O aviso chegou antes de o worker anotar o envio. Fica para a próxima tentativa.
-  if (event.status !== "done") throw new UnfinishedEventError();
+  if (status !== "done" && status !== "dead") throw new UnfinishedEventError();
+  await db.outboxEvent.updateMany({
+    where: { tenantId, id: eventId, status },
+    // Sem `sentAt`, tentar de novo manda de novo.
+    data: { status: "dead", lastError: failure.code, sentAt: null },
+  });
+  if (status === "dead") return;
   const readable = open({ ...event, now }, handlers);
   await readable?.handler.abandon?.(db, readable.received, failure);
 }
@@ -249,13 +259,16 @@ async function settle(
 const isKnown = (type: string): type is EventType => type in EVENTS;
 
 /** Quem cuida do evento e o conteúdo dele já validado, ou nulo se não der para ler. */
-function open({ id, tenantId, now, type, ...event }: TakenEvent, handlers: EventHandlers) {
+function open(
+  { id, tenantId, createdAt, now, type, ...event }: TakenEvent,
+  handlers: EventHandlers,
+) {
   if (!isKnown(type)) return null;
   const { success, data: payload } = EVENTS[type].safeParse(event.payload);
   if (!success) return null;
   // O tipo e o conteúdo andam juntos, mas o TypeScript não tem como seguir essa ligação.
   const handler = handlers[type] as EventHandler<unknown>;
-  return { handler, received: { id, tenantId, now, payload } };
+  return { handler, received: { id, tenantId, createdAt, now, payload } };
 }
 
 const describe = ({ id, tenantId, type, attempts }: TakenEvent) => ({

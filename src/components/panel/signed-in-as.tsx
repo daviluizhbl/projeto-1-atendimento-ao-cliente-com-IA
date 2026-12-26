@@ -1,7 +1,7 @@
 import type { MemberRole } from "@/generated/prisma/enums";
 import { Skeleton } from "@/components/ui/skeleton";
 
-const ROLE_LABELS: Record<MemberRole, string> = {
+export const ROLE_LABELS: Record<MemberRole, string> = {
   owner: "Dono(a)",
   admin: "Administração",
   staff: "Equipe",
