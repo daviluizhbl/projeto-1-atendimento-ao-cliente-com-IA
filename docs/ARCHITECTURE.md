@@ -44,7 +44,7 @@ A página pública e o painel entram direto no **backend da agenda**, sem passar
 | Processo | O que roda | Quando entra |
 | --- | --- | --- |
 | `web` | Next.js: painel, página pública, API, webhook | Fase 1 |
-| `worker` | Processa o outbox: conversas, respostas, lembretes, avisos e lista de espera | Fase 2 |
+| `worker` | Processa o outbox (conversas, respostas, lembretes, avisos e lista de espera) e, de hora em hora, apaga o que venceu | Fase 2 |
 | PostgreSQL | Fonte da verdade, inclusive de "o que falta enviar" (outbox) | Fase 1 |
 | Redis | Filas e limites de requisição. Pode ser perdido sem perder dado | Fase 1 |
 
@@ -81,7 +81,8 @@ src/
       catalog/            serviços, profissionais e quem faz o quê F2 (leitura) → F4
       customers/          cadastro, telefone e PARAR               F2 → F4
       email/              EmailProvider                            F4
-      messaging/          MessagingProvider: envio, webhook        F2 → F3
+      messaging/          MessagingProvider: envio, teto do dia,   F2 → F5
+                          webhook
       outbox/             eventos, como são processados e o que    F2 → F4
                           foi abandonado
       public-page/        link público, código por telefone        F2 (API) → F4
@@ -89,8 +90,11 @@ src/
                           bloqueio, turno e lista de espera
       ai/                 AiProvider, prompts, schema de saída     F3
       conversations/      estado da conversa, handoff, inbox       F3 (API) → F4
-      privacy/            exportar, anonimizar, retenção           F5
+      privacy/            copiar, apagar e prazos (LGPD)           F5
   worker/                 processo que leva os eventos do outbox   F2
+                          e apaga o que venceu
+evals/                    avaliação da IA: mensagens, pontos       F5
+                          e relatórios
 ```
 
 Regras, cobradas pelo ESLint:
@@ -121,6 +125,8 @@ Quatro camadas. Esquecer um filtro, ou o próprio `withTenant`, não vaza dado:
 - Expira com 7 dias sem uso ou 30 dias no total. Suspender o negócio barra o acesso na requisição seguinte.
 - Desativar a pessoa ou o vínculo, ou trocar a senha, encerra as sessões no banco. Reativar depois não devolve o acesso a um aparelho perdido. Quem estava entrando com a senha antiga no instante da troca fica de fora: o login reconfere a senha na transação que abre a sessão.
 - Login limitado por e-mail + IP e por IP. Senha errada e e-mail inexistente recebem a mesma resposta, e os dois pagam o custo de conferir uma senha: nem o texto nem o tempo revelam quem tem conta.
+- Quem ataca uma conta a partir de muitos endereços escapa desses limites. A conta não é trancada: a pessoa é avisada no painel ([decisão 71](DECISIONS.md#71-conta-atacada-avisa-não-tranca)).
+- **Só roda o nosso script.** `src/proxy.ts` sorteia um nonce por visita e o manda na política de conteúdo (`platform/http/content-policy.ts`). O layout da raiz espera o pedido, porque só assim o HTML leva o nonce ([decisão 70](DECISIONS.md#70-política-de-conteúdo-com-um-nonce-por-visita)).
 - Requisição que altera dados com `Origin` de outro site é recusada (CSRF).
 - Uma pessoa pode ter vínculo com mais de um negócio, com papel diferente em cada um. Trocar de negócio leva a sessão para o outro, com token novo e o prazo que ela já tinha.
 - **Entrar na equipe é por convite,** e a senha esquecida se troca por link ([decisão 53](DECISIONS.md#53-convite-e-senha-nova-vão-por-um-link-de-uso-único)). Os dois valem uma vez. Quem perde o direito de convidar faz vencer os convites que mandou.
@@ -206,6 +212,16 @@ O que precisa acontecer depois de uma mudança vira uma linha em `outbox_events`
 
 A mensagem é montada na hora de enviar, com os dados daquele momento. Lembrete de horário cancelado, oferta já respondida e negócio suspenso não geram envio.
 
+Antes de cada modelo, que é pago, o envio usa uma vez do teto diário do negócio (`messaging/daily-limit.ts`) e a devolve se a mensagem não sair. Outra tentativa do mesmo evento, no mesmo dia, não usa outra. Acabou o dia, o evento vai direto a `dead`, com o motivo ([decisão 68](DECISIONS.md#68-teto-diário-de-mensagens-pagas-contado-no-banco)).
+
+### Limpeza
+
+Ao subir e de hora em hora, o worker apaga o que venceu (`privacy/clean-up.ts`): texto das conversas, cadastros sem uso, códigos, chaves, sessões, convites, eventos concluídos e logins sem vínculo. Os prazos de cada coluna estão em [DATA_MODEL](DATA_MODEL.md#dados-pessoais-lgpd).
+
+- **Em lotes, cada um na sua transação.** Linha que alguém está usando fica para a volta seguinte, e dois workers podem limpar juntos.
+- **Um negócio com problema não segura os outros.** O erro vai para o log, com o ID do negócio.
+- **O que ainda está em curso, o banco não deixa apagar,** mesmo que a conta do prazo esteja errada.
+
 ## Como uma conversa funciona
 
 Cada evento `conversation.received` é um **turno**: o worker lê tudo o que o cliente escreveu e ainda não teve resposta, decide e grava o que responder (`conversations/turn.ts`). Decidir pode levar segundos, por causa da IA, e por isso acontece fora de transação. Na hora de gravar, a conversa é travada e comparada com a que foi lida. Se nesse meio-tempo a equipe mexeu nela, um lembrete saiu ou o cadastro do cliente virou outro, o turno recomeça.
@@ -280,6 +296,7 @@ stateDiagram-v2
 | `/painel/clientes` | Busca, cadastro, histórico e PARAR | dono e administração |
 | `/painel/servicos`, `/painel/profissionais` | Cadastros, com turnos e pausas | dono e administração |
 | `/painel/configuracoes` | Negócio, funcionamento, regras, equipe, robô, respostas prontas, WhatsApp e lembretes, situação | dono e administração |
+| `/painel/configuracoes/privacidade` | Por quanto tempo guardar conversas e cadastros | dono |
 | `/agendar/{slug}` | Página pública: marcar | qualquer pessoa |
 | `/agendar/{slug}/horarios` | Ver, remarcar e cancelar os próprios horários | quem confirmou o telefone |
 | `/login`, `/esqueci-a-senha`, `/redefinir-senha`, `/convite` | Acesso | qualquer pessoa |
@@ -309,7 +326,7 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `POST /appointments/{id}/confirm`, `/complete` e `/no-show` | Confirma a presença; conclui, na hora prevista ou antes; marca falta |
 | `GET` e `POST /time-blocks`, `DELETE /time-blocks/{id}` | Bloqueios |
 | `GET` e `POST /waitlist`, `DELETE /waitlist/{id}` | Lista de espera |
-| `GET /alerts` | Quantas conversas esperam pela equipe, quantas alguém assumiu e estão sem resposta, e quantos envios não chegaram. Vem nulo para quem não cuida disso |
+| `GET /alerts` | Quantas conversas esperam pela equipe, quantas alguém assumiu e estão sem resposta, quantos envios não chegaram e o que o teto do dia já não deixa sair (tudo ou só os códigos), tudo nulo para quem não cuida disso. E, para qualquer um, se a própria conta está sob ataque |
 
 **Cadastros e configurações** (`/api`), só para dono e administração. As listas não têm rota: a página as lê no servidor.
 
@@ -324,6 +341,8 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `POST /business/answers`, `PATCH` e `DELETE /business/answers/{id}` | Respostas prontas |
 | `PUT /business/channels/{id}` | Liga e desliga o número de WhatsApp |
 | `GET /customers`, `PATCH /customers/{id}`, `PUT /customers/{id}/notices` | Busca; corrige o cadastro; liga e desliga os avisos |
+| `POST /customers/{id}/export`, `DELETE /customers/{id}` | Só o dono: baixa uma cópia dos dados; apaga |
+| `PATCH /business/privacy` | Só o dono: por quanto tempo guardar |
 | `PATCH /team/{id}` | Papel, profissional ligado e acesso |
 | `POST /team/invites`, `POST /team/invites/{id}/resend`, `DELETE /team/invites/{id}` | Convida; reenvia; cancela |
 | `POST /stuck-events` | Tenta de novo ou deixa para lá o que a fila abandonou |
@@ -338,6 +357,7 @@ Toda rota passa pelo mesmo molde: origem, quem pode entrar, limite, dados valida
 | `POST /switch` | Leva a sessão para outro negócio da mesma pessoa |
 | `POST /password-reset` e `/password-reset/confirm` | Pede o link; troca a senha |
 | `POST /invite` e `/invite/accept` | Mostra de quem é o convite; aceita |
+| `DELETE /attack-warning` | "Já vi": apaga o aviso de conta atacada |
 
 **Página pública** (`/api/public/{slug}`), sem cadastro. De `/appointments` em diante, exige telefone confirmado.
 
@@ -382,6 +402,7 @@ Marcar, remarcar, bloquear, entrar na espera, aceitar oferta, confirmar o códig
 | Página pública, escrita | IP | 60 a cada 15 minutos |
 | Códigos enviados | telefone | 5 por hora, sem contar os que não saíram |
 | Códigos enviados | IP | 20 a cada 15 minutos |
+| Mensagens pagas | negócio | 500 por dia. Cada um muda o seu, de 10 a 10.000. Os códigos vão até a metade |
 | Pedidos de senha nova | conta | 5 por hora |
 | Pedidos de senha nova | IP | 20 por hora |
 | Trocar a senha pelo link | IP | 30 a cada 15 minutos |
@@ -405,6 +426,7 @@ O de horários futuros é aproximado: pedidos simultâneos para profissionais di
 | IA devolve JSON inválido | Registra em `ai_runs`, tenta de novo e, na segunda, chama a equipe. Nada é gravado na agenda | 3 |
 | Redis fora | Painel e página pública seguem. Os limites passam para a memória do processo. Eventos esperam no outbox | 1 (login), 2 |
 | WhatsApp fora | O evento fica no outbox e é tentado de novo por cerca de uma hora; depois vira `dead`. O código por telefone falha na hora, com aviso | 2 (mecanismo), 3 (Meta) |
+| Mensagens pagas do dia acabaram | Lembrete, vaga e aviso vão para Situação e saem se alguém aumentar o limite e mandar de novo. A página pública diz que não há mais códigos. As respostas da conversa continuam | 5 |
 | E-mail fora | O convite fica na lista da equipe, com o aviso de que o e-mail não saiu, e dá para reenviar. Quem pediu senha nova pede de novo | 4 |
 | Internet de quem usa a tela | O pedido desiste em 20 segundos, sem travar o resto da tela, e diz como tentar de novo. A mesma chave impede que a segunda tentativa repita a primeira | 4 |
 | Worker fora | Conversas, lembretes e ofertas atrasam, sem se perder. `/health` e a página Situação acusam quando um evento passa de um minuto parado | 2, 4 |

@@ -27,11 +27,12 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 | `docker compose up -d --wait` | Sobe Postgres e Redis |
 | `npm run db:setup` | Aplica migrations, prepara o usuário do app e roda o seed |
 | `npm run dev` | App em http://localhost:3000 |
-| `npm run worker` | Processo que atende as conversas, envia lembretes e cuida da lista de espera |
+| `npm run worker` | Processo que atende as conversas, envia lembretes, cuida da lista de espera e apaga o que venceu |
 | `npm run check` | Lint, formatação, tipos, sincronia do schema e testes: rode antes de todo commit |
 | `npm test` | Testes unitários e de integração |
 | `npm run test:unit` / `npm run test:integration` | Um grupo só |
-| `npm run test:e2e` | Playwright contra o build de produção |
+| `npm run test:e2e` | Playwright contra o build de produção. Só a carga leve: `-- --project carga --no-deps` |
+| `npm run eval` | Avalia a IA do `.env` com as mensagens rotuladas de `evals/` e grava o relatório |
 | `npm run db:migrate` | Aplica migrations pendentes |
 | `npm run db:migrate:new -- <nome>` | Cria uma migration a partir do `schema.prisma`, sem aplicar |
 | `npm run db:seed` | Recria o negócio de exemplo |
@@ -49,6 +50,7 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 - `prisma/`: schema, migrations e seed.
 - `tests/`: integração com Postgres e Redis reais; `tests/worker/` tem banco próprio, porque a varredura pega eventos de todos os negócios. Teste unitário fica ao lado do arquivo testado.
 - `e2e/`: Playwright.
+- `evals/`: avaliação da IA. Mudou mensagem, rótulo, palavra-chave ou o `fake`? Rode `npm run eval` e versione o relatório (`git add -f`), ou um teste falha.
 
 O ESLint cobra essas fronteiras.
 
@@ -68,6 +70,7 @@ O ESLint cobra essas fronteiras.
 - Migration já aplicada não se edita: crie outra.
 - **Tabela nova com dados de negócio** precisa de: `tenant_id`, `@@unique([tenantId, id])` se alguém for referenciá-la, FKs compostas com `tenant_id` e, na migration, `SELECT app.protect_tenant_table('<tabela>', '<privilégios>')`. `tests/integration/schema-guards.test.ts` falha se faltar.
 - **Regra de valor nova (CHECK)** precisa de um caso em `tests/integration/valid-values.test.ts`, que também falha se faltar.
+- **Coluna nova que possa citar um cliente** entra em `modules/privacy/` (apagar, exportar e limpar) e na tabela de LGPD de `docs/DATA_MODEL.md`.
 
 ## Agenda e envios
 
@@ -104,6 +107,7 @@ O ESLint cobra essas fronteiras.
 - **Índice parcial com enum.** O Prisma manda o valor como parâmetro (`CAST($1 AS "outbox_status")`), o Postgres não consegue ligá-lo ao `WHERE` do índice e lê a tabela inteira. Nesses casos, escreva a consulta em SQL com o valor literal, como em `outbox/due-events.ts`.
 - **Gravar a mesma linha duas vezes em uma transação trava também a linha que ela referencia.** Na segunda gravação o Postgres confere a chave estrangeira de novo. Trave antes, na ordem combinada, ou grave uma vez só. `FOR UPDATE` segura essa conferência; `FOR NO KEY UPDATE`, não.
 - **Aviso `client.query() ... already executing`.** Vem do próprio Prisma ao carregar relações dentro de uma transação. É inofensivo com o `pg` 8, que está fixado.
+- **A política de conteúdo barra em silêncio.** Script escrito na página, ou qualquer coisa vinda de outro site, não carrega: só o console diz. O que for preciso liberar entra em `platform/http/content-policy.ts`. `e2e/every-page.spec.ts` falha se algo for barrado.
 - **O ID de mensagem da Meta (`wamid`) traz o telefone do cliente codificado.** Fica só em `messages`: nunca em log, auditoria ou fila.
 - **Prompt publicado não se edita.** A versão fica gravada em cada `ai_runs`. Mudou o texto, crie a seguinte em `ai/prompts.ts`.
 - **Texto de modelo da Meta** (`messaging/wording.ts`) muda junto com `docs/WHATSAPP.md` e exige nova aprovação em cada conta.
