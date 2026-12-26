@@ -283,6 +283,7 @@ describe("políticas e lembretes", () => {
     waitlistOfferMinutes: 45,
     quietFromMinute: 1260,
     quietUntilMinute: 480,
+    dailyMessageLimit: 300,
   };
 
   it("salva as políticas e avisa a lista de espera, que passa a ver outra grade", async () => {
@@ -315,6 +316,8 @@ describe("políticas e lembretes", () => {
     ["passo zero", { slotStepMinutes: 0 }, "slotStepMinutes"],
     ["aviso negativo", { cancelMinNoticeMinutes: -10 }, "cancelMinNoticeMinutes"],
     ["silêncio às 24h", { quietFromMinute: 1440 }, "quietFromMinute"],
+    ["teto que não atende ninguém", { dailyMessageLimit: 9 }, "dailyMessageLimit"],
+    ["teto que não segura nada", { dailyMessageLimit: 10_001 }, "dailyMessageLimit"],
   ])("recusa %s", async (_, wrong, field) => {
     const { status, body } = await change(savePolicies, { ...policies, ...wrong });
     expect(status).toBe(422);

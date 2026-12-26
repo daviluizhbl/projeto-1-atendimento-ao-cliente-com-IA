@@ -3,6 +3,7 @@ import { getEnv } from "@/server/platform/config/env";
 import type { TenantDb } from "@/server/platform/db";
 import { AppError } from "@/server/platform/errors";
 import { getLogger } from "@/server/platform/logging/logger";
+import { giveBack, takePlace } from "./daily-limit";
 import { fakeProvider } from "./fake-provider";
 import type { Contact, MessageContent, MessagingProvider } from "./provider";
 import { createCloudProvider } from "./whatsapp/cloud-provider";
@@ -73,8 +74,36 @@ const expiryOf = (signal: AbortSignal) =>
     signal.addEventListener("abort", () => reject(signal.reason as Error));
   });
 
-/** Lança se a mensagem não sair. Devolve o ID que o provedor deu a ela. */
+interface Sending {
+  tenantId: string;
+  /** Igual em toda tentativa da mesma mensagem. */
+  idempotencyKey: string;
+  /** De onde ela sai, se for da fila. */
+  eventId?: string;
+  now: Date;
+  resolveProvider?: ProviderFor;
+}
+
+/**
+ * Por aqui sai toda mensagem, porque é aqui que a paga conta no teto do dia. Lança se ela não
+ * sair. Devolve o ID que o provedor lhe deu.
+ */
 export async function sendMessage(
+  draft: Draft,
+  { tenantId, idempotencyKey, eventId, now, resolveProvider }: Sending,
+): Promise<{ externalId: string | null }> {
+  const place = await takePlace(tenantId, draft.content, now, eventId);
+  try {
+    return await handOver(draft, idempotencyKey, resolveProvider);
+  } catch (error) {
+    // O que não saiu não foi cobrado. Sem resposta a tempo, pode ter saído: esse conta.
+    if (place && !isTimeout(error)) await giveBack(place);
+    throw error;
+  }
+}
+
+/** A entrega ao provedor, com prazo. */
+export async function handOver(
   { provider: kind, from, to, content }: Draft,
   idempotencyKey: string,
   resolveProvider: ProviderFor = providerFor,

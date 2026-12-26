@@ -29,10 +29,12 @@ export async function resolveCustomer(
 
   // Dois pedidos simultâneos do mesmo telefone chegam ao mesmo cadastro.
   await db.customer.createMany({ data: { tenantId, name, phone }, skipDuplicates: true });
-  const customer = await db.customer.findUniqueOrThrow({
-    where: { tenantId_phone: { tenantId, phone } },
-    select: { id: true, name: true },
-  });
+  const [customer] = await db.$queryRaw<{ id: string; name: string | null }[]>`
+    SELECT id, name FROM customers
+    WHERE tenant_id = ${tenantId}::uuid AND phone = ${phone}
+    FOR NO KEY UPDATE`;
+  // Os dados dele acabaram de ser apagados: quem está marcando já é outro cadastro.
+  if (!customer) return resolveCustomer(db, tenantId, choice);
   // Quem já tem nome fica com ele: a equipe pode tê-lo corrigido.
   if (customer.name === null && name) {
     await db.customer.update({

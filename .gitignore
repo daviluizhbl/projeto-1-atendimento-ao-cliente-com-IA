@@ -24,7 +24,10 @@ playwright-report/
 .env*
 !.env.example
 
-# relatórios de avaliação locais (os oficiais são versionados à mão)
+# relatórios de avaliação locais (os oficiais são versionados à mão, com git add -f)
+evals/reports/
+
+# logs
 *.log
 npm-debug.log*
 

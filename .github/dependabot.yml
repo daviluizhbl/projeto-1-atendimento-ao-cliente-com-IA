@@ -1,0 +1,31 @@
+# Só abre PR para corrigir vulnerabilidade conhecida. Atualização de rotina continua sendo decisão
+# nossa, com versões fixas (docs/DECISIONS.md).
+#
+# Precisa estar ligado no GitHub, em Settings > Advanced Security: "Dependabot alerts" e
+# "Dependabot security updates".
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      vulnerabilidades:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      vulnerabilidades:
+        applies-to: security-updates
+        patterns: ["*"]

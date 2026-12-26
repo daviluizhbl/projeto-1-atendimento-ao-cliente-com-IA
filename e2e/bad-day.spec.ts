@@ -120,9 +120,15 @@ test("a versão nova entra sozinha em uma tela em que ninguém mexe", async ({ p
   await openPanel(page, business.owner, "/painel");
   await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
   await deploy(page);
-  const reloaded = page.waitForEvent("load");
-  await page.clock.fastForward(40_000);
-  await reloaded;
+  let loads = 0;
+  page.on("load", () => (loads += 1));
+  // O título já veio no HTML, e a página pode ainda não estar contando o tempo quando ele pula.
+  await expect
+    .poll(async () => {
+      if (loads === 0) await page.clock.fastForward(40_000);
+      return loads;
+    })
+    .toBe(1);
   await expect(page.getByRole("heading", { name: "Agenda de hoje" })).toBeVisible();
 });
 

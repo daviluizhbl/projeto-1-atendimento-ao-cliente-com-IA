@@ -2,6 +2,7 @@ import { randomInt } from "node:crypto";
 import { z } from "zod";
 import { hashPassword, passwordMatches } from "@/server/modules/auth/passwords";
 import { phoneSchema } from "@/server/modules/customers/phone";
+import { DailyLimitError } from "@/server/modules/messaging/daily-limit";
 import {
   findDestination,
   isTimeout,
@@ -12,7 +13,7 @@ import { createToken, sha256 } from "@/server/platform/crypto";
 import { withTenant } from "@/server/platform/db";
 import { countUse, rateLimiter } from "@/server/platform/http/rate-limit";
 import { runOnce, type RequestKey } from "@/server/platform/idempotency";
-import { InvalidCodeError } from "./errors";
+import { InvalidCodeError, NoMoreCodesError } from "./errors";
 import type { PublicBusiness } from "./public-business";
 import { VISIT_MS } from "./visitor";
 
@@ -58,13 +59,13 @@ export async function sendCode(
   const content = { kind: "verification_code" as const, businessName: name, code };
   // Direto, sem passar pelo outbox: a pessoa está na tela esperando, e o código não pode
   // ficar gravado em lugar nenhum.
-  await sendMessage({ ...destination, content }, `phone_verification:${id}`).catch(
-    async (error: unknown) => {
-      // O que não saiu não conta. Sem resposta a tempo, pode ter saído: esse conta.
-      if (!isTimeout(error)) await rateLimiter(CODES_PER_PHONE).reward(phoneKey);
-      throw new MessagingUnavailableError({ cause: error });
-    },
-  );
+  const sending = { tenantId, idempotencyKey: `phone_verification:${id}`, now };
+  await sendMessage({ ...destination, content }, sending).catch(async (error: unknown) => {
+    // O que não saiu não conta. Sem resposta a tempo, pode ter saído: esse conta.
+    if (!isTimeout(error)) await rateLimiter(CODES_PER_PHONE).reward(phoneKey);
+    if (error instanceof DailyLimitError) throw new NoMoreCodesError({ cause: error });
+    throw new MessagingUnavailableError({ cause: error });
+  });
   return { id, expiresAt };
 }
 

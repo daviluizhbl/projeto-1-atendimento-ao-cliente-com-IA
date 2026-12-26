@@ -20,7 +20,7 @@ type Reader = (groups: Record<string, string | undefined>, today: string) => str
 const DATES: [pattern: RegExp, read: Reader][] = [
   [/\bdepois de amanha\b/g, (_, today) => addDaysToDate(today, 2)],
   [/\bamanha\b/g, (_, today) => addDaysToDate(today, 1)],
-  [/\bhoje\b/g, (_, today) => today],
+  [/\b(?:hoje|hj)\b/g, (_, today) => today],
   [
     /\b(?:dia )?(?<day>\d{1,2})\/(?<month>\d{1,2})(?:\/(?<year>\d{4}|\d{2}))?\b/g,
     ({ day, month, year }, today) => yearlyDate(Number(day), Number(month), year, today),
@@ -32,7 +32,11 @@ const DATES: [pattern: RegExp, read: Reader][] = [
   ],
   [/\bdia (?<day>\d{1,2})\b(?![:h])/g, ({ day }, today) => dayOfMonth(Number(day), today)],
   [
-    new RegExp(`\\b(?<weekday>${WEEKDAYS.join("|")})\\b(?: feira\\b)?`, "g"),
+    // "Segunda via" e "quinta vez" contam, e não dizem dia.
+    new RegExp(
+      `\\b(?<weekday>${WEEKDAYS.join("|")})\\b(?: feira\\b)?(?! (?:via|vez|opcao|parcela|sessao)\\b)`,
+      "g",
+    ),
     ({ weekday }, today) => {
       // O mesmo dia da semana é o da outra semana: para o de agora se diz "hoje".
       const ahead = (WEEKDAYS.indexOf(weekday ?? "") - weekdayOf(today) + 7) % 7 || 7;
@@ -62,6 +66,10 @@ export function findWhen(text: string, today: string): When & { rest: string } {
   const times = extract(dates.rest, TIMES, today);
   return { ...single("date", dates.found), ...single("time", times.found), rest: times.rest };
 }
+
+/** Todos os dias citados, mesmo que sejam mais de um. */
+export const findDates = (text: string, today: string): ReadonlySet<string> =>
+  extract(plain(text), DATES, today).found;
 
 /** O dia e a hora de uma resposta que não diz mais nada. "Não posso sexta" é nulo. */
 export function readWhen(text: string, today: string): When | null {

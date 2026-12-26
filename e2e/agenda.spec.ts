@@ -75,6 +75,22 @@ test("tocar em um vazio do quadro já traz o dia, a hora e quem atende", async (
   expect(["Rita", "Nina"]).toContain(chosen);
 });
 
+test("horários curtos, um atrás do outro, são fáceis de acertar com o dedo", async ({ page }) => {
+  const business = await createBookableBusiness();
+  const visits = { Ana: [600, 15], Bia: [615, 15], Caio: [630, 5], Duda: [635, 5] } as const;
+  for (const [customer, [start, minutes]] of Object.entries(visits)) {
+    await bookFor(business, { startsAt: instantAt(DAY, start, TIMEZONE), minutes, customer });
+  }
+  await openAgenda(page, business.owner);
+  await expectNoBarriers(page, "Quadro com horários curtos");
+  for (const customer of Object.keys(visits)) {
+    await board(page).getByRole("button", { name: customer }).click();
+    await expect(dialog(page, "Agendamento")).toContainText(customer);
+    await page.keyboard.press("Escape");
+    await expect(dialog(page, "Agendamento")).toBeHidden();
+  }
+});
+
 test("a semana é de um profissional por vez, e o endereço guarda o que está na tela", async ({
   page,
 }) => {

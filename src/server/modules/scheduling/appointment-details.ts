@@ -12,7 +12,13 @@ import { searchOpenings } from "./search-openings";
 export interface AppointmentDetails extends AppointmentSummary {
   source: AppointmentSource;
   createdAt: Date;
-  customer: { id: string; name: string | null; phone: string | null };
+  customer: {
+    id: string;
+    name: string | null;
+    phone: string | null;
+    /** Os dados dele foram apagados: já não há cadastro para abrir. */
+    wasErased: boolean;
+  };
   /** Se há por onde avisar o cliente do que a equipe fizer com o horário. */
   canNotify: boolean;
 }
@@ -31,17 +37,25 @@ export function getAppointment({
         ...SUMMARY,
         source: true,
         createdAt: true,
-        customer: { select: { id: true, name: true, phone: true, whatsappUserId: true } },
+        customer: {
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            whatsappUserId: true,
+            anonymizedAt: true,
+          },
+        },
       },
     });
     if (!appointment) throw new NotFoundError("Não encontramos este agendamento.");
     const { customer, professional } = appointment;
     authorize({ customerId: customer.id, professionalId: professional.id });
-    const { id: customerId, name, phone } = customer;
+    const { id: customerId, name, phone, anonymizedAt } = customer;
     const destination = await findDestination(db, tenantId, customer);
     return {
       ...appointment,
-      customer: { id: customerId, name, phone },
+      customer: { id: customerId, name, phone, wasErased: anonymizedAt !== null },
       canNotify: destination !== null,
     };
   });

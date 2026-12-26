@@ -88,6 +88,13 @@ async function Settings() {
         </Section>
         <Section title="Sistema">
           <LinkList>
+            {permissions.has("privacy.manage") && (
+              <LinkRow
+                href="/painel/configuracoes/privacidade"
+                title="Privacidade"
+                detail="Por quanto tempo guardar as conversas e os cadastros"
+              />
+            )}
             <LinkRow
               href="/painel/configuracoes/situacao"
               title="Situação"

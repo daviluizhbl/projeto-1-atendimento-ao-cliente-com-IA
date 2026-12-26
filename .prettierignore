@@ -3,5 +3,7 @@ src/generated/
 package-lock.json
 playwright-report/
 test-results/
+# Gerados por `npm run eval`.
+evals/reports/
 # Escritos à mão: o Prettier só realinharia tabelas.
 *.md

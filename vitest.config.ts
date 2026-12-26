@@ -7,7 +7,7 @@ export default defineConfig({
   test: {
     env: isolatedEnv("integration"),
     projects: [
-      { extends: true, test: { name: "unit", include: ["src/**/*.test.ts"] } },
+      { extends: true, test: { name: "unit", include: ["{src,evals}/**/*.test.ts"] } },
       {
         extends: true,
         test: {

@@ -21,6 +21,16 @@ export const loseAnswer = (page: Page, url: string): Promise<unknown> =>
 export const isRefresh = (request: Request): boolean => request.headers()["rsc"] === "1";
 
 /**
+ * Espera um pedido acabar. `Response.finished()` não serve: o Chromium 153, que é o do CI, dá por
+ * interrompido o que o Next adiantou e leu até o fim, e aí ele nunca responde.
+ */
+export const waitForEnd = (page: Page, isIt: (request: Request) => boolean): Promise<Request> =>
+  Promise.race([
+    page.waitForEvent("requestfinished", isIt),
+    page.waitForEvent("requestfailed", isIt),
+  ]);
+
+/**
  * Uma versão nova entra no ar com a página aberta. A API passa a dizer outra versão, e o pedido de
  * atualização volta em um formato que esta página não entende: aí o Next a troca inteira.
  */

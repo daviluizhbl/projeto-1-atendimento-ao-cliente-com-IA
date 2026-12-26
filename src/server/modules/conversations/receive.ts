@@ -1,7 +1,9 @@
-import { max, min } from "date-fns";
+import { max, min, subDays } from "date-fns";
 import { identifyContact } from "@/server/modules/customers/identify-contact";
 import type { InboundMessage } from "@/server/modules/messaging/provider";
 import { publish } from "@/server/modules/outbox/events";
+import { erasedIdOf } from "@/server/modules/privacy/erased-id";
+import { MIN_MESSAGE_DAYS } from "@/server/modules/privacy/periods";
 import { withTenant } from "@/server/platform/db";
 import { isDeadlock, isDuplicate } from "@/server/platform/db/errors";
 import { lockOpenConversation } from "./open-conversation";
@@ -34,8 +36,12 @@ async function store(
   { externalId, from, profileName, sentAt, quotedId, text }: InboundMessage,
   now: Date,
 ): Promise<void> {
+  // Tão antiga, só pode ser repetida, e o ID que a reconheceria já pode ter sido apagado.
+  if (sentAt < subDays(now, MIN_MESSAGE_DAYS)) return;
   await withTenant(tenantId, async (db) => {
-    const known = await db.message.count({ where: { tenantId, externalId } });
+    const known = await db.message.count({
+      where: { tenantId, externalId: { in: [externalId, erasedIdOf(externalId)] } },
+    });
     if (known > 0) return;
 
     const customerId = await identifyContact(db, tenantId, from, profileName, now);

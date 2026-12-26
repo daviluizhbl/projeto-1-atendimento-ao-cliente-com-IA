@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { PanelPageSkeleton, Section } from "@/components/panel/page";
 import { Channels } from "@/components/settings/channels";
+import { DailyLimitForm } from "@/components/settings/daily-limit-form";
 import { QuietHoursForm } from "@/components/settings/policies-form";
 import { ReminderRulesForm } from "@/components/settings/reminder-rules-form";
 import { getPolicies, listReminderRules } from "@/server/modules/business/policies";
 import { listChannels } from "@/server/modules/messaging/channels";
+import { getDailyUsage } from "@/server/modules/messaging/daily-limit";
 import { principalWith } from "../../current-principal";
 import { SettingsPage } from "../settings-page";
 
@@ -40,6 +42,12 @@ async function Messages() {
       </Section>
       <Section title="Silêncio à noite">
         <QuietHoursForm policies={policies} />
+      </Section>
+      <Section
+        title="Limite por dia"
+        detail="O WhatsApp cobra por lembrete, aviso, oferta e código. Passou do limite, o que faltava sair aparece em Situação, para você decidir se reenvia. A resposta dentro de uma conversa não conta."
+      >
+        <DailyLimitForm usage={await getDailyUsage(tenantId)} />
       </Section>
     </SettingsPage>
   );

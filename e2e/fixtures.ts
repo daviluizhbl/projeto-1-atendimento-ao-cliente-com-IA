@@ -163,6 +163,7 @@ export const moveTo = (
 
 interface Booked {
   startsAt: Date;
+  minutes?: number;
   customer: string;
   status?: AppointmentStatus;
 }
@@ -170,11 +171,11 @@ interface Booked {
 /** Um horário que já estava marcado, com quem é da equipe há mais tempo. */
 export const bookFor = (
   { tenantId, serviceId, professionalIds, priceCents }: BookableBusiness,
-  { startsAt, customer, status = "confirmed" }: Booked,
+  { startsAt, minutes = 30, customer, status = "confirmed" }: Booked,
 ) =>
   withDatabase(async (prisma) => {
     const [professionalId = ""] = professionalIds;
-    const endsAt = new Date(startsAt.getTime() + 30 * 60_000);
+    const endsAt = new Date(startsAt.getTime() + minutes * 60_000);
     const { id: customerId } = await prisma.customer.create({
       data: { tenantId, name: customer },
     });

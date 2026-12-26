@@ -1,9 +1,9 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  handOver,
   isTimeout,
   MessagingUnavailableError,
-  sendMessage,
   type Draft,
   type ProviderFor,
 } from "./send-message";
@@ -26,7 +26,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 const failureOf = (resolveProvider: ProviderFor) =>
-  sendMessage(DRAFT, "chave", resolveProvider).then(
+  handOver(DRAFT, "chave", resolveProvider).then(
     () => null,
     (error: unknown) => error,
   );

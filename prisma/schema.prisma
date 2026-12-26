@@ -67,6 +67,7 @@ model Tenant {
   conversations        Conversation[]
   messages             Message[]
   aiRuns               AiRun[]
+  dailyMessages        DailyMessages[]
   readyAnswers         ReadyAnswer[]
   outboxEvents         OutboxEvent[]
   idempotencyKeys      IdempotencyKey[]
@@ -99,6 +100,8 @@ model TenantSettings {
   /// atravessar a madrugada. Iguais: sem silêncio.
   quietFromMinute               Int      @default(1320) @map("quiet_from_minute") @db.SmallInt
   quietUntilMinute              Int      @default(480) @map("quiet_until_minute") @db.SmallInt
+  /// Teto de mensagens pagas por dia local: lembretes, avisos, ofertas e códigos por telefone.
+  dailyMessageLimit             Int      @default(500) @map("daily_message_limit")
   messageRetentionDays          Int      @default(180) @map("message_retention_days")
   inactiveCustomerRetentionDays Int      @default(730) @map("inactive_customer_retention_days")
   updatedAt                     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -317,7 +320,7 @@ model Membership {
   updatedAt           DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   tenant                Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-  user                  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User           @relation(fields: [userId], references: [id], onDelete: Restrict)
   professional          Professional?  @relation(fields: [tenantId, professionalId], references: [tenantId, id], onDelete: Restrict)
   sessions              Session[]
   assignedConversations Conversation[]
@@ -666,6 +669,20 @@ model MessagingChannel {
   @@map("messaging_channels")
 }
 
+/// Quantas mensagens pagas saíram em cada dia local. É esta conta que segura o teto.
+model DailyMessages {
+  tenantId String   @map("tenant_id") @db.Uuid
+  day      DateTime @db.Date
+  sent     Int      @default(0)
+  /// Destas, quantas foram códigos por telefone: quem os pede é qualquer um na página pública.
+  codes    Int      @default(0)
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@id([tenantId, day])
+  @@map("daily_messages")
+}
+
 enum ConversationStatus {
   automated
   waiting_human
@@ -756,7 +773,8 @@ model Message {
   /// Nulo depois do prazo de retenção: o texto some, a linha fica.
   body           String?
   /// ID da mensagem no provedor. Único: é o que descarta webhook repetido. O da Meta traz o
-  /// telefone do cliente codificado: não vai para log nem para a fila.
+  /// telefone do cliente codificado: não vai para log nem para a fila, e de quem teve os dados
+  /// apagados só fica o resumo dele (ver privacy/erased-id.ts).
   externalId     String?          @map("external_id")
   /// Recebida: a mensagem que o cliente citou ao responder, com o ID que ela tem no provedor.
   quotedId       String?          @map("quoted_external_id")
@@ -892,6 +910,8 @@ model OutboxEvent {
   sequence      BigInt       @default(autoincrement())
   /// O provedor já aceitou a mensagem deste evento: uma nova tentativa não a manda de novo.
   sentAt        DateTime?    @map("sent_at") @db.Timestamptz(3)
+  /// O último dia em que ela contou no teto do negócio: insistir não conta de novo.
+  countedOn     DateTime?    @map("counted_on") @db.Date
   /// Da requisição que originou o evento: liga o log do worker ao dela.
   correlationId String?      @map("correlation_id")
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)

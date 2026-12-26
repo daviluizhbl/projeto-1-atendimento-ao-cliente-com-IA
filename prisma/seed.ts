@@ -100,7 +100,10 @@ const FIXED_HOLIDAYS = [
 export async function seedDemo(prisma: PrismaClient, now = new Date()): Promise<void> {
   // Por qualquer endereço que já tenha usado: ele pode ter sido trocado pelo painel.
   await prisma.tenant.deleteMany({ where: { slugs: { some: { slug: SLUG } } } });
-  await prisma.user.deleteMany({ where: { email: { in: Object.values(DEMO_LOGINS) } } });
+  const demoUsers = { email: { in: Object.values(DEMO_LOGINS) } };
+  // Alguém pode tê-los convidado para outro negócio, e um login com vínculo não se apaga.
+  await prisma.membership.deleteMany({ where: { user: demoUsers } });
+  await prisma.user.deleteMany({ where: demoUsers });
 
   const today = localDate(now, TIMEZONE);
   const holidays = upcomingHolidays(today);

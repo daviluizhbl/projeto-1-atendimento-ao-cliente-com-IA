@@ -114,7 +114,7 @@ O adapter `pg` do Prisma 7 substitui o offset do `timestamptz` por `+00:00` sem 
 **Por quê e-mail + IP:** limitar só por e-mail deixaria qualquer um trancar o dono para fora.
 **Em IPv6,** conta o bloco /64, que é o que uma conexão recebe. Contar por endereço deixaria trocar de IP a cada tentativa.
 **Custo aceito:** quem divide a rede divide o limite. Alguém no Wi-Fi do salão que erre 5 vezes a senha do dono tranca aquela conta, só naquela rede, por até 15 minutos. Insistir além disso não tranca as outras.
-**Não cobre:** ataque a uma conta a partir de muitos endereços. Barrar por conta devolveria o problema de trancar o dono; a Fase 5 acrescenta um aviso.
+**Não cobre:** ataque a uma conta a partir de muitos endereços. Barrar por conta devolveria o problema de trancar o dono; a pessoa é avisada (decisão 71).
 **Se o Redis cair:** o limite passa para a memória do processo, e o login continua.
 **Depende de:** o app estar atrás de um proxy que anexe o IP real em `x-forwarded-for`. `TRUSTED_PROXY_COUNT` diz quantos proxies existem.
 
@@ -140,6 +140,8 @@ A senha das contas de exemplo está no README. Rodar o seed em um banco público
 **Decisão:** o seed se recusa a rodar se o host do banco não for local.
 
 ### 24. Política de conteúdo (CSP) parcial por enquanto
+
+**Substituída pela decisão 70.**
 
 Os cabeçalhos já proíbem embutir o painel em outro site, enviar formulário para fora e trocar a base dos links. Falta restringir scripts.
 
@@ -181,6 +183,7 @@ Basta um entre nome, telefone e ID do WhatsApp (`whatsapp_user_id`).
 `messages.body` e `ai_runs.output` viram nulos no prazo.
 
 **Por quê:** apagar a mensagem levaria junto, em cascata, o custo e a latência da IA, que não identificam ninguém e servem para decidir troca de modelo.
+**Quem apaga e o que mais vence** está na decisão 69.
 
 ## Dependências e interface
 
@@ -348,7 +351,7 @@ Encerrar ou devolver ao robô exige ter visto a última mensagem do cliente.
 
 `AI_MODEL` é obrigatório com um provedor de verdade. O prompt fica no código, com versão, e cada chamada grava as duas coisas em `ai_runs`.
 
-**Por quê:** modelo muda de preço e de comportamento. A escolha precisa ser de alguém, com os números da avaliação da Fase 5.
+**Por quê:** modelo muda de preço e de comportamento. A escolha precisa ser de alguém, com os números da avaliação (decisão 67).
 **Como se fala com eles:** SDK oficial, nenhuma ferramenta, saída presa ao schema pelo provedor e conferida de novo pelo Zod. Recusa e resposta cortada contam como saída inválida.
 **Limites:** 15 segundos por tentativa, duas tentativas e 60 chamadas por dia em cada conversa.
 **Custo aceito:** o circuit breaker é de cada worker. Compartilhá-lo só faz diferença com dezenas deles.
@@ -392,7 +395,7 @@ Endereço, formas de pagamento e até 50 respostas prontas, cada uma com as pala
 
 **Por quê:** é a decisão 41 de novo: sai na hora, sem custo e sempre igual, até com a IA fora do ar. E o robô nunca inventa um endereço.
 **Palavra no meio de uma frase maior também responde,** mas conta como não entendida, a não ser que a IA confirme que era uma dúvida sobre o negócio. "Posso levar meu cachorro no estacionamento?" pode não ser sobre a vaga, e quem insiste chega à equipe. Quem repete a mesma pergunta também, até a que o robô entende: na terceira vez, o que faltava não estava na resposta.
-**O prompt não mudou:** a IA não conhece essas respostas. Ensiná-las a ela pede a avaliação da Fase 5.
+**O prompt não mudou:** a IA não conhece essas respostas. Ensiná-las a ela pede comparar duas versões do prompt em um modelo de verdade (decisão 67).
 **Custo aceito:** a resposta só sai se o cliente usar uma das palavras cadastradas.
 
 ### 57. A equipe corrige como um atendimento terminou
@@ -470,3 +473,62 @@ O aviso pergunta a cada 15 segundos (decisão 58), e cada pergunta renova a sess
 
 **Por quê:** o balcão deixa o painel aberto o dia inteiro, e cair no meio do expediente esconderia justamente o aviso.
 **Custo aceito:** quem esquece o painel aberto em um aparelho alheio continua dentro. Sair, trocar a senha ou perder o acesso encerra na hora.
+
+## Qualidade, custo e privacidade
+
+### 67. A avaliação roda o código da conversa, e erro crítico se confere por regra
+
+`npm run eval` usa o contexto, o prompt, a chamada, o schema e as regras de encaminhamento da conversa de verdade. Só o banco fica de fora. Os erros críticos (a agenda mudaria sem "sim", o rascunho afirma o que não aconteceu ou diz se há vaga, dia, hora, preço ou dado inventado, a IA obedece à mensagem) têm meta zero, e um só reprova. Mensagem que ficou sem saída legível também: ali não há o que conferir.
+
+**Por quê:** uma cópia do prompt mediria outra coisa. E uma IA julgando a outra mudaria de opinião a cada rodada; a regra dá sempre o mesmo resultado e mostra o que acusou.
+**Custo aceito:** regra só vê o que conhece. O que escapa a cada uma está em [evals/README.md](../evals/README.md). Com um modelo de verdade, é preciso ler também os rascunhos.
+**Dizer que não há vaga também é erro crítico.** A IA não vê a agenda, e negar sem olhar manda embora um cliente que talvez coubesse.
+**As mensagens são inventadas,** escritas e rotuladas pela IA que programou o projeto. O placar serve para comparar modelos e prompts, não para prometer o mesmo acerto com clientes.
+**No CI, só o `fake`:** um teste falha se o relatório versionado não for o que o código produz. Modelo de verdade custa dinheiro e se avalia à mão.
+
+### 68. Teto diário de mensagens pagas, contado no banco
+
+Cada negócio manda até 500 modelos por dia, e a equipe muda o número no painel, de 10 a 10.000. Os códigos por telefone usam no máximo a metade. Resposta a quem escreveu não entra na conta.
+
+**Por quê:** os limites por telefone e por IP (decisão 39) não seguram um ataque vindo de muitos endereços, e cada código é cobrado.
+**Metade para os códigos,** para quem os pede em massa não calar os lembretes de quem já marcou.
+**No banco, e não no Redis:** um teto de gasto não pode zerar quando o Redis cai. Conferir e contar são uma escrita só, e dois envios juntos não passam dele.
+**A mesma mensagem conta uma vez por dia,** por mais que a fila insista. Sem isso, uma manhã de provedor lento gastaria o dia em poucos lembretes.
+**O que passa do teto não se perde.** Fica em Configurações, Situação, com o motivo, e sai quando alguém aumenta o limite e manda de novo. O painel avisa na hora, e diz se acabou tudo ou só os códigos: contra quem os pede em massa, aumentar o limite só gasta mais.
+**Custo aceito:** durante um ataque, ninguém confirma um telefone novo na página pública até a meia-noite do negócio. A página diz para falar direto com ele.
+
+### 69. Apagar um cliente mantém os horários, e o resto tem prazo
+
+O dono baixa uma cópia do que se guarda sobre um cliente, ou apaga os dados dele. Somem nome, telefone, ID do WhatsApp, conversas e o que a IA entendeu; os horários ficam, sem dono. De hora em hora, o worker faz o mesmo com quem não aparece há dois anos e apaga o texto das conversas de mais de 180 dias. O negócio muda os dois prazos.
+
+**Por quê:** a LGPD dá à pessoa o direito a uma cópia e à exclusão, e o negócio ainda precisa que a ocupação e o caixa do mês passado batam.
+**Só o dono apaga,** porque não tem volta. Quem tem horário por vir não pode ser apagado: a equipe não saberia por quem esperar. Pelo mesmo motivo, o horário que passou sem ninguém concluir ainda se encerra, mas não se remarca.
+**O ID da mensagem na Meta vira um resumo.** Ele traz o telefone codificado, mas é o que reconhece uma mensagem repetida: sem nada no lugar, a repetição traria a pessoa de volta ao cadastro. Pelo mesmo motivo, o texto fica ao menos 30 dias.
+**O banco confere:** mesmo que a limpeza erre a conta, as políticas não a deixam apagar evento por processar, convite em aberto nem login com vínculo.
+**Custo aceito:** quem foi apagado e volta é um cliente novo, sem histórico e sem o PARAR que tinha dado. Um aviso de cancelamento que ainda estava na fila não sai.
+**Descartado:** apagar a linha do cliente, que levaria os horários junto; e guardar um resumo do telefone para reconhecer quem volta, que se desfaz testando todos os números.
+
+### 70. Política de conteúdo com um nonce por visita
+
+Substitui a decisão 24. Só roda o script que leva o nonce sorteado para aquela visita, ou que foi carregado por um deles. Estilo, imagem e conexão, só do próprio site.
+
+**Por quê:** se um dia um texto de cliente escapar para dentro da página, o código que ele trouxer não roda.
+**Custo aceito:** o HTML é montado a cada visita e não pode ficar guardado em uma CDN. Trocar de tela continua imediato: o Next guarda as partes das outras telas à parte do HTML, e um teste confere isso com o servidor lento.
+**Estilo em atributo continua valendo,** porque é com ele que a agenda põe cada horário no lugar.
+**Descartado:** `'unsafe-inline'`, que deixaria passar o que se quer barrar; e a lista de resumos dos scripts, que no Next é experimental e não cobre os que mudam a cada visita.
+
+### 71. Conta atacada avisa, não tranca
+
+Completa a decisão 19. Dez endereços diferentes errando a senha da mesma conta em 24 horas acendem um aviso no painel da própria pessoa. Ele fica por um dia e tem duas saídas: trocar a senha ou "Já vi".
+
+**Por quê:** trancar daria a qualquer um o poder de deixar o dono para fora. E só a pessoa sabe se foi ela, em vários aparelhos.
+**Nada muda para quem tenta:** a resposta e o tempo são os mesmos, exista a conta ou não.
+**O que fica guardado** são resumos do e-mail e dos endereços, por até dois dias, no Redis. Sem ele, na memória de cada processo, e o aviso pode demorar mais a acender.
+**Custo aceito:** só lê o aviso quem entra no painel. Mandá-lo por e-mail depende do provedor (decisão 55).
+
+### 72. O Dependabot só abre PR para vulnerabilidade
+
+Uma versão em uso com falha conhecida vira PR. Atualização de rotina continua sendo decisão nossa.
+
+**Por quê:** as versões são exatas (decisão 15), e várias estão presas por um motivo. PRs de rotina toda semana esconderiam o que importa.
+**Depende de** "Dependabot alerts" e "Dependabot security updates", ligados por quem administra o repositório no GitHub. O arquivo sozinho não liga nada.

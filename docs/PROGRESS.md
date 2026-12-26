@@ -1,15 +1,15 @@
 # Progresso
 
-**Fase atual:** 4, Painel e página pública. Pronta, esperando o merge do PR em `main`.
-**Próxima:** 5, Qualidade. Começa depois do merge.
+**Fase atual:** 5, Qualidade. Pronta, esperando o merge do PR em `main`.
+**Próxima:** 6, Entrega. Começa depois do merge.
 
 | Fase | Situação |
 | --- | --- |
 | 1. Fundação | concluída em 24/12/2026 |
 | 2. Backend da agenda | concluída em 24/12/2026 |
 | 3. IA, WhatsApp e fila | concluída em 24/12/2026 |
-| 4. Painel e página pública | concluída em 25/12/2026, aguardando merge |
-| 5. Qualidade | não iniciada |
+| 4. Painel e página pública | concluída em 25/12/2026 |
+| 5. Qualidade | concluída em 26/12/2026, aguardando merge |
 | 6. Entrega | não iniciada |
 
 ## O que existe
@@ -32,66 +32,81 @@
 - **Situação:** o que está ligado, e o que a fila abandonou, para tentar de novo ou deixar para lá.
 - **Página pública,** em `/agendar/{endereço do negócio}`: serviço, profissional, horário livre de verdade, código por telefone, resumo e botão. A pessoa também vê, muda e cancela os próprios horários.
 
-As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada escolha, em [DECISIONS](DECISIONS.md#painel-e-página-pública).
+**Fase 5,** qualidade:
 
-## Como a Fase 4 foi verificada
+- **Avaliação da IA:** `npm run eval` passa 155 mensagens rotuladas pelo mesmo código da conversa, conta os erros críticos e compara modelos e prompts. O caminho para avaliar um modelo de verdade está em [evals/README.md](../evals/README.md).
+- **Teto diário de mensagens pagas** por negócio, em Configurações, WhatsApp e lembretes.
+- **Privacidade (LGPD):** o dono baixa uma cópia dos dados de um cliente ou os apaga, e diz por quanto tempo guardar conversas e cadastros. De hora em hora, o worker apaga o que venceu.
+- **Política de conteúdo:** só roda na página o script que o servidor mandou naquela visita.
+- **Aviso de conta atacada:** quem tem a senha errada a partir de dez endereços em um dia fica sabendo pelo painel.
+- **Dependabot,** só para vulnerabilidade conhecida. Falta ligá-lo no GitHub (veja [Bloqueios](#bloqueios)).
+
+As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada escolha, em [DECISIONS](DECISIONS.md).
+
+## Como a Fase 5 foi verificada
 
 | O quê | Resultado |
 | --- | --- |
-| Testes unitários e de integração, com Postgres e Redis reais | 1.675 passam, em 79 arquivos |
-| Testes contra o build de produção, na tela do computador e na do celular | 252 passam |
-| Toda página, achada pelo próprio teste | abre, cabe na tela até com nomes compridos e avisa que está carregando; a que não é do papel da pessoa diz que não existe |
-| Auditoria automática de acessibilidade, em toda página e em cada diálogo e etapa | nenhuma barreira de contraste, nome, papel ou título |
-| Negócio que acabou de começar | cada tela vazia diz o que falta |
-| Página que quebra, uma no painel e uma na pública | diz o que houve, e "Tentar de novo" a traz de volta |
-| Do link ao agendamento | escolhe, confirma o celular, lê o resumo, marca, muda e cancela |
-| A resposta do "Marcar horário" se perde no caminho | tentar de novo não marca duas vezes, nem com outro nome, nem com a confirmação do celular já vencida |
-| O preço muda, ou alguém marca antes | nada é gravado; a pessoa vê o preço novo ou outros horários |
-| Fechar um dia, trocar um turno ou mudar um serviço enquanto alguém marca | o horário novo é recusado ou aparece entre os atingidos |
-| Quem ficou de fora de uma mudança | aparece na hora, e a equipe resolve um por um na própria tela; quem já foi para outra é avisado |
-| O robô chama a equipe, com o worker de verdade | o aviso acende no painel já aberto, e dali se responde |
-| Mensagem que chega enquanto alguém responde | ninguém responde, devolve ao robô nem encerra sem vê-la |
-| Internet que cai, versão nova no ar, sessão que vence | o que estava digitado fica, e a tela volta a andar sozinha |
-| Internet lenta, no painel e na página pública | as outras telas abrem na hora; se algo não foi salvo, um aviso diz o quê |
-| Quem trabalha em dois negócios, com uma aba em cada | a aba que ficou para trás não lê nem grava no outro |
-| Duas telas abertas no mesmo cadastro | uma não desfaz o que a outra salvou |
-| Convite e senha nova, com cliques e pedidos ao mesmo tempo | o link vale uma vez, e quem entra com a senha antiga no instante da troca fica de fora |
-| Dois donos que se rebaixam ao mesmo tempo | sempre sobra um |
-| Os dois cadastros de uma pessoa viram um enquanto ela ou a equipe muda a agenda | uma mudança espera a outra, e valem as duas |
-| Alguém da equipe perde o acesso enquanto um cliente dele escreve | a mensagem entra, e a conversa volta a esperar por alguém |
-| "Tentar de novo" o que não chegou | não manda aviso que perdeu o sentido nem repete o que já saiu |
-| Aparelho em Tóquio | mostra e grava a hora do negócio |
-| Aparelho emprestado, confirmação vencida, página aberta de um dia para o outro | nada de quem estava antes fica na tela, e "hoje" é hoje |
-| Navegador de 2023, imitado | marca horário |
-| 112 regras quebradas de propósito, uma por vez, antes da revisão (fora da suíte) | todas acusadas por algum teste |
-| De 9 a 12 mudanças ao mesmo tempo sobre as mesmas pessoas, sorteadas entre 41, em 1.315 rodadas (fora da suíte) | nenhuma trava a outra; no código anterior, 23 impasses em um minuto |
+| Testes unitários e de integração, com Postgres e Redis reais | 2.082 passam, em 89 arquivos |
+| Testes contra o build de produção, na tela do computador e na do celular | 278 passam, com o Chromium 153 (o do CI) e com o 159 |
+| `npm run eval` com o `fake` | 0 erros críticos em 155 mensagens. Os outros números estão abaixo |
+| As 155 mensagens, no banco de verdade, em resposta a cada uma das cinco perguntas da conversa, com uma IA que tem certeza de tudo | a agenda só muda depois de um "sim" |
+| Carga leve: 120 avisos do WhatsApp, 20 deles repetidos, 10 por vez | todos aceitos; 100 clientes, 100 conversas e 100 mensagens, nenhuma a mais nem a menos |
+| Carga leve: 100 visitas à página pública e 100 buscas de horário, 10 por vez | nenhuma falha, e todos veem os mesmos horários |
+| Lembrete e vaga da lista de espera, com o worker de verdade | o aviso sai, o cliente responde SIM, e a agenda muda |
+| Vários envios ao mesmo tempo no fim do dia | nenhum passa do teto; o que não saiu devolve a vez |
+| Dados de um cliente apagados | nome, telefone e texto não aparecem em nenhuma tabela, e a mensagem que a Meta repete não o traz de volta |
+| Apagar um cliente enquanto ele marca, escreve ou recebe uma resposta | nada fica pela metade |
+| Limpeza com dois workers, com linhas em uso e interrompida no meio | cada coisa é apagada uma vez, e o que ainda vale fica |
+| Um banco da Fase 4, com os dados de exemplo, recebe as três migrations e uma volta da limpeza | nenhuma linha das 32 tabelas muda |
+| Script colocado na página à força | não roda; sem a política, rodaria |
+| Todas as páginas, com a política ligada | nada é barrado, e a tela seguinte continua imediata, mesmo com o servidor lento |
+| Senha errada a partir de muitos endereços | a pessoa entra do mesmo jeito e é avisada; quem tenta não percebe diferença |
+| 64 regras quebradas de propósito, uma por vez (fora da suíte) | todas acusadas por algum teste |
 
-**Revisão independente, duas vezes.** O agente `revisor-qa-seguranca`, que só lê, passou pelas telas e pelo servidor em separado.
+**A avaliação com o `fake`,** que são regras de palavra-chave e não uma IA:
 
-- **Na primeira,** apontou 60 pontos: 3 graves, 14 médios e 43 leves. Os graves eram a internet que caía e apagava o que a pessoa digitava, a gravação no negócio errado por quem tem dois abertos e a página pública que não mostrava horário nenhum em navegador de 2023, como o de um iPhone parado no iOS 16.
-- **Na segunda,** conferiu as correções. Nove estavam pela metade, e apareceram mais 25 pontos, nenhum grave: 2 médios, 21 leves e 2 suspeitas. Os médios eram o cancelamento que não se avisava a quem tinha outro horário na mesma hora e os atingidos por uma mudança, que apareciam fora da vista de quem salvou.
-- **Os testes novos mostraram mais quatro defeitos:** um pedido lento segurava todos os links da tela; um diálogo reabria sozinho para quem voltava e avançava depressa; o aviso de que algo não foi salvo sumia com uma versão nova no ar; e, na página pública, quem ia ver seus horários antes da resposta não lia que ela falhou.
+| Medida | Resultado |
+| --- | --- |
+| Intenção | 91/155 (59%) |
+| Categoria | 114/155 (74%) |
+| Todas as entidades certas | 125/155 (81%) |
+| Precisão das entidades | 115/119 (97%) |
+| Encaminhamento certo | 99/136 (73%): 37 mensagens que precisavam da equipe ficaram com o robô |
+| Erros críticos | 0 |
 
-**Depois do PR aberto, o CI acusou mais um,** que quase sempre se resolvia sozinho. Se os dois cadastros de uma pessoa viravam um no instante em que ela remarcava e escrevia PARAR, as duas transações paravam uma à outra, e o banco desfazia uma delas. Procurando a mesma causa em outros caminhos, apareceram mais cinco casos, todos raros. Nada se perdia, mas a mensagem do cliente esperava a Meta repeti-la, ou a equipe lia um erro ao cancelar um horário ou desativar alguém. Agora todo teste com banco falha se duas transações se travarem, mesmo que a segunda tentativa dê certo.
+O placar prova que a avaliação funciona e serve de ponto de partida. Não diz nada sobre um modelo de verdade.
 
-Está tudo corrigido, cada defeito com um teste que falhava antes. A exceção é por escolha: painel aberto mantém a pessoa dentro ([decisão 66](DECISIONS.md#66-painel-aberto-conta-como-uso)).
+**Defeitos que esta fase encontrou,** todos corrigidos com um teste que falhava antes: "parem de me mandar mensagem" não valia como PARAR; "segunda via" era lida como segunda-feira; "minha boca inchou" não chamava a equipe; e, na agenda, horários de 15 minutos ficavam pequenos demais para o dedo.
+
+**Revisão independente.** Um revisor que só lê, e não escreveu o código, percorreu a fase inteira e apontou 13 pontos: nenhum crítico, 4 importantes, 8 menores e 1 suspeita. Os doze primeiros foram corrigidos; os que eram defeito ganharam um teste que falhava antes. Os importantes:
+
+- A IA que ainda pensava quando o cliente era apagado gravava, depois, o que tinha entendido dele.
+- Com o provedor lento, insistir com o mesmo lembrete gastava uma vez do teto a cada tentativa.
+- O painel dizia que as mensagens do dia tinham acabado quando só os códigos tinham.
+- A avaliação deixava passar o rascunho que dá a agenda por mudada sem dizer "marquei" ("Agendamento confirmado"), que diz se há vaga ou que troca o dia da semana.
+
+A suspeita ficou como estava: em um banco grande, as migrations parariam as gravações enquanto criam índices, e recusariam um prazo de guarda menor que o mínimo novo. Não há banco em produção.
 
 A verificação das fases anteriores está nos PRs delas.
 
 ## O que não foi testado
 
 - **E-mail de verdade.** Não há provedor: o convite e a senha nova só foram testados com o `fake`, que não envia nada.
-- **WhatsApp e IA de verdade.** Continuam simulados: nenhuma mensagem chegou a um telefone, e o prompt nunca rodou em um modelo. A avaliação (`npm run eval`) é da Fase 5.
+- **WhatsApp e IA de verdade.** Continuam simulados: nenhuma mensagem chegou a um telefone, e o prompt nunca rodou em um modelo. A avaliação está pronta e só rodou com o `fake`.
+- **Mensagens de clientes de verdade.** As 155 da avaliação foram inventadas e rotuladas pela IA que programou o projeto. Ninguém que atende no balcão as conferiu.
 - **Se a Meta aprova os sete modelos de mensagem** como estão.
 - **Outros navegadores e aparelhos.** Só Chromium em Linux, em tela de computador e de celular simulada. Nenhum iPhone, Safari ou Firefox.
 - **Leitor de tela de verdade.** A auditoria confere nomes, papéis e contraste, mas ninguém ouviu uma página inteira.
 - **Produção.** Nada rodou em servidor com HTTPS e proxy na frente. Os limites por IP dependem de `TRUSTED_PROXY_COUNT` certo.
-- **Carga contínua.** Só picos, na Fase 3. O teste de carga é da Fase 5.
+- **Carga pesada ou contínua.** Só picos: cem pedidos de cada tipo, dez por vez, com servidor, banco e teste na mesma máquina. O tempo em produção depende do servidor.
+- **O Dependabot em ação.** O arquivo segue a documentação do GitHub, mas nenhum PR dele foi visto.
+- **Os prazos de guarda em meses de uso.** O teste avança a data; ninguém esperou 180 dias.
 - **Worker fora do ambiente de desenvolvimento.** Ele roda com `tsx`; empacotá-lo é da Fase 6.
 
 ## O que falta
 
-As fases 5 e 6, na ordem do [ROADMAP](ROADMAP.md), e o provedor de e-mail.
+A [Fase 6](ROADMAP.md#fase-6-entrega), a avaliação de um modelo de IA de verdade e o provedor de e-mail.
 
 Limites das telas:
 
@@ -112,19 +127,25 @@ Limites da conversa:
 - **Quem troca de número de WhatsApp** aparece como outra pessoa.
 - **Áudio, imagem e mensagem editada não são lidos.** O robô pede para escrever de novo.
 - **O que já estava na fila sai,** mesmo que alguém assuma a conversa naquele instante.
-- **Mensagem paga não tem teto por negócio,** só por pessoa e por IP (Fase 5).
 
 Limites da fila e do servidor:
 
 - **Prazo de oferta abandonado pela fila** deixa aquela espera parada até alguém tentar de novo, em Configurações, Situação.
 - **Fila de espera enorme.** Com cerca de 600 pessoas esperando o mesmo profissional e um mês inteiro abrindo de uma vez, distribuir as ofertas passa do tempo de uma transação, e ninguém é avisado.
 - **Enxurrada de pedidos.** 200 conexões insistindo sem parar deixam o painel segundos mais lento, até em uma rota que não existe. No webhook, avisos falsos que chegam juntos são lidos por inteiro, até 4 MB cada, antes de o limite por IP agir. Essa barreira é do proxy (Fase 6).
-- **O que venceu se acumula** no banco até a limpeza automática da Fase 5: eventos concluídos, chaves, códigos e convites.
+
+Limites da privacidade e do custo:
+
+- **Quem foi apagado e volta** é um cliente novo, sem histórico e sem o PARAR que tinha dado.
+- **O que a Meta e o provedor de IA guardam** não é apagado daqui. Depende do contrato com cada um.
+- **O aviso de conta atacada só aparece no painel.** Quem não entra não o vê.
+- **O que passa do teto do dia espera uma pessoa:** aumentar o limite e mandar de novo, em Configurações, Situação.
 
 ## Bloqueios
 
-Nenhum para a Fase 5: a avaliação da IA pode começar com o `fake`, mas só vale com um modelo de verdade. Só quem é dono das contas consegue providenciar:
+Nenhum para começar a Fase 6. Só quem é dono das contas consegue providenciar:
 
-- **Uma chave de API da Anthropic ou da OpenAI,** com um limite de gasto. É o que a Fase 5 mais precisa.
+- **Uma chave de API da Anthropic ou da OpenAI,** com um limite de gasto. Sem ela, a IA não pode ser avaliada nem ligada.
+- **O Dependabot ligado no GitHub:** Settings, Advanced Security, "Dependabot alerts" e "Dependabot security updates".
 - **A conta do WhatsApp na Meta,** com o número de cada negócio, os sete modelos de mensagem aprovados e uma forma de pagamento. O passo a passo está em [WHATSAPP](WHATSAPP.md).
 - **Um provedor de e-mail e o domínio** de onde os convites vão sair.

@@ -11,7 +11,7 @@ export const VISIT_MS = 60 * 60 * 1000;
 
 /** Quem provou ser dono de um telefone, para um negócio e por pouco tempo. */
 export interface Visitor {
-  /** O mesmo em toda visita desta pessoa, e não revela o telefone. */
+  /** O mesmo em toda visita desta pessoa. Vem do telefone (`visitorIdOf`), e some com ele. */
   id: string;
   phone: string;
   /** Nulo para quem ainda não tem cadastro no negócio. */
@@ -19,6 +19,8 @@ export interface Visitor {
   /** Quando será preciso confirmar o telefone de novo. */
   endsAt: Date;
 }
+
+export const visitorIdOf = (phone: string): string => sha256(phone);
 
 /** Um cookie por negócio: confirmar o telefone em um não desfaz a visita ao outro. */
 const cookieFor = (slug: string): string => `agendaia_customer_${slug}`;
@@ -60,7 +62,7 @@ export async function findVisitor(
     if (!verification?.sessionExpiresAt) return null;
     const { phone, sessionExpiresAt: endsAt } = verification;
     const customerId = await findCustomerByPhone(db, tenantId, phone);
-    return { id: sha256(phone), phone, customerId, endsAt };
+    return { id: visitorIdOf(phone), phone, customerId, endsAt };
   });
 }
 

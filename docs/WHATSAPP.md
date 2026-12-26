@@ -4,7 +4,7 @@ O AgendaIA roda sem nada disto: o negócio de exemplo usa um canal simulado, e r
 
 > **Ainda não foi testado de verdade.** O código segue a documentação da Meta (Graph API `v27.0`) e foi conferido contra servidores de imitação. Nenhuma mensagem chegou a um telefone, e o prompt nunca rodou em um modelo real. Comece por um número de teste, com o seu próprio telefone do outro lado.
 >
-> **Ainda não é hora de atender clientes.** Faltam a avaliação da IA (Fase 5) e a instalação em produção (Fase 6).
+> **Ainda não é hora de atender clientes.** Faltam avaliar o modelo de IA que você escolher (seção 5) e a instalação em produção (Fase 6).
 
 ## O que só você consegue providenciar
 
@@ -109,7 +109,7 @@ Categoria **Autenticação**, com o botão de copiar código. O texto é da pró
 
 Reinicie o worker: só ele fala com a IA. Cada negócio ainda pode desligá-la no painel, em Configurações, Robô.
 
-**Antes de atender clientes com ela,** falta a avaliação com mensagens rotuladas, que é da Fase 5. Até lá, teste com conversas suas.
+**Antes de atender clientes com ela,** avalie o modelo: `npm run eval` passa por ele 155 mensagens rotuladas e conta os erros críticos, com meta zero. O passo a passo está em [evals/README.md](../evals/README.md). Nenhum modelo foi avaliado até aqui.
 
 ## 6. Conferir
 
@@ -135,6 +135,7 @@ No painel, Configurações, Situação mostra o que o sistema desistiu de enviar
 | Código | Quer dizer |
 | --- | --- |
 | `messaging_unavailable` | Falta o `WHATSAPP_ACCESS_TOKEN` no processo do worker |
+| `daily_message_limit` | As mensagens pagas do dia acabaram. Aumente o limite em Configurações, WhatsApp e lembretes, e mande de novo |
 | `meta_190` | O token venceu ou foi revogado |
 | `meta_130403` | O negócio bloqueou essa pessoa no WhatsApp. Desbloqueada, ela volta a receber |
 | `meta_131026` | O WhatsApp não entrega nesse número: não tem conta, não aceitou os termos novos ou usa uma versão antiga do aplicativo |
@@ -152,7 +153,9 @@ Conferido em 24/12/2026 na [página de preços da Meta](https://developers.faceb
 
 Um agendamento por conversa gasta de duas mensagens, quando a pessoa diz tudo de uma vez, a sete, passando por todas as perguntas. Depois vêm os lembretes.
 
-**Códigos por telefone:** são no máximo cinco por hora em cada telefone e vinte a cada quinze minutos em cada endereço de internet. Alguém insistindo de um endereço só gasta até uns 13 dólares por dia. Contra muitos endereços não há limite por negócio.
+**Códigos por telefone:** são no máximo cinco por hora em cada telefone e vinte a cada quinze minutos em cada endereço de internet. Contra quem ataca de muitos endereços, o que segura a conta é o teto diário.
+
+**Teto diário:** cada negócio manda até 500 modelos por dia, cerca de 3,40 dólares, e no máximo metade em códigos. O número se muda em Configurações, WhatsApp e lembretes, de 10 a 10.000. Resposta a quem escreveu não entra na conta.
 
 **IA:** só é chamada quando as palavras-chave não entendem a mensagem, no máximo 60 vezes por dia em cada conversa.
 

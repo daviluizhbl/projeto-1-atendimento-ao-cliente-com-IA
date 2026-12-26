@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import { formatDate } from "@/lib/format";
-import { addDaysToDate, instantAt } from "@/lib/time";
+import { addDaysToDate, instantAt, localDate } from "@/lib/time";
 import { expectNoBarriers } from "./barriers";
 import { bookFor, callTeam, createBookableBusiness, DAY, TIMEZONE, withDatabase } from "./fixtures";
 import { hold } from "./network";
@@ -253,6 +253,54 @@ test("regras, lembretes e robô continuam como foram salvos", async ({ page }) =
   await expect(page.getByLabel("Cancelamento")).not.toBeChecked();
   await expect(page.getByLabel("Agendamento")).toBeChecked();
   await expect(page.getByLabel("Segue sozinho a partir de (%)")).toHaveValue("90");
+});
+
+test("mensagens pagas: o limite do dia acaba, e o painel e a página pública dizem", async ({
+  page,
+}) => {
+  const business = await createBookableBusiness();
+  await open(page, business.owner, "/painel/configuracoes/mensagens");
+  await expect(page.getByText("Hoje: 0 de 500.")).toBeVisible();
+  const limit = page.getByLabel("Mensagens pagas por dia, no máximo");
+  await limit.fill("20");
+  await button(page, "Salvar limite").click();
+  await expect(notice(page, "Limite salvo.")).toBeVisible();
+  await expect(page.getByText("Hoje: 0 de 20.")).toBeVisible();
+
+  const { tenantId, slug } = business;
+  const day = new Date(localDate(new Date(), TIMEZONE));
+  const spend = (sent: number, codes: number) =>
+    withDatabase((prisma) =>
+      prisma.dailyMessages.upsert({
+        where: { tenantId_day: { tenantId, day } },
+        create: { tenantId, day, sent, codes },
+        update: { sent, codes },
+      }),
+    );
+  await spend(10, 10);
+  await page.reload();
+  await expect(page.getByText("Hoje: 10 de 20, sendo 10 códigos da página pública.")).toBeVisible();
+  await expect(page.getByText(/^Os códigos de hoje acabaram/)).toBeVisible();
+  await expect(page.getByText(/^Os lembretes e avisos continuam saindo/)).toBeVisible();
+  const alerts = page.getByRole("status").filter({ hasText: "acabaram" });
+  await expect(alerts).toContainText("Os códigos da página pública acabaram por hoje.");
+  await expectNoBarriers(page, "Códigos do dia esgotados");
+
+  await page.goto(`/agendar/${slug}/horarios`);
+  await page.getByLabel("Celular com DDD").fill("(11) 98765-4321");
+  await button(page, "Receber código").click();
+  await expect(page.getByRole("alert").filter({ hasText: "Por hoje" })).toHaveText(
+    "Por hoje não conseguimos mandar mais códigos. Tente amanhã ou fale direto com o negócio.",
+  );
+
+  await spend(20, 10);
+  await page.goto("/painel");
+  await expect(alerts).toContainText("As mensagens pagas de hoje acabaram.");
+  await alerts.getByRole("link", { name: "Ver o limite" }).click();
+  await expect(page.getByText(/^O limite de hoje acabou/)).toBeVisible();
+  await limit.fill("40");
+  await button(page, "Salvar limite").click();
+  await expect(alerts).toHaveCount(0);
 });
 
 test("resposta pronta: escreve, corrige e apaga", async ({ page }) => {

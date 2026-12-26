@@ -104,7 +104,10 @@ describe("comandos", () => {
   it.each<[Command, string[]]>([
     [
       "stop",
-      ["PARAR", "pare", "stop", "parar lembretes", "não quero mais receber mensagens", "Parar."],
+      [
+        ...["PARAR", "pare", "stop", "parar lembretes", "não quero mais receber mensagens"],
+        ...["Parar.", "PAREM DE ME MANDAR MENSAGEM", "não me mandem mais mensagens"],
+      ],
     ],
     ["resume", ["RECEBER", "voltar a receber lembretes"]],
     ["menu", ["menu", "Voltar", "deixa pra lá", "desisto"]],
@@ -173,8 +176,12 @@ it.each([
 it.each([
   ["é uma emergência", "suporte"],
   ["tenho alergia a esmalte", "suporte"],
+  ["minha boca inchou desde ontem", "suporte"],
+  ["a tinta queimou meu couro cabeludo", "suporte"],
   ["fui cobrada duas vezes", "financeiro"],
   ["quero meu reembolso", "financeiro"],
+  ["quero meu dinheiro de volta", "financeiro"],
+  ["me devolvam o meu dinheiro", "financeiro"],
   ["fiz o pix ontem e não apareceu, podem ver?", "financeiro"],
   ["Já paguei e ainda não consta aí", "financeiro"],
   ["meu cartão foi passado duas vezes", "financeiro"],

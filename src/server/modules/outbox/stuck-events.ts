@@ -97,7 +97,17 @@ interface StuckRow {
 type About = Pick<StuckEvent, "customer" | "conversationId" | "startsAt" | "change">;
 
 const UNKNOWN: About = { customer: null, conversationId: null, startsAt: null, change: null };
-const CUSTOMER = { select: { id: true, name: true } } as const;
+const CUSTOMER = { select: { id: true, name: true, anonymizedAt: true } } as const;
+
+/** Quem teve os dados apagados já não tem cadastro para abrir. */
+const stillKnown = ({
+  anonymizedAt,
+  ...customer
+}: {
+  id: string;
+  name: string | null;
+  anonymizedAt: Date | null;
+}): About["customer"] => (anonymizedAt ? null : customer);
 
 const isKnown = (type: string): type is EventType => type in EVENTS;
 
@@ -126,7 +136,7 @@ async function describe(
       select: { startsAt: true, entry: { select: { customer: CUSTOMER } } },
     });
     return offer
-      ? { ...UNKNOWN, customer: offer.entry.customer, startsAt: offer.startsAt }
+      ? { ...UNKNOWN, customer: stillKnown(offer.entry.customer), startsAt: offer.startsAt }
       : UNKNOWN;
   }
   if ("entryId" in ids) {
@@ -134,7 +144,7 @@ async function describe(
       where: { tenantId, id: ids.entryId },
       select: { customer: CUSTOMER },
     });
-    return entry ? { ...UNKNOWN, customer: entry.customer } : UNKNOWN;
+    return entry ? { ...UNKNOWN, customer: stillKnown(entry.customer) } : UNKNOWN;
   }
   if ("conversationId" in ids) return aboutConversation(db, tenantId, ids.conversationId);
   // Quando a entrega falha depois de aceita, o evento original tem o ID da mensagem.
@@ -153,7 +163,9 @@ async function aboutAppointment(db: TenantDb, tenantId: string, id: string): Pro
     where: { tenantId, id },
     select: { startsAt: true, customer: CUSTOMER },
   });
-  return appointment ? { ...UNKNOWN, ...appointment } : UNKNOWN;
+  if (!appointment) return UNKNOWN;
+  const { startsAt, customer } = appointment;
+  return { ...UNKNOWN, startsAt, customer: stillKnown(customer) };
 }
 
 async function aboutConversation(db: TenantDb, tenantId: string, id: string): Promise<About> {
@@ -161,5 +173,7 @@ async function aboutConversation(db: TenantDb, tenantId: string, id: string): Pr
     where: { tenantId, id },
     select: { customer: CUSTOMER },
   });
-  return conversation ? { ...UNKNOWN, ...conversation, conversationId: id } : UNKNOWN;
+  return conversation
+    ? { ...UNKNOWN, customer: stillKnown(conversation.customer), conversationId: id }
+    : UNKNOWN;
 }

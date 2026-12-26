@@ -3,6 +3,7 @@ import { isNotConnectionError, Queue, Worker } from "bullmq";
 import { createInterpreterFromEnv } from "@/server/modules/ai/interpreter";
 import { findDueEvents, type EventRef } from "@/server/modules/outbox/due-events";
 import { processEvent, type Processing } from "@/server/modules/outbox/process-event";
+import { cleanUp } from "@/server/modules/privacy/clean-up";
 import { getEnv } from "@/server/platform/config/env";
 import { getLogger } from "@/server/platform/logging/logger";
 import { createConsumerRedis, createRedis } from "@/server/platform/redis";
@@ -11,6 +12,8 @@ import { createHandlers } from "./handlers";
 const QUEUE = "outbox";
 /** Uma consulta barata por um índice só do que falta: um segundo a mais ninguém percebe. */
 const SWEEP_MS = 1_000;
+/** O que vence é contado em dias: uma hora a mais ninguém percebe. */
+const CLEAN_UP_MS = 60 * 60_000;
 const BATCH = 100;
 /** Quase todo o tempo é espera, da IA ou do WhatsApp: uma conversa lenta não segura as outras. */
 const CONCURRENCY = 10;
@@ -19,6 +22,7 @@ const LOCK_MS = 30_000;
 
 export interface WorkerOptions extends Partial<Processing> {
   sweepMs?: number;
+  cleanUpMs?: number;
   lockMs?: number;
 }
 
@@ -28,13 +32,13 @@ export interface RunningWorker {
 }
 
 /**
- * Leva os eventos do outbox até quem os processa.
+ * Leva os eventos do outbox até quem os processa e, de hora em hora, apaga o que venceu.
  *
  * O Postgres é a única fonte da verdade. A fila só distribui o trabalho entre os workers:
  * perdê-la inteira não perde evento, porque a varredura seguinte a preenche de novo.
  */
 export function startWorker(options: WorkerOptions = {}): RunningWorker {
-  const { sweepMs = SWEEP_MS, lockMs = LOCK_MS, ...overrides } = options;
+  const { sweepMs = SWEEP_MS, cleanUpMs = CLEAN_UP_MS, lockMs = LOCK_MS, ...overrides } = options;
   const env = getEnv();
   const { REDIS_URL } = env;
   const handlers = createHandlers(createInterpreterFromEnv(env));
@@ -61,7 +65,18 @@ export function startWorker(options: WorkerOptions = {}): RunningWorker {
   );
 
   const stopping = new AbortController();
-  const sweeping = sweep(queue, sweepMs, stopping.signal);
+  const { signal } = stopping;
+  // Banco ou Redis fora: os eventos continuam no outbox, e a próxima volta tenta de novo.
+  const sweeping = repeat(() => enqueueDueEvents(queue), {
+    everyMs: sweepMs,
+    signal,
+    problem: "varredura do outbox falhou",
+  });
+  const cleaning = repeat(() => cleanUp({ signal }), {
+    everyMs: cleanUpMs,
+    signal,
+    problem: "a limpeza do que venceu falhou",
+  });
   return {
     async stop() {
       stopping.abort();
@@ -71,18 +86,27 @@ export function startWorker(options: WorkerOptions = {}): RunningWorker {
       // Desconectar também liberta uma varredura que esteja esperando o Redis voltar.
       producer.disconnect();
       consumer.disconnect();
-      await sweeping;
+      await Promise.all([sweeping, cleaning]);
     },
   };
 }
 
-async function sweep(queue: Queue<EventRef>, everyMs: number, signal: AbortSignal): Promise<void> {
+interface Repetition {
+  everyMs: number;
+  signal: AbortSignal;
+  /** O que dizer no log se uma volta falhar. A próxima acontece do mesmo jeito. */
+  problem: string;
+}
+
+async function repeat(
+  work: () => Promise<void>,
+  { everyMs, signal, problem }: Repetition,
+): Promise<void> {
   while (!signal.aborted) {
     try {
-      await enqueueDueEvents(queue);
+      await work();
     } catch (error) {
-      // Banco ou Redis fora: os eventos continuam no outbox, e a próxima volta tenta de novo.
-      if (!signal.aborted) getLogger().error({ err: error }, "varredura do outbox falhou");
+      if (!signal.aborted) getLogger().error({ err: error }, problem);
     }
     await sleep(everyMs, undefined, { signal }).catch(() => undefined);
   }

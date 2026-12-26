@@ -189,7 +189,9 @@ function Bubble({ message, timezone }: { message: ChatMessage; timezone: string 
         )}
       >
         <p className="sr-only">{authorName(author)}:</p>
-        <p className="wrap-anywhere whitespace-pre-wrap">{text ?? <em>Mensagem sem texto</em>}</p>
+        <p className="wrap-anywhere whitespace-pre-wrap">
+          {text ?? <em>Texto apagado: passou do prazo</em>}
+        </p>
         <p className="mt-0.5 text-right text-sm text-muted-foreground tabular-nums">
           {isOurs && <span aria-hidden>{authorName(author)} · </span>}
           <time dateTime={createdAt.toISOString()}>{formatTime(createdAt, timezone)}</time>

@@ -251,6 +251,7 @@ export async function createBusinessWithEverything(): Promise<BusinessFixture> {
       latencyMs: 10,
     },
   });
+  await adminDb.dailyMessages.create({ data: { tenantId, day: new Date("2027-03-01") } });
   await adminDb.readyAnswer.create({
     data: { tenantId, title: "Estacionamento", keywords: ["estacionamento"], answer: "Temos." },
   });

@@ -52,6 +52,8 @@ export const policiesBody = z.strictObject({
   waitlistOfferMinutes: whole(5, DAY),
   quietFromMinute: minuteOfDay,
   quietUntilMinute: minuteOfDay,
+  /** Os mesmos limites do CHECK em tenant_settings. */
+  dailyMessageLimit: whole(10, 10_000),
 });
 export const policiesChanges = policiesBody.partial();
 
