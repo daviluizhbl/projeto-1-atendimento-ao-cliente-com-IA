@@ -82,12 +82,39 @@ jobs:
           curl -fsS https://agenda.teste/agendar/clinica-do-ci | grep -q "Clínica do CI"
       - name: Atualiza
         run: sh update.sh
-      - name: Restaura a cópia que a atualização fez
+      # Enquanto o site troca de versão, o proxy recebe 502. Uma gravação repetida valeria duas.
+      - name: O proxy insiste em quem lê, e não repete quem grava
         run: |
-          docker compose stop web worker
-          docker compose run --rm backup sh /backup.sh restaurar "$(ls -t backups | head -1)"
+          docker compose stop web
+          node -e 'require("node:http").createServer(({ method }, response) => {
+            console.log(method);
+            response.writeHead(502).end();
+          }).listen(3000, "127.0.0.1")' > ../pedidos.log &
+          site=$!
+          sleep 1
+          curl -s -o /dev/null https://agenda.teste/
+          curl -s -o /dev/null -X PUT https://agenda.teste/
+          kill $site
           docker compose up -d --wait
+          test "$(grep -c GET ../pedidos.log)" -gt 1
+          test "$(grep -c PUT ../pedidos.log)" -eq 1
+      - name: Com uma migration que falha, a versão antiga continua no ar
+        run: |
+          mkdir ../prisma/migrations/99990101000000_quebrada
+          echo 'SELECT 1 / 0;' > ../prisma/migrations/99990101000000_quebrada/migration.sql
+          if sh update.sh; then exit 1; fi
+          curl -fsS https://agenda.teste/health | grep '"status":"ok"'
+      # O pior caso do guia: o banco recusa migrations, e o que veio depois da cópia tem que sumir.
+      - name: Volta a versão e restaura a cópia que a atualização fez
+        run: |
+          docker compose run --rm admin npm run business:create -- depois-da-copia "Depois da cópia" dona@example.com
+          curl -fsS https://agenda.teste/agendar/depois-da-copia | grep -q "Depois da cópia"
+          rm -r ../prisma/migrations/99990101000000_quebrada
+          docker compose stop web worker
+          docker compose run --rm --no-deps backup sh /backup.sh restaurar "$(ls -t backups | head -1)"
+          docker compose up -d --build --wait
           curl -fsS https://agenda.teste/agendar/clinica-do-ci | grep -q "Clínica do CI"
+          if curl -s https://agenda.teste/agendar/depois-da-copia | grep "Depois da cópia"; then exit 1; fi
       - name: Mostra o que houve
         if: failure()
         run: docker compose ps -a && docker compose logs --tail 100
