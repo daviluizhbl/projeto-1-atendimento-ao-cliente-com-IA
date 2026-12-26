@@ -11,7 +11,7 @@ import type { resetBody } from "./input";
 import { dismissAttack, forgiveLoginAttempt } from "./login-throttle";
 import { hashPassword } from "./passwords";
 
-const VALID_MINUTES = 60;
+export const RESET_MINUTES = 60;
 
 /** Cada pedido é um e-mail na caixa de alguém que pode não ter pedido nada. */
 export const RESETS_PER_ACCOUNT = { name: "reset:account", points: 5, seconds: 60 * 60 };
@@ -32,6 +32,17 @@ export async function requestPasswordReset(email: string, ip: string): Promise<v
 }
 
 /** Um link por vez, que o banco cobra: pedir outro troca o que estava lá. */
+export const resetLinkTo = (token: string, now: Date) => ({
+  tokenHash: sha256(token),
+  createdAt: now,
+  expiresAt: addMinutes(now, RESET_MINUTES),
+  usedAt: null,
+});
+
+/** Depois do #: o navegador não manda esse trecho ao servidor, então ele não cai em log. */
+export const resetUrl = (appUrl: string, token: string): string =>
+  `${appUrl}/redefinir-senha#${token}`;
+
 export async function sendResetLink(email: string, now = new Date()): Promise<void> {
   const token = createToken();
   const isKnown = await withSystem(async (db) => {
@@ -40,12 +51,7 @@ export async function sendResetLink(email: string, now = new Date()): Promise<vo
       select: { id: true },
     });
     if (!user) return false;
-    const link = {
-      tokenHash: sha256(token),
-      createdAt: now,
-      expiresAt: addMinutes(now, VALID_MINUTES),
-      usedAt: null,
-    };
+    const link = resetLinkTo(token, now);
     await db.passwordReset.upsert({
       where: { userId: user.id },
       create: { userId: user.id, ...link },
@@ -55,8 +61,7 @@ export async function sendResetLink(email: string, now = new Date()): Promise<vo
     return true;
   });
   if (!isKnown) return;
-  // Depois do #: o navegador não manda esse trecho ao servidor, então ele não cai em log.
-  const url = `${getEnv().APP_URL}/redefinir-senha#${token}`;
+  const url = resetUrl(getEnv().APP_URL, token);
   await sendEmail({ to: email, content: { kind: "password_reset", url } });
 }
 

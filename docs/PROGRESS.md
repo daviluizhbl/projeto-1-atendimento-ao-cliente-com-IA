@@ -1,7 +1,7 @@
 # Progresso
 
-**Fase atual:** 5, Qualidade. Pronta, esperando o merge do PR em `main`.
-**Próxima:** 6, Entrega. Começa depois do merge.
+**Fase atual:** 6, Entrega. Pronta, esperando o merge do PR em `main`. É a última do MVP.
+**Depois dela:** o que falta para o primeiro cliente depende de contas, e está em [GO_LIVE](GO_LIVE.md).
 
 | Fase | Situação |
 | --- | --- |
@@ -9,8 +9,8 @@
 | 2. Backend da agenda | concluída em 24/12/2026 |
 | 3. IA, WhatsApp e fila | concluída em 24/12/2026 |
 | 4. Painel e página pública | concluída em 25/12/2026 |
-| 5. Qualidade | concluída em 26/12/2026, aguardando merge |
-| 6. Entrega | não iniciada |
+| 5. Qualidade | concluída em 26/12/2026 |
+| 6. Entrega | concluída em 26/12/2026, aguardando merge |
 
 ## O que existe
 
@@ -41,28 +41,47 @@
 - **Aviso de conta atacada:** quem tem a senha errada a partir de dez endereços em um dia fica sabendo pelo painel.
 - **Dependabot,** só para vulnerabilidade conhecida. Falta ligá-lo no GitHub (veja [Bloqueios](#bloqueios)).
 
+**Fase 6,** entrega:
+
+- **Produção em um servidor só,** em `deploy/`: proxy com HTTPS e limite de pedidos por endereço, site, worker, Postgres, Redis e cópias do banco a cada seis horas.
+- **Imagens de produção.** O site e o worker saem de uma só, sem a senha do dono do banco. As migrations saem de outra.
+- **Checagens de saúde** do site, do worker, do banco, do Redis e das cópias.
+- **`update.sh`** troca a versão sem derrubar o site: qualquer erro antes da troca para tudo, com a versão antiga no ar.
+- **`check.sh`** confere a instalação pelo lado de fora, em qualquer hospedagem.
+- **Comandos que faltavam para operar:** criar o primeiro negócio com o link do dono, gerar um link de senha nova e devolver à fila tudo o que ela abandonou.
+- **Guias:** [instalar e atualizar](DEPLOY.md), [o que fazer quando algo para](RUNBOOK.md) e [o que falta antes do primeiro cliente](GO_LIVE.md). Testes cobram que toda variável esteja explicada e que as consultas do guia de incidentes funcionem.
+- **Recusa do que é de mentira:** em produção, o sistema não sobe com IA ou e-mail simulados nem sem `https`.
+
 As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada escolha, em [DECISIONS](DECISIONS.md).
 
-## Como a Fase 5 foi verificada
+## Como a Fase 6 foi verificada
 
 | O quê | Resultado |
 | --- | --- |
-| Testes unitários e de integração, com Postgres e Redis reais | 2.082 passam, em 89 arquivos |
-| Testes contra o build de produção, na tela do computador e na do celular | 278 passam, com o Chromium 153 (o do CI) e com o 159 |
+| Testes unitários e de integração, com Postgres e Redis reais | 2.119 de 2.119 passam |
+| Testes contra o build de produção, na tela do computador e na do celular. A conversa usa o worker empacotado | 278 de 278 passam |
 | `npm run eval` com o `fake` | 0 erros críticos em 155 mensagens. Os outros números estão abaixo |
-| As 155 mensagens, no banco de verdade, em resposta a cada uma das cinco perguntas da conversa, com uma IA que tem certeza de tudo | a agenda só muda depois de um "sim" |
-| Carga leve: 120 avisos do WhatsApp, 20 deles repetidos, 10 por vez | todos aceitos; 100 clientes, 100 conversas e 100 mensagens, nenhuma a mais nem a menos |
-| Carga leve: 100 visitas à página pública e 100 buscas de horário, 10 por vez | nenhuma falha, e todos veem os mesmos horários |
-| Lembrete e vaga da lista de espera, com o worker de verdade | o aviso sai, o cliente responde SIM, e a agenda muda |
-| Vários envios ao mesmo tempo no fim do dia | nenhum passa do teto; o que não saiu devolve a vez |
-| Dados de um cliente apagados | nome, telefone e texto não aparecem em nenhuma tabela, e a mensagem que a Meta repete não o traz de volta |
-| Apagar um cliente enquanto ele marca, escreve ou recebe uma resposta | nada fica pela metade |
-| Limpeza com dois workers, com linhas em uso e interrompida no meio | cada coisa é apagada uma vez, e o que ainda vale fica |
-| Um banco da Fase 4, com os dados de exemplo, recebe as três migrations e uma volta da limpeza | nenhuma linha das 32 tabelas muda |
-| Script colocado na página à força | não roda; sem a política, rodaria |
-| Todas as páginas, com a política ligada | nada é barrado, e a tela seguinte continua imediata, mesmo com o servidor lento |
-| Senha errada a partir de muitos endereços | a pessoa entra do mesmo jeito e é avisada; quem tenta não percebe diferença |
-| 64 regras quebradas de propósito, uma por vez (fora da suíte) | todas acusadas por algum teste |
+
+**A pilha de produção,** em uma máquina de testes, com domínio inventado e certificado de uma autoridade de mentira:
+
+| O quê | Resultado |
+| --- | --- |
+| Instalação do zero, em um comando | todos os serviços de pé e a primeira cópia do banco feita |
+| O primeiro negócio: comando, link do dono, cadastros pela tela e uma conversa que termina em "sim" | horário marcado |
+| `check.sh` na pilha do guia e em uma hospedagem mal configurada de propósito | 7 de 7 certos na primeira; as 4 falhas acusadas na segunda |
+| 200 conexões insistindo sem parar | quem usa o site espera 25 ms em vez de 17. Sem o proxy, espera 1 segundo |
+| 200 avisos falsos do WhatsApp, de 4 MB, ao mesmo tempo | a visita mais lenta leva 0,3 segundo. Sem o proxy, 1,1 |
+| Versão nova com alguém navegando sem parar | nenhuma visita falha, e a mais demorada espera menos de 2 segundos. Se mudam também as regras do proxy, ele reinicia e recusa visitas por menos de 1 segundo |
+| Atualização com variável errada, e com migration que falha | o `update.sh` para e diz o motivo. Nenhuma das 300 visitas feitas enquanto isso falhou |
+| Depois da migration que falhou, os dois caminhos do guia: avisar o banco e voltar de versão, ou restaurar a cópia | os dois funcionam, e nada da migration fica no banco |
+| Atualização mensal do proxy, do Postgres e do Redis | o site some por dez segundos, e nada se perde |
+| Banco, Redis e worker derrubados, um por vez | nada se perde, e tudo volta sozinho |
+| Máquina reiniciada | tudo no ar de novo em menos de um minuto |
+| Cópia restaurada no mesmo servidor e em outro, com outras senhas | dados, estrutura e permissões iguais, e o dono entra no painel |
+| Cópia cortada, ou alguém ainda ligado ao banco | a restauração recusa, e nada muda |
+| Link de senha nova, com um intruso dentro do painel | ele sai na hora, e a senha antiga não entra mais |
+| Senhas do banco trocadas, como manda o guia | o site e as cópias continuam |
+| `TRUSTED_PROXY_COUNT` baixo demais, com dois proxies | a conferência do celular, em GO_LIVE, acusa |
 
 **A avaliação com o `fake`,** que são regras de palavra-chave e não uma IA:
 
@@ -77,16 +96,22 @@ As telas estão em [ARCHITECTURE](ARCHITECTURE.md#telas); o porquê de cada esco
 
 O placar prova que a avaliação funciona e serve de ponto de partida. Não diz nada sobre um modelo de verdade.
 
-**Defeitos que esta fase encontrou,** todos corrigidos com um teste que falhava antes: "parem de me mandar mensagem" não valia como PARAR; "segunda via" era lida como segunda-feira; "minha boca inchou" não chamava a equipe; e, na agenda, horários de 15 minutos ficavam pequenos demais para o dedo.
+**Defeitos que o ensaio encontrou,** todos corrigidos e com teste:
 
-**Revisão independente.** Um revisor que só lê, e não escreveu o código, percorreu a fase inteira e apontou 13 pontos: nenhum crítico, 4 importantes, 8 menores e 1 suspeita. Os doze primeiros foram corrigidos; os que eram defeito ganharam um teste que falhava antes. Os importantes:
+- Atualizar com `docker compose up` derrubava o site antes de saber se as migrations passavam. Daí o `update.sh`.
+- Uma migration que falhava no meio deixava parte dela no banco. As novas nascem dentro de uma transação.
+- O proxy repetia gravações enquanto o site trocava de versão: uma delas chegou dez vezes. Agora só repete leitura.
+- Depois de uma queda do WhatsApp, devolver tudo à fila pedia os IDs, um por um. Agora há `outbox:dead -- --all`.
 
-- A IA que ainda pensava quando o cliente era apagado gravava, depois, o que tinha entendido dele.
-- Com o provedor lento, insistir com o mesmo lembrete gastava uma vez do teto a cada tentativa.
-- O painel dizia que as mensagens do dia tinham acabado quando só os códigos tinham.
-- A avaliação deixava passar o rascunho que dá a agenda por mudada sem dizer "marquei" ("Agendamento confirmado"), que diz se há vaga ou que troca o dia da semana.
+**Revisão independente.** Um agente só de leitura apontou 15 problemas, e todos foram corrigidos. Os mais sérios:
 
-A suspeita ficou como estava: em um banco grande, as migrations parariam as gravações enquanto criam índices, e recusariam um prazo de guarda menor que o mínimo novo. Não há banco em produção.
+- Depois de uma migration que falha, o comando de restaurar que estava no guia não rodava.
+- Uma restauração interrompida deixava o site com o banco vazio. Agora a cópia entra em um banco à parte, e a troca só acontece no fim.
+- Se a cópia do banco falhasse, a seguinte só vinha seis horas depois. Agora vem em cinco minutos.
+- Dono que perdesse a senha ficava de fora, e quem a roubasse, dentro. Daí o `password:link`.
+- Na primeira hora com o WhatsApp recusando, os comandos do guia diziam que estava tudo bem.
+- O proxy, o Postgres e o Redis nunca recebiam correção de segurança.
+- Um `https://` a mais no domínio passava na conferência e tirava o site do ar.
 
 A verificação das fases anteriores está nos PRs delas.
 
@@ -98,15 +123,16 @@ A verificação das fases anteriores está nos PRs delas.
 - **Se a Meta aprova os sete modelos de mensagem** como estão.
 - **Outros navegadores e aparelhos.** Só Chromium em Linux, em tela de computador e de celular simulada. Nenhum iPhone, Safari ou Firefox.
 - **Leitor de tela de verdade.** A auditoria confere nomes, papéis e contraste, mas ninguém ouviu uma página inteira.
-- **Produção.** Nada rodou em servidor com HTTPS e proxy na frente. Os limites por IP dependem de `TRUSTED_PROXY_COUNT` certo.
-- **Carga pesada ou contínua.** Só picos: cem pedidos de cada tipo, dez por vez, com servidor, banco e teste na mesma máquina. O tempo em produção depende do servidor.
+- **Um servidor de verdade.** A pilha nunca esteve na internet, e a Let's Encrypt nunca emitiu um certificado para ela.
+- **Visitante em IPv6.** O limite por endereço está configurado para ele, mas ninguém chegou por lá.
+- **CDN na frente, hospedagem gerenciada e Postgres com pool de conexões.** O guia diz o que muda, sem ter sido seguido.
+- **Carga pesada ou contínua.** Só picos de segundos, com servidor, banco e teste na mesma máquina. O tempo em produção depende do servidor.
 - **O Dependabot em ação.** O arquivo segue a documentação do GitHub, mas nenhum PR dele foi visto.
-- **Os prazos de guarda em meses de uso.** O teste avança a data; ninguém esperou 180 dias.
-- **Worker fora do ambiente de desenvolvimento.** Ele roda com `tsx`; empacotá-lo é da Fase 6.
+- **Os prazos de guarda em meses de uso.** O teste avança a data; ninguém esperou 180 dias. O mesmo vale para a renovação do certificado.
 
 ## O que falta
 
-A [Fase 6](ROADMAP.md#fase-6-entrega), a avaliação de um modelo de IA de verdade e o provedor de e-mail.
+A lista completa, na ordem, está em [GO_LIVE](GO_LIVE.md). De código, só uma coisa: a ligação com o provedor de e-mail que você escolher. Sem ela, em produção ninguém é convidado, e quem esquece a senha depende de um comando de quem cuida do servidor.
 
 Limites das telas:
 
@@ -132,7 +158,10 @@ Limites da fila e do servidor:
 
 - **Prazo de oferta abandonado pela fila** deixa aquela espera parada até alguém tentar de novo, em Configurações, Situação.
 - **Fila de espera enorme.** Com cerca de 600 pessoas esperando o mesmo profissional e um mês inteiro abrindo de uma vez, distribuir as ofertas passa do tempo de uma transação, e ninguém é avisado.
-- **Enxurrada de pedidos.** 200 conexões insistindo sem parar deixam o painel segundos mais lento, até em uma rota que não existe. No webhook, avisos falsos que chegam juntos são lidos por inteiro, até 4 MB cada, antes de o limite por IP agir. Essa barreira é do proxy (Fase 6).
+- **Enxurrada de pedidos.** Quem segura é o proxy de `deploy/`. Em outra hospedagem, sem limite por endereço na frente, 200 conexões insistindo sem parar deixam todas as telas lentas.
+- **Ataque de muitos endereços ao mesmo tempo.** O limite é por endereço. Contra isso, só um serviço de proteção na frente.
+- **Um servidor só.** Se ele cair, todos os negócios param até voltar. Se ele se perder, some junto o que foi marcado depois da última cópia levada para fora: até sete horas, se elas saem de hora em hora.
+- **Troca de versão.** Quem salvava algo naquele segundo vê um erro e precisa tentar de novo.
 
 Limites da privacidade e do custo:
 
@@ -143,9 +172,11 @@ Limites da privacidade e do custo:
 
 ## Bloqueios
 
-Nenhum para começar a Fase 6. Só quem é dono das contas consegue providenciar:
+Nenhum para o código. Só quem é dono das contas consegue providenciar, e o que cada uma impede está em [GO_LIVE](GO_LIVE.md#1-o-que-só-você-consegue-providenciar):
 
+- **Um servidor e um domínio.**
+- **A conta do WhatsApp na Meta,** com o número de cada negócio, os sete modelos de mensagem aprovados e uma forma de pagamento.
+- **Um provedor de e-mail.**
 - **Uma chave de API da Anthropic ou da OpenAI,** com um limite de gasto. Sem ela, a IA não pode ser avaliada nem ligada.
+- **Política de privacidade, termos de uso e contratos.**
 - **O Dependabot ligado no GitHub:** Settings, Advanced Security, "Dependabot alerts" e "Dependabot security updates".
-- **A conta do WhatsApp na Meta,** com o número de cada negócio, os sete modelos de mensagem aprovados e uma forma de pagamento. O passo a passo está em [WHATSAPP](WHATSAPP.md).
-- **Um provedor de e-mail e o domínio** de onde os convites vão sair.

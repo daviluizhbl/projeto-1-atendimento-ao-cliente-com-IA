@@ -17,6 +17,8 @@ const APP_VERSION = (process.env.APP_VERSION ??= randomUUID());
 
 const nextConfig: NextConfig = {
   env: { APP_VERSION },
+  // Uma pasta com o servidor e só o que ele usa. scripts/package-build.ts põe o worker ao lado.
+  output: "standalone",
   cacheComponents: true,
   partialPrefetching: true,
   typedRoutes: true,

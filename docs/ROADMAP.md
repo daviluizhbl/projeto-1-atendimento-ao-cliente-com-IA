@@ -54,15 +54,15 @@ Falta um provedor de e-mail de verdade, para o convite e a senha nova chegarem a
 
 ## Fase 6: Entrega
 
-Dockerfile de produção, guia de deploy, runbook de incidentes (IA caiu, fila travada, WhatsApp fora) e checklist de go-live.
+Dockerfile de produção, [guia de deploy](DEPLOY.md), [runbook de incidentes](RUNBOOK.md) (IA caiu, fila travada, WhatsApp fora, dois clientes no mesmo horário) e [checklist de go-live](GO_LIVE.md).
 
-O checklist inclui conferir `TRUSTED_PROXY_COUNT` contra o proxy real. Errado, ele falha calado: para menos, um visitante tranca o login de todos; para mais, qualquer um forja o próprio endereço.
+- **O checklist confere `TRUSTED_PROXY_COUNT` contra o proxy real.** Errado, ele falha calado: para menos, um visitante tranca o login de todos; para mais, qualquer um forja o próprio endereço.
+- **O proxy limita pedidos por endereço.** Os limites do app protegem senha, telefone e custo, não a máquina.
+- **O worker entra no build.** Até a Fase 5 ele rodava com `tsx`, que é dependência de desenvolvimento.
+- **O Redis de produção usa `maxmemory-policy noeviction`,** exigência do BullMQ.
+- **O relógio do servidor fica sincronizado (NTP):** é ele que diz se um "sim" veio depois do resumo.
 
-O proxy também precisa limitar pedidos por endereço. Os limites do app protegem senha, telefone e custo, não a máquina: em uma medição, 200 conexões insistindo sem parar, mesmo em uma rota que não existe, deixaram o painel até 6 segundos mais lento.
-
-Entram nele também o provedor de e-mail, os passos de [WHATSAPP](WHATSAPP.md) e o relógio do servidor sincronizado (NTP): é ele que diz se um "sim" veio depois do resumo.
-
-O worker sobe junto: hoje ele roda com `tsx`, que é dependência de desenvolvimento, e precisa entrar no build. O Redis de produção precisa de `maxmemory-policy noeviction`, exigência do BullMQ.
+Faltam as contas, o provedor de e-mail e o servidor de verdade: veja [GO_LIVE](GO_LIVE.md).
 
 ## O MVP está pronto quando
 

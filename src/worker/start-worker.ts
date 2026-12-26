@@ -24,6 +24,8 @@ export interface WorkerOptions extends Partial<Processing> {
   sweepMs?: number;
   cleanUpMs?: number;
   lockMs?: number;
+  /** Depois de cada varredura que deu certo. */
+  onSweep?: () => void;
 }
 
 export interface RunningWorker {
@@ -38,7 +40,13 @@ export interface RunningWorker {
  * perdê-la inteira não perde evento, porque a varredura seguinte a preenche de novo.
  */
 export function startWorker(options: WorkerOptions = {}): RunningWorker {
-  const { sweepMs = SWEEP_MS, cleanUpMs = CLEAN_UP_MS, lockMs = LOCK_MS, ...overrides } = options;
+  const {
+    sweepMs = SWEEP_MS,
+    cleanUpMs = CLEAN_UP_MS,
+    lockMs = LOCK_MS,
+    onSweep,
+    ...overrides
+  } = options;
   const env = getEnv();
   const { REDIS_URL } = env;
   const handlers = createHandlers(createInterpreterFromEnv(env));
@@ -67,7 +75,11 @@ export function startWorker(options: WorkerOptions = {}): RunningWorker {
   const stopping = new AbortController();
   const { signal } = stopping;
   // Banco ou Redis fora: os eventos continuam no outbox, e a próxima volta tenta de novo.
-  const sweeping = repeat(() => enqueueDueEvents(queue), {
+  const sweep = async () => {
+    await enqueueDueEvents(queue);
+    onSweep?.();
+  };
+  const sweeping = repeat(sweep, {
     everyMs: sweepMs,
     signal,
     problem: "varredura do outbox falhou",
