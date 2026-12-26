@@ -38,6 +38,7 @@ SaaS multi-tenant de agendamento com IA para negócios com hora marcada (barbear
 | `npm run db:seed` | Recria o negócio de exemplo |
 | `npm run build` e `npm start` | Monta o site e o worker em `.next/standalone`, como em produção, e roda o site |
 | `npm run business:create -- <slug> "<nome>" <e-mail do dono>` | Cria um negócio e o link com que o dono entra |
+| `npm run password:link -- <e-mail da conta>` | Mostra o link de senha nova de quem a perdeu ou teve vazada |
 | `npm run channel:register -- <slug> <id do número> <telefone>` | Liga um número de WhatsApp a um negócio |
 | `npm run outbox:dead` | Lista o que a fila abandonou; com IDs ou `--all`, devolve à fila |
 

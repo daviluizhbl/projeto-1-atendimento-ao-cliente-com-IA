@@ -1,12 +1,22 @@
 import { randomInt } from "node:crypto";
 import { describe, expect, it } from "vitest";
+import { GET as me } from "@/app/api/auth/me/route";
 import { acceptInvite, previewInvite } from "@/server/modules/auth/invites";
+import { resetPassword } from "@/server/modules/auth/password-reset";
 import { DeliveryError } from "@/server/modules/messaging/provider";
 import { createBusiness } from "../../scripts/create-business";
 import { listDeadEvents, retryDeadEvents } from "../../scripts/dead-events";
+import { createPasswordLink } from "../../scripts/password-link";
 import { registerChannel } from "../../scripts/register-channel";
 import { startChat } from "../support/conversation";
-import { adminDb, createMember, createOpenBusiness, uniquePhone } from "../support/fixtures";
+import {
+  adminDb,
+  createMember,
+  createOpenBusiness,
+  PASSWORD,
+  uniquePhone,
+} from "../support/fixtures";
+import { attemptLogin, call, sessionCookieFor } from "../support/http";
 import { untilBlocking } from "../support/locks";
 import { deliver } from "../support/webhook";
 import { inboundWebhook } from "../support/whatsapp";
@@ -98,6 +108,36 @@ describe("criar um negócio", () => {
     const business = { ...newBusiness(), ...wrong };
     await expect(createBusiness(adminDb, business)).rejects.toThrow(message);
     expect(await adminDb.tenant.count({ where: { slug: business.slug } })).toBe(0);
+  });
+});
+
+describe("link de senha nova", () => {
+  const password = "outra-senha-bem-longa";
+  const ip = () => `198.51.100.${randomInt(1, 255)}`;
+
+  it("devolve a conta ao dono: a senha antiga não vale mais, e quem estava dentro sai", async () => {
+    const { tenantId } = await createOpenBusiness();
+    const { user } = await createMember(tenantId, { role: "owner" });
+    const cookie = await sessionCookieFor(user.email);
+    const replaced = await createPasswordLink(adminDb, user.email);
+    const token = await createPasswordLink(adminDb, ` ${user.email.toUpperCase()} `);
+
+    await expect(resetPassword({ token: replaced, password }, ip())).rejects.toMatchObject({
+      code: "invalid_reset",
+    });
+    // Até alguém usar o link, nada muda.
+    expect((await call(me, "GET", { cookie })).status).toBe(200);
+    await resetPassword({ token, password }, ip());
+    expect((await call(me, "GET", { cookie })).status).toBe(401);
+    expect((await attemptLogin(user.email, PASSWORD)).status).toBe(401);
+    expect((await attemptLogin(user.email, password)).status).toBe(204);
+  });
+
+  it("diz quando não há conta com aquele e-mail", async () => {
+    await expect(createPasswordLink(adminDb, "ninguem@exemplo.test")).rejects.toThrow(
+      "Não há conta",
+    );
+    await expect(createPasswordLink(adminDb, "sem-arroba")).rejects.toThrow("e-mail");
   });
 });
 

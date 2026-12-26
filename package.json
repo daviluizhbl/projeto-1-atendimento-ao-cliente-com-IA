@@ -28,6 +28,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:generate": "prisma generate",
     "business:create": "tsx scripts/create-business.ts",
+    "password:link": "tsx scripts/password-link.ts",
     "channel:register": "tsx scripts/register-channel.ts",
     "outbox:dead": "tsx scripts/dead-events.ts",
     "postinstall": "prisma generate"
