@@ -46,3 +46,48 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  # Os mesmos passos de docs/DEPLOY.md e docs/RUNBOOK.md, numa máquina limpa: instala do zero, cria o
+  # primeiro negócio, atualiza e restaura uma cópia do banco.
+  producao:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Pelo endereço da máquina na rede, como quem vem de fora. Sem domínio de verdade não há
+      # certificado, e a Let's Encrypt nem é chamada: o curl aceita o que o proxy inventa.
+      - name: Domínio de mentira
+        run: |
+          echo "$(hostname -I | cut -d' ' -f1) agenda.teste" | sudo tee -a /etc/hosts
+          echo insecure > ~/.curlrc
+      - name: Instala
+        run: |
+          cat > .env <<EOF
+          DOMAIN=agenda.teste
+          DB_OWNER_PASSWORD=$(openssl rand -hex 32)
+          DB_APP_PASSWORD=$(openssl rand -hex 32)
+          ACME_CA_SERVER=https://127.0.0.1:14000/dir
+          EOF
+          docker compose up -d --build --wait
+      - name: Confere de fora
+        run: sh check.sh agenda.teste
+      - name: Cria o primeiro negócio
+        run: |
+          docker compose run --rm admin npm run business:create -- clinica-do-ci "Clínica do CI" dona@example.com
+          curl -fsS https://agenda.teste/agendar/clinica-do-ci | grep -q "Clínica do CI"
+      - name: Atualiza
+        run: sh update.sh
+      - name: Restaura a cópia que a atualização fez
+        run: |
+          docker compose stop web worker
+          docker compose run --rm backup sh /backup.sh restaurar "$(ls -t backups | head -1)"
+          docker compose up -d --wait
+          curl -fsS https://agenda.teste/agendar/clinica-do-ci | grep -q "Clínica do CI"
+      - name: Mostra o que houve
+        if: failure()
+        run: docker compose ps -a && docker compose logs --tail 100
