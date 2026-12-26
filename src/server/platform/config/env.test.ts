@@ -81,6 +81,16 @@ describe("parseEnv", () => {
     else expect(attempt).toThrow(/APP_URL: em produção precisa ser https/);
   });
 
+  // A barra e a maiúscula fariam o site recusar toda gravação: a origem que o navegador manda é outra.
+  it.each([
+    "https://https://app.exemplo.com",
+    "https://app.exemplo.com/",
+    "https://app.exemplo.com/painel",
+    "https://App.exemplo.com",
+  ])("APP_URL %s é recusada: não é só o endereço", (APP_URL) => {
+    expect(() => parseEnv({ ...valid, APP_URL })).toThrow(/APP_URL: só o endereço/);
+  });
+
   it.each(["EMAIL_PROVIDER", "AI_PROVIDER"])(
     "%s=fake não atende clientes de verdade, só localhost",
     (name) => {

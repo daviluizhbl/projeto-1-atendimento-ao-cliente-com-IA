@@ -18,10 +18,17 @@ const price = blankable(
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-    APP_URL: z.url({
-      protocol: /^https?$/,
-      error: "informe o endereço público, ex.: https://app.exemplo.com",
-    }),
+    APP_URL: z
+      .url({
+        protocol: /^https?$/,
+        error: "informe o endereço público, ex.: https://app.exemplo.com",
+      })
+      // O site compara este texto com a origem que o navegador manda. Pega também o DOMAIN que
+      // veio com https:// na frente: "https://https://app..." é um endereço válido, de outro site.
+      .refine((url) => URL.parse(url)?.origin === url, {
+        error:
+          "só o endereço, em minúsculas e sem barra no fim. Em deploy/.env, DOMAIN vai sem https://",
+      }),
     LOG_LEVEL: z
       .enum(["trace", "debug", "info", "warn", "error"], {
         error: "use trace, debug, info, warn ou error",
