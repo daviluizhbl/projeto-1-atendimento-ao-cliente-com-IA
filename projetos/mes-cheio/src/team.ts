@@ -19,6 +19,7 @@ import { isActive, type Agenda, type Booked } from "./agenda.ts";
 import { isSame } from "./beliefs.ts";
 import type { Wish } from "./brain.ts";
 import type { Desk } from "./desk.ts";
+import type { Network } from "./network.ts";
 import { addDays, clockOf, instantOf, localOf, shortDate } from "./local.ts";
 import type { People } from "./people.ts";
 import { FROM_TEAM, type Person } from "./person.ts";
@@ -35,6 +36,7 @@ interface Setup {
   agenda: Agenda;
   people: People;
   desk: Desk;
+  network: Network;
   timeline: Timeline;
   log: Log;
   random: Random;
@@ -192,8 +194,27 @@ export class Team {
     this.#attending.delete(conversationId);
   }
 
+  /**
+   * Uma resposta do robô não chegou, e o painel mostra: antes de tudo, a equipe conta o que já está
+   * marcado. Nulo se não havia nada a contar.
+   */
+  async #tellMissed(person: Person): Promise<string | null> {
+    const { network, people, agenda, timeline, log } = this.#setup;
+    if (network.missedSince(person) === null) return null;
+    network.forgive(person);
+    log.count("a equipe contou o que a mensagem perdida dizia");
+    const customers = await people.customersOf(person);
+    const visits = agenda.upcomingOf(customers, timeline.now).map((row) => agenda.visitOf(row));
+    const known = person.mind.visits;
+    person.mind.visits = visits.sort((a, b) => a.at - b.at);
+    const news = visits.filter((visit) => !known.some((each) => isSame(each, visit)));
+    return news.length > 0 ? `Já está marcado: ${news.map(tell).join("; ")}.` : null;
+  }
+
   /** Resolve o que a pessoa quer e devolve o que dizer a ela. */
   async #serve(person: Person, customer: Customer): Promise<string> {
+    const missed = await this.#tellMissed(person);
+    if (missed) return missed;
     const { goal } = person.mind;
     switch (goal?.kind) {
       case "book":
@@ -518,7 +539,7 @@ export class Team {
           if (!row || !isActive(row) || row.startsAt < timeline.now) return;
           const person = await people.ofCustomer(row.customerId);
           if (!person) throw new Error("Um horário sem dono.");
-          const reliesOnNotice = person.hasWhatsapp && !person.userId && chance(random, 0.4);
+          const reliesOnNotice = person.hasWhatsapp && chance(random, 0.4);
           if (reliesOnNotice) {
             log.count("atingido avisado só pelo WhatsApp");
             await desk.cancel(row, this.#actor);

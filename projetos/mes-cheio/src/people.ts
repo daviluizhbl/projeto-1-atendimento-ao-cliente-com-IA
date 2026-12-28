@@ -22,19 +22,17 @@ export class People {
     if (!customer) return null;
     const { phone, whatsappUserId } = customer;
     return (
-      this.all.find(
-        ({ digits, userId }) =>
-          `+${digits}` === phone || (userId !== null && userId === whatsappUserId),
-      ) ?? null
+      this.all.find(({ digits, userId }) => `+${digits}` === phone || userId === whatsappUserId) ??
+      null
     );
   }
 
-  /** Mais de um se ela apareceu ora com o telefone, ora só com o nome de usuário. */
+  /** Mais de um se ela apareceu ora com o telefone, ora com ele escondido. */
   async customersOf({ digits, userId }: Person): Promise<string[]> {
     const found = await this.#admin.customer.findMany({
       where: {
         tenantId: this.#shop.id,
-        OR: [{ phone: `+${digits}` }, ...(userId ? [{ whatsappUserId: userId }] : [])],
+        OR: [{ phone: `+${digits}` }, { whatsappUserId: userId }],
       },
       select: { id: true },
     });

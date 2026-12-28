@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import "./env.ts";
 import { createInterpreterFromEnv } from "@/server/modules/ai/interpreter";
 import { receiveNotification } from "@/server/modules/conversations/webhook-intake";
+import { fakeProvider } from "@/server/modules/messaging/fake-provider";
 import { getEnv } from "@/server/platform/config/env";
 import { getLogger } from "@/server/platform/logging/logger";
 import { createHandlers } from "@/worker/handlers";
@@ -16,6 +17,7 @@ import { Desk } from "./desk.ts";
 import { Ledger } from "./ledger.ts";
 import { addDays, instantOf, localOf } from "./local.ts";
 import { CALM, Network, type Faults } from "./network.ts";
+import { Page } from "./page.ts";
 import { People } from "./people.ts";
 import { PLANS, shopFrom, type PlanName } from "./plans.ts";
 import { Promises } from "./promises.ts";
@@ -87,6 +89,10 @@ export async function runMonth({
       worker.wake();
     },
   });
+  // O código da página pública sai direto, sem passar pelo worker.
+  Object.assign(fakeProvider, { send: network.provider.send });
+  const page = new Page({ shop, timeline, log, random: stream("página") });
+  await page.forgetLimits();
   const promises = new Promises({ admin, shop, rules, agenda, people, timeline, log });
   const waitlist = new Waitlist({ admin, shop, rules, agenda, timeline, log });
   const worker = new Worker({
@@ -123,6 +129,7 @@ export async function runMonth({
     agenda,
     people,
     desk,
+    network,
     timeline,
     log,
     random: stream("equipe"),
@@ -143,6 +150,7 @@ export async function runMonth({
     agenda,
     people,
     desk,
+    page,
     team,
     timeline,
     log,
@@ -164,6 +172,7 @@ export async function runMonth({
     const { date } = localOf(timeline.now);
     timeline.at(instantOf(addDays(date, 1), 3 * 60 + 40), "conferência da madrugada", async () => {
       await audit.beliefs();
+      await page.forgetLimits();
       onDay?.(localOf(timeline.now).date, log);
       everyNight();
     });

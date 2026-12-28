@@ -39,7 +39,8 @@ export interface Surroundings {
 export interface Identity {
   digits: string;
   metaDigits: string;
-  userId: string | null;
+  userId: string;
+  hidesNumber: boolean;
   name: string;
   hasWhatsapp: boolean;
   traits: Traits;
@@ -68,7 +69,8 @@ export const FROM_TEAM = "Oi, aqui é da equipe.";
 export class Person implements Phone {
   readonly digits: string;
   readonly metaDigits: string;
-  readonly userId: string | null;
+  readonly userId: string;
+  readonly hidesNumber: boolean;
   readonly name: string;
   readonly hasWhatsapp: boolean;
   readonly traits: Traits;
@@ -87,6 +89,8 @@ export class Person implements Phone {
   /** Quando escreveu com erro, respondeu horas depois ou sem ver que tinha chegado outra coisa. */
   #trippedAt = -Infinity;
   readonly #muting: { at: number; isMuted: boolean }[] = [];
+  /** O que fazer com o código que a página mandou. */
+  #onCode: ((code: string, key: string) => void) | null = null;
   readonly #around: Surroundings;
   readonly #random: Random;
 
@@ -94,6 +98,7 @@ export class Person implements Phone {
     this.digits = identity.digits;
     this.metaDigits = identity.metaDigits;
     this.userId = identity.userId;
+    this.hidesNumber = identity.hidesNumber;
     this.name = identity.name;
     this.hasWhatsapp = identity.hasWhatsapp;
     this.traits = identity.traits;
@@ -134,9 +139,21 @@ export class Person implements Phone {
     return this.#muting.findLast((change) => change.at <= at)?.isMuted ?? false;
   }
 
+  /** Pediu um código na página e está de olho no celular. */
+  awaitCode(then: (code: string, key: string) => void): void {
+    this.#onCode = then;
+  }
+
   show(message: Shown): void {
     const { timeline, log } = this.#around;
     log.say({ at: timeline.now, who: this.name, voice: voiceOf(message), text: message.text });
+    if (message.kind === "verification_code") {
+      const [code = ""] = /\d{6}/.exec(message.text) ?? [];
+      const act = this.#onCode;
+      this.#onCode = null;
+      act?.(code, message.key);
+      return;
+    }
     this.#unread.push(message);
     this.#waitingSince = null;
     // Com a conversa aberta, quase sempre se vê que chegou outra, e se lê antes de mandar.
@@ -192,7 +209,8 @@ export class Person implements Phone {
     const sayings = messages.flatMap((message) => this.#read(message));
     const booked = sayings.find((saying) => saying.kind === "booked");
     const lastSentAt = messages.at(-1)?.sentAt ?? timeline.now;
-    this.mind.isExcused = lastSentAt - this.#trippedAt < EXCUSE;
+    const isMissingOne = network.missedSince(this) !== null;
+    this.mind.isExcused = isMissingOne || lastSentAt - this.#trippedAt < EXCUSE;
     const reaction = react(this.mind, sayings, this.#context());
     const isScrambled = network.wasScrambled(this, lastSentAt);
     for (const { rule, detail } of reaction.odd) {

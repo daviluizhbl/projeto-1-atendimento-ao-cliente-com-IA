@@ -27,6 +27,9 @@ export interface Slot {
   at: number;
 }
 
+/** Lança se quem pede não pode mexer no horário deste cliente. */
+export type Authorize = (row: { customerId: string }) => void;
+
 interface Setup {
   shop: Shop;
   rules: Rules;
@@ -95,7 +98,12 @@ export class Desk {
     return outcome;
   }
 
-  async reschedule(row: Booked, slot: Slot, actor: Actor): Promise<Outcome<AppointmentSummary>> {
+  async reschedule(
+    row: Booked,
+    slot: Slot,
+    actor: Actor,
+    authorize: Authorize = () => {},
+  ): Promise<Outcome<AppointmentSummary>> {
     const who = whoIs(actor);
     const isFree = this.#isFree(slot, who, row.id);
     const outcome = await this.attempt(authorOf(who), () =>
@@ -104,7 +112,7 @@ export class Desk {
           tenantId: this.#setup.shop.id,
           appointmentId: row.id,
           actor,
-          authorize: () => {},
+          authorize,
           source: who === "staff" ? "panel" : "public_page",
           startsAt: new Date(slot.at),
           professionalId: slot.professional?.id ?? null,
@@ -117,9 +125,13 @@ export class Desk {
     return outcome;
   }
 
-  cancel(row: Booked, actor: Actor): Promise<Outcome<AppointmentSummary>> {
+  cancel(
+    row: Booked,
+    actor: Actor,
+    authorize: Authorize = () => {},
+  ): Promise<Outcome<AppointmentSummary>> {
     const { shop } = this.#setup;
-    const change = { tenantId: shop.id, appointmentId: row.id, actor, authorize: () => {} };
+    const change = { tenantId: shop.id, appointmentId: row.id, actor, authorize };
     const author = authorOf(whoIs(actor));
     return this.attempt(author, () => cancelAppointment(change, this.now));
   }

@@ -28,6 +28,13 @@ export const DATABASE_ADMIN_URL = onOwnDatabase(
   "postgresql://agendaia_owner:agendaia_owner@localhost:5432/agendaia",
 );
 
+/** Os contadores de um mês não podem barrar os pedidos do outro. */
+const onOwnRedis = (url = "redis://localhost:6379"): string => {
+  const own = new URL(url);
+  own.pathname = `/${7 + Number(process.env.MES_CHEIO_BANCO ?? "1")}`;
+  return own.toString();
+};
+
 // O que não está aqui fica vazio de propósito: nada pode sair desta máquina.
 Object.assign(process.env, {
   NODE_ENV: "test",
@@ -35,7 +42,7 @@ Object.assign(process.env, {
   LOG_LEVEL: "warn",
   DATABASE_URL,
   DATABASE_ADMIN_URL,
-  REDIS_URL: process.env.REDIS_URL ?? "redis://localhost:6379",
+  REDIS_URL: onOwnRedis(process.env.REDIS_URL),
   WHATSAPP_APP_SECRET: "segredo-de-mentira-do-simulador",
   WHATSAPP_VERIFY_TOKEN: "verificacao-de-mentira-do-simulador",
   WHATSAPP_ACCESS_TOKEN: "",

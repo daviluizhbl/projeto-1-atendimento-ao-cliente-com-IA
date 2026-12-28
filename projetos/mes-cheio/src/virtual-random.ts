@@ -1,5 +1,5 @@
-// Os IDs que o AgendaIA e o Prisma sorteiam. Quando dois eventos vencem no mesmo instante, é o ID
-// que desempata: sem isto, a mesma semente daria dois meses diferentes.
+// Os IDs e os códigos que o AgendaIA e o Prisma sorteiam. Quando dois eventos vencem no mesmo
+// instante, é o ID que desempata: sem isto, a mesma semente daria dois meses diferentes.
 
 import nodeCrypto from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
@@ -14,7 +14,8 @@ export function installVirtualRandom(): void {
   Object.defineProperty(webcrypto, "getRandomValues", { value: fill });
   Object.defineProperty(webcrypto, "randomUUID", { value: uuid });
   // `randomBytes` fica como está: o `pg` a usa a cada conexão nova, e quantas serão ninguém sabe.
-  Object.assign(nodeCrypto, { randomUUID: uuid });
+  const randomInt = (end: number): number => Math.floor(ids() * end);
+  Object.assign(nodeCrypto, { randomUUID: uuid, randomInt });
   syncBuiltinESMExports();
 }
 

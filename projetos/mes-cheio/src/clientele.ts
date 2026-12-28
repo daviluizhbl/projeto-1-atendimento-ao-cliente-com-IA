@@ -1,7 +1,9 @@
 // A clientela: quem são as pessoas, quando querem alguma coisa e por onde pedem. A procura é
 // medida pela agenda: o negócio de agenda cheia recebe mais pedidos do que cabem.
 
+import { actorOf, mustOwn, type Visitor } from "@/server/modules/public-page/visitor";
 import { searchMoves } from "@/server/modules/scheduling/appointment-details";
+import { listUpcomingAppointments } from "@/server/modules/scheduling/appointments";
 import type { Opening } from "@/server/modules/scheduling/openings";
 import { searchOpenings } from "@/server/modules/scheduling/search-openings";
 import { between, pick, type Random } from "../../comum/sorteio.ts";
@@ -9,6 +11,7 @@ import { isActive, type Agenda, type Booked } from "./agenda.ts";
 import type { Goal, Wish } from "./brain.ts";
 import type { Desk } from "./desk.ts";
 import { addDays, clockOf, instantOf, localOf, shortDate } from "./local.ts";
+import type { Page } from "./page.ts";
 import type { People } from "./people.ts";
 import { Person, type Surroundings } from "./person.ts";
 import type { Visit } from "./reading.ts";
@@ -82,6 +85,7 @@ interface Setup {
   agenda: Agenda;
   people: People;
   desk: Desk;
+  page: Page;
   team: Team;
   timeline: Timeline;
   log: Log;
@@ -134,7 +138,8 @@ export class Clientele {
           name: `${names[(index * 37) % names.length]}${index >= names.length ? ` ${index}` : ""}`,
           digits: `55${area}9${number}`,
           metaDigits: chance(random, 0.4) ? `55${area}${number}` : `55${area}9${number}`,
-          userId: chance(random, 0.06) ? `BR.${10_000_000 + index}` : null,
+          userId: `BR.${10_000_000 + index}`,
+          hidesNumber: chance(random, 0.06),
           hasWhatsapp: chance(random, 0.95),
           traits: {
             numbers: pick(random, [0, 0.5, 0.9, 1]),
@@ -308,7 +313,7 @@ export class Clientele {
     professional: Professional | null,
     wish: Wish,
   ): Promise<void> {
-    const { shop, timeline, desk, log } = this.#setup;
+    const { shop, timeline, desk, page, log } = this.#setup;
     const today = localOf(timeline.now).date;
     const date = wish.date ?? addDays(today, 1);
     const choice = { serviceId: service.id, professionalId: professional?.id ?? null };
@@ -323,16 +328,13 @@ export class Clientele {
       log.count("página sem horário");
       return;
     }
-    timeline.after(wait(this.#random, 20 * SECOND, 5 * MINUTE), "confirma na página", async () => {
-      if (person.isBusy) return;
-      const { people } = this.#setup;
-      const [id = null] = await people.customersOf(person);
+    const book = async (visitor: Visitor): Promise<void> => {
       const booked = await desk.book(
         { service, professional, at: chosen.startsAt.getTime() },
         {
-          actor: { type: "customer", id },
+          actor: actorOf(visitor),
           source: "public_page",
-          customer: { name: person.name, phone: `+${person.digits}` },
+          customer: { name: person.name, phone: visitor.phone },
         },
       );
       if ("refused" in booked) {
@@ -348,6 +350,9 @@ export class Clientele {
         voice: "página",
         text: `Marcado: ${tell(visit)}`,
       });
+    };
+    timeline.after(wait(this.#random, 20 * SECOND, 5 * MINUTE), "confirma na página", async () => {
+      if (!person.isBusy) await page.enter(person, book);
     });
   }
 
@@ -380,7 +385,7 @@ export class Clientele {
 
   /** Chamado a cada horário marcado: uma parte muda de ideia antes de chegar o dia. */
   async expectChange({ id }: Booked): Promise<void> {
-    const { agenda, people, timeline } = this.#setup;
+    const { agenda, people, page, timeline } = this.#setup;
     const random = this.#random;
     const row = agenda.rows.get(id);
     if (!row || !chance(random, 0.2)) return;
@@ -402,19 +407,49 @@ export class Clientele {
         ? { kind: "cancel", visit }
         : { kind: "reschedule", visit, wish };
       const mood = random();
-      if (mood < 0.15) await this.#changeOnPage(person, current, goal);
-      else if (mood < 0.3 || !person.hasWhatsapp) person.phoneIn(goal);
+      if (mood < 0.15) {
+        await page.enter(person, (visitor) => this.#changeOnPage(person, id, goal, visitor));
+      } else if (mood < 0.3 || !person.hasWhatsapp) person.phoneIn(goal);
       else person.want(goal);
     });
   }
 
-  /** Cancela ou troca pela página, em "Meus horários". */
-  async #changeOnPage(person: Person, row: Booked, goal: Goal): Promise<void> {
+  /** "Meus horários": o que a página mostra a quem entrou é o que está na agenda. */
+  async #seesOwn(person: Person, { customerId }: Visitor, row: Booked): Promise<boolean> {
     const { shop, desk, log, timeline, agenda } = this.#setup;
-    const actor = { type: "customer" as const, id: row.customerId };
+    const shown = customerId ? await listUpcomingAppointments(shop.id, customerId, desk.now) : [];
+    const mine = customerId ? agenda.upcomingOf([customerId], timeline.now) : [];
+    const [seen, right] = [shown, mine].map((list) => list.map(({ id }) => id).sort());
+    if (String(seen) !== String(right)) {
+      const rule = '"Meus horários" não mostra o que está na agenda';
+      const detail = `mostrou ${seen?.length}, e são ${right?.length}`;
+      log.report({ at: timeline.now, level: "broken", rule, detail, who: person.name });
+    }
+    if (seen?.includes(row.id)) return true;
+    log.report({
+      at: timeline.now,
+      level: "odd",
+      rule: "a página não mostra um horário que a pessoa sabe que tem",
+      detail: tell(agenda.visitOf(row)),
+      who: person.name,
+    });
+    return false;
+  }
+
+  /** Cancela ou troca pela página, em "Meus horários". */
+  async #changeOnPage(person: Person, id: string, goal: Goal, visitor: Visitor): Promise<void> {
+    const { shop, desk, log, timeline, agenda } = this.#setup;
+    const row = agenda.rows.get(id);
+    // O código demora, e nesse meio-tempo ela pode ter resolvido de outro jeito.
+    if (!row || !isActive(row) || row.startsAt <= timeline.now || person.isBusy) return;
+    if (!(await this.#seesOwn(person, visitor, row))) {
+      person.phoneIn(goal);
+      return;
+    }
+    const [actor, authorize] = [actorOf(visitor), mustOwn(visitor)];
     const visit = agenda.visitOf(row);
     if (goal.kind === "cancel") {
-      const cancelled = await desk.cancel(row, actor);
+      const cancelled = await desk.cancel(row, actor, authorize);
       if ("refused" in cancelled) return;
       person.hear("cancelled", visit);
       log.say({
@@ -427,7 +462,7 @@ export class Clientele {
     }
     if (goal.kind !== "reschedule" || !goal.wish.date) return;
     const [from, wanted] = [goal.wish.date, instantOf(goal.wish.date, goal.wish.minute ?? 14 * 60)];
-    const target = { tenantId: shop.id, appointmentId: row.id, authorize: () => {} };
+    const target = { tenantId: shop.id, appointmentId: row.id, authorize };
     const openings = await searchMoves(
       target,
       { bookedBy: "customer", from, to: addDays(from, 6) },
@@ -441,6 +476,7 @@ export class Clientele {
       row,
       { service, professional, at: chosen.startsAt.getTime() },
       actor,
+      authorize,
     );
     if ("refused" in moved) return;
     person.hear("cancelled", visit);

@@ -23,6 +23,8 @@ export interface Faults {
   refused: number;
   /** A mensagem sai, mas a resposta da Meta não volta a tempo. */
   unanswered: number;
+  /** A Meta aceita, e só depois avisa que não conseguiu entregar. */
+  bounced: number;
   /** O worker morre logo depois de mandar, ou de gravar a resposta. */
   crash: number;
   /** O celular da pessoa fica sem sinal por alguns minutos. */
@@ -34,6 +36,7 @@ export const CALM: Faults = {
   late: 0,
   refused: 0,
   unanswered: 0,
+  bounced: 0,
   crash: 0,
   offline: 0,
 };
@@ -42,6 +45,7 @@ export const ROUGH: Faults = {
   late: 0.01,
   refused: 0.02,
   unanswered: 0.01,
+  bounced: 0.004,
   crash: 0.01,
   offline: 0.03,
 };
@@ -52,8 +56,10 @@ export interface Phone {
   readonly digits: string;
   /** Como a Meta escreve o mesmo número: muitos celulares do Brasil chegam sem o nono dígito. */
   readonly metaDigits: string;
-  /** Quem usa nome de usuário chega com este ID, e às vezes só com ele. */
-  readonly userId: string | null;
+  /** O ID da pessoa neste negócio. Vem em todo aviso, com ou sem o telefone. */
+  readonly userId: string;
+  /** Adotou um nome de usuário: a Meta só mostra o telefone dela a quem já o conhece. */
+  readonly hidesNumber: boolean;
   readonly name: string;
   readonly hasWhatsapp: boolean;
   offlineUntil: number;
@@ -63,6 +69,8 @@ export interface Phone {
 export interface Shown {
   /** O ID que a Meta deu à mensagem. */
   id: string;
+  /** A chave que o AgendaIA mandou com ela. */
+  key: string;
   kind: MessageContent["kind"];
   text: string;
   sentAt: number;
@@ -70,11 +78,12 @@ export interface Shown {
 
 /** Uma saída, como a Meta a viu. */
 export interface Sent extends Shown {
-  key: string;
   to: Phone;
   content: MessageContent;
   /** Saiu, mas uma falha injetada impediu o AgendaIA de saber: mandar de novo se explica. */
   wasInterrupted: boolean;
+  /** A Meta aceitou e não entregou: a pessoa nunca viu. */
+  hasBounced: boolean;
 }
 
 export interface Written {
@@ -97,6 +106,10 @@ interface Setup {
 }
 
 const WINDOW = DAY;
+/** Não há WhatsApp neste número. */
+const NO_WHATSAPP = 131_026;
+/** "Something went wrong", nas palavras da Meta. */
+const NOT_DELIVERED = 131_000;
 const encoder = new TextEncoder();
 const inSeconds = (at: number): string => String(Math.floor(at / SECOND));
 
@@ -112,6 +125,13 @@ export class Network {
   readonly #lastIn = new Map<Phone, number>();
   /** Quando chegou ao webhook a última mensagem de cada pessoa que atrasou no caminho. */
   readonly #lateUntil = new Map<Phone, number>();
+  /**
+   * Quem já falou com o negócio pelo telefone, ou recebeu algo nele. A Meta guarda essa lista, e
+   * a quem está nela o número continua aparecendo, mesmo que a pessoa o esconda dos outros.
+   */
+  readonly #acquainted = new Set<Phone>();
+  /** Quem deixou de receber uma resposta sem saber, e desde quando. */
+  readonly #missed = new Map<Phone, number>();
   #ids = 0;
 
   readonly provider: MessagingProvider = {
@@ -141,6 +161,14 @@ export class Network {
     return until !== undefined && at < until + 5 * MINUTE;
   }
 
+  /** Desde quando há uma resposta que não chegou a esta pessoa, ou nulo. */
+  missedSince = (phone: Phone): number | null => this.#missed.get(phone) ?? null;
+
+  /** Alguém contou a ela o que a mensagem perdida dizia. */
+  forgive(phone: Phone): void {
+    this.#missed.delete(phone);
+  }
+
   /** A pessoa aperta "enviar". Devolve o ID da mensagem. */
   post(phone: Phone, { text, quoting, media }: Written): string {
     const { timeline, random } = this.#setup;
@@ -150,13 +178,11 @@ export class Network {
     const leavesAt = this.#inLine(this.#lastOut, phone, wait(random, 100, 600));
     timeline.at(leavesAt, "mensagem sai do celular", () => {
       this.#lastWritten.set(phone, timeline.now);
-      const { metaDigits, userId, name } = phone;
-      // Com nome de usuário, o telefone nem sempre vem.
-      const from = userId && chance(random, 0.8) ? undefined : metaDigits;
-      const contact = { profile: { name }, wa_id: from, user_id: userId ?? undefined };
+      const contact = this.#contactOf(phone);
+      if (contact.wa_id) this.#acquainted.add(phone);
       const message = {
-        from,
-        from_user_id: userId ?? undefined,
+        from: contact.wa_id,
+        from_user_id: contact.user_id,
         id,
         timestamp: inSeconds(timeline.now),
         ...(quoting && { context: { id: quoting } }),
@@ -167,6 +193,13 @@ export class Network {
       this.#notify({ contacts: [contact], messages: [message] }, phone);
     });
     return id;
+  }
+
+  /** Como a Meta apresenta a pessoa em um aviso. */
+  #contactOf(phone: Phone) {
+    const { metaDigits, userId, name, hidesNumber } = phone;
+    const isShown = !hidesNumber || this.#acquainted.has(phone);
+    return { profile: { name }, wa_id: isShown ? metaDigits : undefined, user_id: userId };
   }
 
   /** A pessoa abriu a conversa: a Meta conta que ela leu. */
@@ -182,16 +215,21 @@ export class Network {
     content,
   }: OutboundMessage): Promise<{ externalId: string }> {
     const { timeline, random, faults, log } = this.#setup;
-    const phone = this.#phones.find(
-      ({ digits, userId }) =>
-        `+${digits}` === to.phone || (userId !== null && userId === to.whatsappUserId),
+    // Com os dois, é para o telefone que vai.
+    const phone = this.#phones.find(({ digits, userId }) =>
+      to.phone ? `+${digits}` === to.phone : userId === to.whatsappUserId,
     );
     if (!phone) throw new Error("O AgendaIA mandou mensagem a quem não existe no simulador.");
     await Promise.resolve();
     if (!phone.hasWhatsapp) {
       log.count("envio a quem não tem WhatsApp");
-      throw new DeliveryError("meta_131026", "unreachable");
+      // Quase sempre a Meta aceita, e a recusa só vem depois, por aviso.
+      if (chance(random, 0.2)) throw new DeliveryError(`meta_${NO_WHATSAPP}`, "unreachable");
+      const id = this.#nextId();
+      this.#fail({ id, key }, NO_WHATSAPP);
+      return { externalId: id };
     }
+    if (to.phone) this.#acquainted.add(phone);
     const silence = timeline.now - (this.#lastWritten.get(phone) ?? -Infinity);
     if (content.kind === "text" && silence > WINDOW) {
       log.count("texto recusado fora das 24 horas");
@@ -202,7 +240,9 @@ export class Network {
       throw new DeliveryError("meta_131016", "temporary");
     }
 
-    const id = `wamid.nossa.${(this.#ids += 1)}`;
+    const id = this.#nextId();
+    // Quem teve a agenda mudada pela equipe só soube por este aviso: ele não se perde aqui.
+    const hasBounced = content.kind !== "appointment_notice" && chance(random, faults.bounced);
     const sent: Sent = {
       id,
       key,
@@ -212,8 +252,15 @@ export class Network {
       text: textOf(content),
       sentAt: timeline.now,
       wasInterrupted: false,
+      hasBounced,
     };
     this.sent.push(sent);
+    if (hasBounced) {
+      log.count("falha: a Meta aceitou e não entregou");
+      if (content.kind === "text") this.#missed.set(phone, timeline.now);
+      this.#fail(sent, NOT_DELIVERED);
+      return { externalId: id };
+    }
     this.#deliver(sent);
     if (chance(random, faults.unanswered)) {
       log.count("falha: saiu, mas a Meta não respondeu a tempo");
@@ -221,6 +268,18 @@ export class Network {
       throw new DOMException("A Meta não respondeu.", "TimeoutError");
     }
     return { externalId: id };
+  }
+
+  #nextId = (): string => `wamid.nossa.${(this.#ids += 1)}`;
+
+  /** A Meta conta, um pouco depois, que não deu. O aviso de falha não diz de quem é. */
+  #fail({ id, key }: Pick<Sent, "id" | "key">, code: number): void {
+    const { timeline, random } = this.#setup;
+    timeline.after(wait(random, 300, 20 * SECOND), "a mensagem não chegou", () => {
+      const status = { id, status: "failed", timestamp: inSeconds(timeline.now) };
+      const update = { ...status, biz_opaque_callback_data: key, errors: [{ code }] };
+      this.#notify({ statuses: [update] });
+    });
   }
 
   #deliver(sent: Sent): void {
@@ -236,16 +295,19 @@ export class Network {
     });
   }
 
-  #report({ id, key }: Sent, status: "sent" | "delivered" | "read", delay: number): void {
+  #report({ id, key, to }: Sent, status: "sent" | "delivered" | "read", delay: number): void {
     const { timeline } = this.#setup;
     timeline.after(delay, "situação da mensagem", () => {
+      const contact = this.#contactOf(to);
       const update = {
         id,
         status,
         timestamp: inSeconds(timeline.now),
+        recipient_id: contact.wa_id,
+        recipient_user_id: contact.user_id,
         biz_opaque_callback_data: key,
       };
-      this.#notify({ statuses: [update] });
+      this.#notify({ contacts: [contact], statuses: [update] });
     });
   }
 

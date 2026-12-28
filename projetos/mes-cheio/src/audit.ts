@@ -44,10 +44,14 @@ export class Audit {
 
   /** O que cada pessoa acha que tem marcado é o que está na agenda. */
   async beliefs(): Promise<void> {
-    const { people, agenda, timeline, log } = this.#setup;
+    const { people, agenda, network, timeline, log } = this.#setup;
     for (const person of people.all) {
       if (person.mind.withTeam || !person.isSettled) {
         log.count("conferência adiada: conversa em andamento");
+        continue;
+      }
+      if (network.missedSince(person) !== null) {
+        log.count("conferência adiada: uma resposta não chegou à pessoa");
         continue;
       }
       const customers = await people.customersOf(person);
@@ -88,6 +92,8 @@ export class Audit {
     for (const { type, status, lastError, attempts } of stuck) {
       if (lastError?.includes("meta_131026"))
         log.count("envio desistido: a pessoa não tem WhatsApp");
+      else if (lastError?.includes("meta_131000"))
+        log.count("envio desistido: a Meta não entregou");
       else
         this.#complain(
           "evento parado na fila",
@@ -157,6 +163,7 @@ export class Audit {
     if (isAlive && !isMuted && near.length === 0) {
       this.#complain("lembrete que não saiu", `${tell(visit)}, às ${stamp(dueAt)}`, person.name);
     }
+    if (near.some(({ hasBounced }) => hasBounced)) log.count("lembrete que a Meta não entregou");
     if (near.length > 1) {
       if (near.every(({ key }) => key === near[0]?.key))
         log.count("lembrete repetido por falha da rede");
@@ -180,7 +187,7 @@ export class Audit {
       if (copies.length === 1) continue;
       log.count("mensagem repetida", copies.length - 1);
       const [first] = copies;
-      if (first && !first.wasInterrupted) {
+      if (first && !first.wasInterrupted && !first.hasBounced) {
         this.#complain(
           "mensagem enviada duas vezes sem motivo",
           first.text.slice(0, 80),

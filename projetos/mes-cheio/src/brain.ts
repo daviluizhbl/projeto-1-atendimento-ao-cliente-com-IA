@@ -62,8 +62,8 @@ export interface Mind {
   /** O que escrever para corrigir o que o robô entendeu errado. */
   correction: string | null;
   /**
-   * Há o que explique o robô se perder: ela escreveu com erro, demorou horas para responder, ou ele
-   * acabou de dizer que não entendeu. Aí ninguém estranha o que vier.
+   * Há o que explique o robô se perder: ela escreveu com erro, demorou horas para responder, deixou
+   * de receber uma resposta, ou ele acabou de dizer que não entendeu. Aí ninguém estranha o que vier.
    */
   isExcused: boolean;
   /** Falaram que alguém da equipe continua por ali. */
@@ -543,10 +543,13 @@ function mismatch(
 function answerAttendance(mind: Mind, visit: Visit, context: Context, reaction: Reaction): void {
   const { random, traits } = context;
   if (!mind.visits.some((each) => isSame(each, visit))) {
-    reaction.odd.push({
-      rule: "o lembrete fala de um horário que a pessoa não sabe que tem",
-      detail: `${visit.service}, ${momentOf(visit.at)}`,
-    });
+    mind.visits = [...mind.visits, visit];
+    if (!mind.isExcused) {
+      reaction.odd.push({
+        rule: "o lembrete fala de um horário que a pessoa não sabe que tem",
+        detail: `${visit.service}, ${momentOf(visit.at)}`,
+      });
+    }
   }
   if (chance(random, traits.ignores)) return;
   reaction.expects = true;
@@ -602,10 +605,12 @@ function answerPaths(
   }
   if (intro === "Você não tem horário marcado por aqui." && goal.kind !== "book") {
     const visit = "visit" in goal ? `${goal.visit.service}, ${momentOf(goal.visit.at)}` : "";
-    reaction.odd.push({
-      rule: "o robô diz que não há horário, e a pessoa sabe que tem",
-      detail: visit,
-    });
+    if (!mind.isExcused) {
+      reaction.odd.push({
+        rule: "o robô diz que não há horário, e a pessoa sabe que tem",
+        detail: visit,
+      });
+    }
     reaction.calls = true;
     return;
   }
