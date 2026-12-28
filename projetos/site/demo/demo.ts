@@ -62,6 +62,8 @@ export interface Asked {
 
 export interface Waiting {
   reason: HandoffReason;
+  /** Saúde e segurança passam na frente das outras conversas. */
+  isUrgent: boolean;
   /** O que a IA responderia. Só sai se alguém da equipe mandar. */
   draft: string | null;
 }
@@ -186,11 +188,16 @@ export class Demo {
 
   /** Por que a conversa espera a equipe, ou nulo se quem responde é o robô. */
   waiting(): Waiting | null {
-    if (this.conversation()?.status !== "waiting_human") return null;
+    const conversation = this.conversation();
+    if (conversation?.status !== "waiting_human") return null;
     const handedOver = this.db.rows("auditLog").findLast(({ action }) => action === "handed_over");
     const { reason } = handedOver?.after as { reason: HandoffReason };
     const draft = this.db.rows("message").findLast(({ status }) => status === "draft");
-    return { reason, draft: (draft?.body as string | undefined) ?? null };
+    return {
+      reason,
+      isUrgent: conversation.priority === "alta",
+      draft: (draft?.body as string | undefined) ?? null,
+    };
   }
 
   private nameOf(table: "service" | "professional" | "customer", id: string | undefined) {
@@ -264,8 +271,11 @@ export class Demo {
       .some((closure) => (closure.date as Date).toISOString().slice(0, 10) === date);
   }
 
-  /** Um horário livre dos próximos dias, em hora cheia, para sugerir a quem visita. */
-  async freeTime(serviceName: string, from = addDaysToDate(this.today(), 1)): Promise<FreeTime> {
+  /** O primeiro horário livre em hora cheia, a partir de `from` e nunca antes de `earliest`. */
+  async freeTime(
+    serviceName: string,
+    { from = addDaysToDate(this.today(), 1), earliest = "10:00" } = {},
+  ): Promise<FreeTime> {
     const service = this.db.rows("service").find(({ name }) => name === serviceName);
     const openings = await searchOpenings(
       this.business.tenantId,
@@ -279,7 +289,7 @@ export class Demo {
       date: localDate(startsAt, TIMEZONE),
       time: formatTime(startsAt, TIMEZONE),
     }));
-    const onTheHour = times.filter(({ time }) => time.endsWith(":00") && time >= "10:00");
+    const onTheHour = times.filter(({ time }) => time.endsWith(":00") && time >= earliest);
     const [free] = [...onTheHour, ...times];
     if (!free) throw new Error("A agenda da demonstração está cheia.");
     return free;

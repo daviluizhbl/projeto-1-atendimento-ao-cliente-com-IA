@@ -96,7 +96,7 @@ void test("remarcar troca o horário, e cancelar o devolve", async () => {
   const { date } = await book(demo);
   await demo.say("sim");
   await demo.say("Quero remarcar");
-  const another = await demo.freeTime("Corte + barba", "2027-03-12");
+  const another = await demo.freeTime("Corte + barba", { from: "2027-03-12" });
   const [, month, day] = another.date.split("-");
   await demo.say(`dia ${day}/${month} às ${another.time}`);
   const asked = demo.asked();
@@ -130,7 +130,7 @@ void test("reclamação vai para a equipe com um rascunho, e o robô se cala at�
 void test("quem pede uma pessoa ou não é entendido duas vezes também vai para a equipe", async () => {
   const asking = open();
   await asking.say("Quero falar com uma pessoa");
-  assert.deepEqual(asking.waiting(), { reason: "requested", draft: null });
+  assert.deepEqual(asking.waiting(), { reason: "requested", isUrgent: false, draft: null });
 
   const confused = open();
   assert.match(await reply(confused, "xyz abc"), /não entendi/);

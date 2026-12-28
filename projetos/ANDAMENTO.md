@@ -10,7 +10,7 @@ Atualizado em 28/12/2026. Quem continuar começa por aqui.
 
 ## 1. Quando (`projetos/quando`): pronto
 
-Biblioteca, 72 testes, comparação com outras (`bench/RESULTADO.md`), página de demonstração (`npm run page`) e README.
+Biblioteca, 76 testes, comparação com outras (`bench/RESULTADO.md`), página de demonstração (`npm run page`) e README.
 
 Não testado: mensagem de cliente de verdade; celular de verdade (a página foi conferida no Chromium em 390, 720 e 1200 px, nos dois temas).
 
@@ -22,9 +22,16 @@ Calculadora com página (`npm run page`), 16 testes, pesquisa com fontes lidas u
 
 Não testado: celular e leitor de tela de verdade. Não achado: taxa de faltas medida em salão no Brasil, nem estudo sobre cobrar sinal.
 
+## 3. Site (`projetos/site`): pronto, sem hospedagem
+
+Página de apresentação com o código do AgendaIA rodando no navegador (`npm run page`), 36 testes e README.
+
+Falta o dono decidir: o contato (`CONTACT`, em `pagina/page.ts`), o endereço e o preço. Não testado: celular e leitor de tela de verdade.
+
+Se um teste daqui quebrar depois de uma mudança no produto, é porque a demonstração não conhece a novidade: ver "Como a conversa funciona sem servidor" no README.
+
 ## Próximos
 
-3. `site`: página de apresentação do AgendaIA, com uma conversa que funciona no navegador.
 4. `preco-certo`: quanto custa atender um negócio e quanto cobrar.
 5. `encaixe`: quebra-cabeça diário de agenda.
 6. `mes-cheio`: milhares de clientes simulados contra o AgendaIA de verdade.

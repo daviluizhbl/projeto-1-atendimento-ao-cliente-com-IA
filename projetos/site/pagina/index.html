@@ -1,0 +1,1859 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Site do AgendaIA</title>
+    <meta
+      name="claude:search"
+      content="Página de apresentação do AgendaIA, sistema que atende pelo WhatsApp negócios com hora marcada. A abertura traz uma conversa que funciona de verdade com uma barbearia inventada, ao lado da folha da agenda, onde o horário só aparece depois do sim. Segue com as telas do painel, o que vai para uma pessoa da equipe, as regras, os lembretes, os limites e as perguntas. Visual de balcão amarelo, papel branco e tinta azul-escura."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Asap:wdth,wght@75..125,400..900&display=swap"
+    />
+    <style>
+      /* Papel, tinta e um marca-texto: a mesma identidade do painel. Aqui eles viram um balcão. */
+      :root {
+        color-scheme: light dark;
+        --ink: light-dark(#1a2233, #eef1f8);
+        --soft: light-dark(#4e5666, #adb7cb);
+        --paper: light-dark(#ffffff, #161e2d);
+        --pale: light-dark(#eceff5, #1e283a);
+        --line: light-dark(#d9dde6, #33405a);
+        --booked: light-dark(#cbd7f1, #3a4b70);
+        --marker: light-dark(#fddf3c, #f2d232);
+        --desk: light-dark(#fddf3c, #dcb91c);
+        --light: light-dark(rgb(255 255 255 / 0.34), rgb(255 255 255 / 0.13));
+        --night: light-dark(#1a2233, #0c121e);
+        --on-marker: #1a2233;
+        --on-night: #f3f5fa;
+        --soft-on-night: #b4bed1;
+        --shadow: rgb(70 48 0 / 0.28);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      html {
+        scroll-behavior: smooth;
+        scroll-padding-top: 20px;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          400 17px/1.55 Asap,
+          "Segoe UI",
+          Roboto,
+          "Helvetica Neue",
+          sans-serif;
+        overflow-x: clip;
+      }
+      ::selection {
+        background: var(--marker);
+        color: var(--on-marker);
+      }
+      :focus-visible {
+        outline: 3px solid currentcolor;
+        outline-offset: 3px;
+        border-radius: 4px;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      dl,
+      dd {
+        margin: 0;
+      }
+      ul {
+        padding: 0;
+        list-style: none;
+      }
+      h1,
+      h2 {
+        font-stretch: 80%;
+        font-weight: 800;
+        letter-spacing: -0.012em;
+        line-height: 1.03;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(38px, 4.1vw, 52px);
+      }
+      h2 {
+        font-size: clamp(31px, 3.3vw, 42px);
+      }
+      h3 {
+        font-size: 20px;
+        font-weight: 700;
+        line-height: 1.25;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 0.22em;
+        text-decoration-thickness: 0.09em;
+      }
+      button,
+      input {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      .sr {
+        position: absolute !important;
+        width: 1px !important;
+        height: 1px !important;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      .page {
+        width: min(100% - max(9vw, 32px), 1240px);
+        margin-inline: auto;
+      }
+      .band {
+        padding-block: clamp(60px, 8vw, 116px);
+      }
+      .lead {
+        max-width: 62ch;
+        color: var(--soft);
+        font-size: 18px;
+      }
+      .button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 48px;
+        padding: 8px 22px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--on-marker);
+        color: #fff;
+        font-weight: 700;
+        text-decoration: none;
+        transition: background 0.2s;
+      }
+      .button:hover {
+        background: #2d3950;
+      }
+
+      /* ── O balcão ─────────────────────────────────────────────────────── */
+      .desk {
+        position: relative;
+        overflow: clip;
+        color: var(--on-marker);
+        /* A luz da janela, atravessada. */
+        background:
+          linear-gradient(
+            112deg,
+            transparent 30%,
+            var(--light) 31.5% 41%,
+            transparent 42.5% 45%,
+            var(--light) 46.5% 57%,
+            transparent 58.5%
+          ),
+          var(--desk);
+      }
+      .nav {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        padding-block: 14px;
+      }
+      .brand {
+        margin-right: auto;
+        font-size: 25px;
+        font-weight: 800;
+        font-stretch: 80%;
+        letter-spacing: -0.01em;
+        text-decoration: none;
+      }
+      .nav ul {
+        display: flex;
+        gap: 4px;
+      }
+      .nav li a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding-inline: 12px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      .nav li a:hover {
+        text-decoration: underline;
+      }
+      .nav details {
+        position: relative;
+      }
+      .nav summary {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding-inline: 14px;
+        border: 1.5px solid;
+        border-radius: 8px;
+        font-weight: 700;
+        cursor: pointer;
+        list-style: none;
+      }
+      .nav summary::-webkit-details-marker {
+        display: none;
+      }
+      .nav details ul {
+        position: absolute;
+        z-index: 9;
+        top: calc(100% + 6px);
+        right: 0;
+        display: grid;
+        width: 230px;
+        padding: 8px;
+        border-radius: 10px;
+        background: var(--on-marker);
+        color: #fff;
+      }
+      .opening {
+        display: grid;
+        gap: 44px;
+        padding-block: 26px 74px;
+      }
+      .pitch {
+        display: grid;
+        gap: 20px;
+        align-content: start;
+        max-width: 660px;
+      }
+      .pitch p {
+        font-size: 18px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 26px;
+      }
+      .actions a:not(.button) {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        font-weight: 700;
+      }
+      .pitch .status {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .scene {
+        position: relative;
+        display: grid;
+        gap: 18px;
+      }
+
+      /* ── O telefone ───────────────────────────────────────────────────── */
+      .phone {
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr) auto auto;
+        height: 500px;
+        overflow: hidden;
+        border-radius: 20px;
+        background: var(--paper);
+        color: var(--ink);
+        box-shadow:
+          0 2px 4px var(--shadow),
+          0 24px 44px -14px var(--shadow);
+      }
+      .phone header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 10px 9px 18px;
+        background: #1a2233;
+        color: #fff;
+        line-height: 1.25;
+      }
+      .phone header div {
+        flex: 1;
+      }
+      .phone header strong {
+        display: block;
+        font-size: 16px;
+      }
+      .phone header span {
+        color: var(--soft-on-night);
+        font-size: 14px;
+      }
+      .phone header button {
+        min-height: 44px;
+        padding: 0 12px;
+        border: 0;
+        border-radius: 8px;
+        background: none;
+        font-size: 14px;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 0.22em;
+      }
+      .chat {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 14px 12px;
+        overflow-y: auto;
+        background: var(--pale);
+        font-size: 15px;
+        line-height: 1.4;
+        scrollbar-width: thin;
+        scrollbar-color: var(--line) transparent;
+      }
+      .chat > :first-child {
+        margin-top: auto;
+      }
+      .bubble {
+        max-width: 88%;
+        padding: 8px 12px;
+        border-radius: 4px 14px 14px 14px;
+        background: var(--paper);
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+      }
+      .bubble.yours {
+        align-self: flex-end;
+        border-radius: 14px 14px 4px 14px;
+        background: var(--booked);
+      }
+      .aside {
+        align-self: center;
+        max-width: 94%;
+        color: var(--soft);
+        font-size: 14px;
+        text-align: center;
+      }
+      .typing {
+        display: flex;
+        gap: 5px;
+        align-items: center;
+        width: 58px;
+        height: 36px;
+        padding-inline: 14px;
+      }
+      .typing i {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--soft);
+        animation: wave 0.9s infinite alternate ease-in-out;
+      }
+      .typing i:nth-child(2) {
+        animation-delay: 0.18s;
+      }
+      .typing i:nth-child(3) {
+        animation-delay: 0.36s;
+      }
+      @keyframes wave {
+        to {
+          translate: 0 -5px;
+          opacity: 0.45;
+        }
+      }
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 12px 2px;
+      }
+      .chips button {
+        min-height: 44px;
+        padding: 6px 15px;
+        border: 1.5px solid var(--ink);
+        border-radius: 22px;
+        background: none;
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.2;
+        text-align: left;
+      }
+      .chips button:hover {
+        background: var(--pale);
+      }
+      .chips button.main {
+        padding-inline: 26px;
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .compose {
+        display: flex;
+        gap: 8px;
+        padding: 10px 12px 12px;
+      }
+      .compose input {
+        flex: 1;
+        height: 46px;
+        padding: 0 16px;
+        border: 1.5px solid light-dark(#7d8596, #66748f);
+        border-radius: 23px;
+        background: var(--paper);
+        font-size: 16px;
+        caret-color: var(--ink);
+      }
+      .compose input::placeholder {
+        color: var(--soft);
+        opacity: 1;
+      }
+      .compose button {
+        display: grid;
+        place-items: center;
+        flex: none;
+        width: 46px;
+        height: 46px;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        background: var(--ink);
+        color: var(--paper);
+      }
+
+      /* ── A folha da agenda ────────────────────────────────────────────── */
+      .sheet {
+        --minute: 0.72px;
+        position: relative;
+        padding: 30px 14px 14px;
+        border-radius: 3px;
+        /* Os furos do fichário deixam ver o balcão. */
+        background:
+          radial-gradient(circle at 50% 14px, var(--desk) 4.5px, transparent 5.2px) 7px 0 / 30px
+            28px repeat-x,
+          var(--paper);
+        color: var(--ink);
+        box-shadow:
+          0 1px 2px var(--shadow),
+          0 18px 36px -14px var(--shadow);
+      }
+      .sheet header {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .sheet h2 {
+        flex: 1;
+        font-size: 23px;
+        line-height: 1.1;
+      }
+      .sheet header button {
+        display: grid;
+        place-items: center;
+        width: 44px;
+        height: 44px;
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: none;
+      }
+      .sheet header button:hover:not(:disabled) {
+        background: var(--pale);
+      }
+      .sheet header button:disabled {
+        opacity: 0.3;
+        cursor: default;
+      }
+      .window {
+        height: 292px;
+        margin-top: 4px;
+        overflow: hidden;
+      }
+      .window.whole {
+        height: auto;
+      }
+      .day {
+        display: grid;
+        grid-template-columns: 34px repeat(3, minmax(0, 1fr));
+        transition: translate 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+        translate: 0 calc(var(--shift, 0) * -1px);
+      }
+      .window.whole .day {
+        translate: none;
+      }
+      .hours,
+      .track {
+        position: relative;
+        height: calc((var(--last) - var(--first)) * var(--minute));
+      }
+      .hours {
+        margin-top: 28px;
+      }
+      .hours span {
+        position: absolute;
+        top: calc((var(--from) - var(--first)) * var(--minute) - 2px);
+        color: var(--soft);
+        font-size: 13px;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+      }
+      .column h3 {
+        overflow: hidden;
+        height: 28px;
+        padding-left: 7px;
+        font-size: 15px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .track {
+        border-left: 1px solid var(--line);
+        background: repeating-linear-gradient(
+          var(--line) 0 1px,
+          transparent 1px calc(60 * var(--minute))
+        );
+      }
+      .off,
+      .visit {
+        position: absolute;
+        inset-inline: 0;
+        top: calc((var(--from) - var(--first)) * var(--minute));
+        height: calc(var(--long) * var(--minute));
+      }
+      .off {
+        display: grid;
+        place-items: center;
+        background: var(--pale);
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .visit {
+        inset-inline: 3px 4px;
+        height: calc(var(--long) * var(--minute) - 1.5px);
+        padding: 1px 6px;
+        overflow: hidden;
+        border-radius: 3px;
+        background: var(--booked);
+        font-size: 13px;
+        line-height: 1.35;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .visit b {
+        font-weight: 600;
+      }
+      .visit span:not(.sr) {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .visit.short:not(.yours, .ghost) b {
+        display: none;
+      }
+      .visit.yours {
+        z-index: 1;
+        min-height: 20px;
+        background: var(--ink);
+        color: var(--paper);
+      }
+      .visit.unconfirmed {
+        background: var(--marker);
+        color: var(--on-marker);
+      }
+      .visit.ghost {
+        z-index: 1;
+        min-height: 20px;
+        border: 2px dashed var(--ink);
+        background: var(--paper);
+        line-height: 1.2;
+      }
+      .visit.leaving b {
+        text-decoration: line-through;
+      }
+      /* A caneta preenche o horário da esquerda para a direita. */
+      .visit.fresh {
+        animation: fill 0.62s 0.42s cubic-bezier(0.3, 0, 0.3, 1) backwards;
+      }
+      @keyframes fill {
+        from {
+          clip-path: inset(0 100% 0 0);
+        }
+        to {
+          clip-path: inset(0);
+        }
+      }
+      .sheet footer {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 14px;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+      }
+      .sheet footer p {
+        flex: 1 1 210px;
+        font-size: 15px;
+        line-height: 1.35;
+      }
+      .sheet footer button {
+        min-height: 44px;
+        padding: 6px 15px;
+        border: 1.5px solid var(--ink);
+        border-radius: 8px;
+        background: none;
+        font-size: 15px;
+        font-weight: 700;
+        line-height: 1.2;
+      }
+      .sheet footer button:hover {
+        background: var(--pale);
+      }
+      /* O recado colado na folha, quando a conversa passa para a equipe. */
+      .note {
+        display: grid;
+        gap: 8px;
+        margin-top: 12px;
+        padding: 16px 18px 18px;
+        background: linear-gradient(rgb(255 255 255 / 0.3), transparent 34%), var(--marker);
+        color: var(--on-marker);
+        font-size: 15px;
+        line-height: 1.4;
+        box-shadow: 0 10px 18px -8px var(--shadow);
+      }
+      .note strong {
+        font-size: 17px;
+      }
+      .note q {
+        quotes: "“" "”";
+      }
+      .note b {
+        display: inline-block;
+        margin-left: 4px;
+        padding: 0 7px;
+        border: 1.6px solid;
+        border-radius: 5px;
+        font-size: 14px;
+      }
+      .note b[hidden] {
+        display: none;
+      }
+      .tool {
+        position: absolute;
+        z-index: 3;
+        display: none;
+        transform-origin: 0 50%;
+        filter: drop-shadow(0 5px 4px var(--shadow));
+        pointer-events: none;
+      }
+      .fine {
+        max-width: 74ch;
+        margin-top: 22px;
+        font-size: 15px;
+        line-height: 1.45;
+      }
+
+      /* ── A leitura ────────────────────────────────────────────────────── */
+      .reading {
+        display: grid;
+        gap: 40px;
+      }
+      .reading .lead {
+        margin-top: 18px;
+      }
+      .slip {
+        display: grid;
+        gap: 22px;
+      }
+      .slip blockquote {
+        justify-self: start;
+        max-width: 420px;
+        margin: 0;
+        padding: 14px 20px;
+        border-radius: 18px 18px 4px 18px;
+        background: var(--booked);
+        font-size: 19px;
+        line-height: 1.35;
+      }
+      .slip dl {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 1px;
+        border-block: 1px solid var(--line);
+        background: var(--line);
+      }
+      .slip dl div {
+        padding: 14px 16px 14px 0;
+        background: var(--paper);
+      }
+      .slip dl div:nth-child(even) {
+        padding-left: 18px;
+      }
+      .slip dt {
+        color: var(--soft);
+        font-size: 15px;
+      }
+      .slip dd {
+        font-size: 21px;
+        font-weight: 700;
+        line-height: 1.25;
+      }
+      .checks {
+        display: grid;
+        gap: 12px;
+      }
+      .checks li {
+        display: grid;
+        grid-template-columns: 22px 1fr;
+        gap: 12px;
+      }
+      .checks svg {
+        margin-top: 5px;
+      }
+
+      /* ── O painel ─────────────────────────────────────────────────────── */
+      .panel {
+        background: var(--pale);
+      }
+      .panel .lead {
+        margin-top: 18px;
+      }
+      .shots {
+        display: grid;
+        gap: 34px;
+        margin-top: 44px;
+      }
+      figure {
+        margin: 0;
+      }
+      figure img {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: 10px;
+        box-shadow:
+          0 0 0 1px rgb(26 34 51 / 0.1),
+          0 26px 48px -26px rgb(26 34 51 / 0.45);
+      }
+      figcaption {
+        max-width: 56ch;
+        margin-top: 14px;
+        font-size: 16px;
+        line-height: 1.45;
+      }
+      .shots .tall img {
+        max-width: 330px;
+      }
+      @media (max-width: 719px) {
+        .shots .inbox img {
+          max-width: 330px;
+        }
+      }
+
+      /* ── Quem responde ────────────────────────────────────────────────── */
+      .night {
+        background: var(--night);
+        color: var(--on-night);
+      }
+      .night .lead {
+        margin-top: 18px;
+        color: var(--soft-on-night);
+      }
+      .cases {
+        margin-top: 40px;
+        border-top: 1px solid rgb(255 255 255 / 0.2);
+      }
+      .cases li {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 4px 18px;
+        align-items: start;
+        padding-block: 18px;
+        border-bottom: 1px solid rgb(255 255 255 / 0.2);
+      }
+      .cases q {
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1.3;
+        quotes: "“" "”";
+      }
+      .cases p {
+        grid-column: 1 / -1;
+        color: var(--soft-on-night);
+      }
+      .cases mark {
+        margin-right: 8px;
+        padding: 2px 9px;
+        border-radius: 4px;
+        background: var(--marker);
+        color: var(--on-marker);
+        font-size: 15px;
+        font-weight: 700;
+      }
+      .cases mark.robot {
+        background: #3a4b70;
+        color: #fff;
+      }
+      .cases button {
+        grid-area: 1 / 2;
+        min-height: 44px;
+        padding: 0 14px;
+        border: 1.5px solid rgb(255 255 255 / 0.55);
+        border-radius: 8px;
+        background: none;
+        font-weight: 700;
+      }
+      .cases button:hover {
+        border-color: #fff;
+        background: rgb(255 255 255 / 0.1);
+      }
+
+      /* ── As regras ────────────────────────────────────────────────────── */
+      .rules {
+        display: grid;
+        gap: 36px;
+      }
+      .rules li {
+        padding-block: 24px;
+        border-top: 1px solid var(--line);
+      }
+      .rules li:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+      .rules h3 {
+        font-size: 25px;
+        font-weight: 800;
+        font-stretch: 86%;
+      }
+      .rules p {
+        max-width: 60ch;
+        margin-top: 8px;
+        color: var(--soft);
+      }
+      .rules button {
+        min-height: 44px;
+        margin-top: 12px;
+        padding: 0 16px;
+        border: 1.5px solid var(--ink);
+        border-radius: 8px;
+        background: none;
+        font-weight: 700;
+      }
+      .rules button:hover {
+        background: var(--pale);
+      }
+
+      /* ── Os lembretes: a faixa é o tempo, com a noite no meio ─────────── */
+      .days {
+        padding-block: clamp(60px, 8vw, 116px) 0;
+      }
+      .days .lead {
+        margin-top: 18px;
+      }
+      .strip {
+        --sun: light-dark(#fff0a8, #ddcc88);
+        --dusk: #ffcf7d, #e58f78, #6f5583, #1a2233;
+        --dawn: #1a2233, #46548c, #e6a69a, #ffd98d;
+        margin-top: 44px;
+        background: var(--sun);
+        color: var(--on-marker);
+      }
+      .strip ul {
+        width: 100%;
+      }
+      .strip li {
+        display: grid;
+        gap: 6px;
+        padding: 34px max(4.5vw, 16px);
+      }
+      .strip li:first-child {
+        padding-bottom: 124px;
+        background: linear-gradient(var(--sun) calc(100% - 104px), var(--dusk));
+      }
+      .strip .dark {
+        background: #1a2233;
+      }
+      .strip .dark + li {
+        padding-top: 124px;
+        background: linear-gradient(var(--dawn), var(--sun) 104px);
+      }
+      .strip .moon {
+        display: none;
+      }
+      .strip time {
+        font-size: 24px;
+        font-weight: 800;
+        font-stretch: 80%;
+        line-height: 1.1;
+      }
+      .strip p {
+        font-size: 16px;
+        line-height: 1.4;
+      }
+      .strip .dark {
+        color: var(--on-night);
+      }
+      .proof {
+        padding-block: 34px clamp(60px, 8vw, 116px);
+      }
+      .proof p {
+        max-width: 74ch;
+      }
+
+      /* ── Limites e perguntas ──────────────────────────────────────────── */
+      .plain {
+        background: var(--pale);
+      }
+      .two {
+        display: grid;
+        gap: 56px;
+      }
+      .limits {
+        display: grid;
+        gap: 14px;
+        margin-top: 26px;
+      }
+      .limits li {
+        padding-left: 30px;
+        background: linear-gradient(var(--ink), var(--ink)) 0 0.72em / 16px 2px no-repeat;
+      }
+      .questions {
+        margin-top: 18px;
+      }
+      .questions details {
+        border-bottom: 1px solid var(--line);
+      }
+      .questions summary {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+        min-height: 60px;
+        padding-block: 12px;
+        font-size: 18px;
+        font-weight: 700;
+        line-height: 1.3;
+        cursor: pointer;
+        list-style: none;
+      }
+      .questions summary::-webkit-details-marker {
+        display: none;
+      }
+      .questions summary::after {
+        content: "";
+        flex: none;
+        width: 11px;
+        height: 11px;
+        margin: -6px 6px 0 0;
+        border: solid;
+        border-width: 0 2.4px 2.4px 0;
+        rotate: 45deg;
+        transition: rotate 0.2s;
+      }
+      .questions [open] summary::after {
+        margin-top: 6px;
+        rotate: 225deg;
+      }
+      .questions details p {
+        max-width: 62ch;
+        padding-bottom: 20px;
+        color: var(--soft);
+      }
+      .last {
+        text-align: center;
+      }
+      .last .page {
+        display: grid;
+        justify-items: center;
+        gap: 20px;
+      }
+      .last h2 {
+        max-width: 18em;
+      }
+      .last p {
+        max-width: 52ch;
+        font-size: 18px;
+      }
+      .foot {
+        padding-block: 44px;
+        font-size: 16px;
+      }
+      .foot .page {
+        display: grid;
+        gap: 22px;
+      }
+      .foot ul {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 22px;
+      }
+      .foot li a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+      }
+      .foot p {
+        max-width: 78ch;
+        color: var(--soft-on-night);
+        font-size: 15px;
+      }
+
+      /* ── Telas maiores ────────────────────────────────────────────────── */
+      @media (max-width: 899px) {
+        .nav > ul {
+          display: none;
+        }
+        .nav > .button {
+          display: none;
+        }
+      }
+      @media (min-width: 900px) {
+        .nav details {
+          display: none;
+        }
+        .strip {
+          position: relative;
+          display: block;
+          height: 330px;
+          padding: 0;
+          background: linear-gradient(
+            90deg,
+            var(--sun) 20%,
+            #ffcf7d 24%,
+            #e58f78 27%,
+            #6f5583 30%,
+            #1a2233 34% 56%,
+            #46548c 60%,
+            #e6a69a 64%,
+            #ffd98d 67%,
+            var(--sun) 71%
+          );
+        }
+        .strip ul {
+          position: relative;
+          width: min(100% - max(9vw, 32px), 1240px);
+          height: 100%;
+        }
+        .strip li,
+        .strip li:first-child,
+        .strip .dark + li {
+          position: absolute;
+          left: var(--at);
+          width: 19%;
+          padding: 0;
+          background: none;
+        }
+        .strip li::before {
+          content: "";
+          position: absolute;
+          left: -16px;
+          top: 4px;
+          bottom: 0;
+          border-left: 2px solid;
+        }
+        .strip .moon {
+          position: absolute;
+          top: 14px;
+          left: 37%;
+          display: block;
+        }
+        .strip .high {
+          top: 34px;
+        }
+        .strip .low {
+          bottom: 34px;
+        }
+        .reading {
+          grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+          gap: 64px;
+        }
+        .rules {
+          grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+          gap: 64px;
+        }
+        .rules h2 {
+          position: sticky;
+          top: 32px;
+        }
+        .two {
+          grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+          gap: 80px;
+        }
+        .cases li {
+          grid-template-columns: minmax(0, 6fr) minmax(0, 6fr) auto;
+          align-items: center;
+        }
+        .cases p {
+          grid-column: auto;
+        }
+        .cases button {
+          grid-area: 1 / 3;
+        }
+      }
+      @media (min-width: 720px) {
+        .scene {
+          grid-template-columns: 306px minmax(0, 1fr);
+          gap: 0;
+          align-items: start;
+        }
+        .phone {
+          z-index: 2;
+          height: 640px;
+          border: 9px solid #0f1522;
+          border-radius: 38px;
+        }
+        .phone header {
+          padding: 12px 6px 10px 18px;
+        }
+        .sheet {
+          margin: 20px 0 0 -22px;
+          padding: 32px 18px 16px 40px;
+        }
+        .window {
+          height: auto;
+        }
+        .day {
+          translate: none;
+        }
+        #whole {
+          display: none;
+        }
+        .note {
+          position: absolute;
+          z-index: 2;
+          right: 22px;
+          bottom: 78px;
+          width: min(330px, 74%);
+          rotate: -1.6deg;
+        }
+        .tool {
+          display: block;
+        }
+        /* No balcão, abaixo da folha: em cima dela, taparia o que está escrito. */
+        #pen {
+          right: -14px;
+          bottom: -62px;
+          transform: rotate(-9deg);
+        }
+        #highlighter {
+          right: -44px;
+          bottom: -112px;
+          transform: rotate(-4deg);
+        }
+        .fine {
+          max-width: calc(100% - 270px);
+          padding-bottom: 20px;
+        }
+        .shots {
+          grid-template-columns: repeat(12, minmax(0, 1fr));
+          gap: 56px 32px;
+        }
+        .shots .wide {
+          grid-column: span 12;
+        }
+        .shots .inbox {
+          grid-column: span 8;
+        }
+        .shots .tall {
+          grid-column: span 4;
+        }
+      }
+      @media (min-width: 1180px) {
+        .opening {
+          grid-template-columns: minmax(0, 390px) minmax(0, 1fr);
+          gap: 54px;
+          padding-block: 14px 84px;
+        }
+        .pitch {
+          padding-top: 48px;
+        }
+        .shots .wide {
+          grid-column: 1 / span 9;
+        }
+        .shots .phone-shot {
+          grid-column: span 3;
+          align-self: end;
+        }
+      }
+      @media (min-width: 720px) and (max-width: 1179px) {
+        .shots .phone-shot {
+          display: none;
+        }
+      }
+      @media (max-width: 719px) {
+        .shots .wide {
+          display: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+        *,
+        *::before {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="desk" id="topo">
+      <nav class="nav page" aria-label="Principal">
+        <a class="brand" href="#topo">AgendaIA</a>
+        <ul>
+          <li><a href="#leitura">Como funciona</a></li>
+          <li><a href="#painel">O painel</a></li>
+          <li><a href="#limites">Limites</a></li>
+          <li><a href="#perguntas">Perguntas</a></li>
+        </ul>
+        <a class="button" href="#conversa" data-try>Testar a conversa</a>
+        <details id="menu">
+          <summary>Menu</summary>
+          <ul>
+            <li><a href="#leitura">Como funciona</a></li>
+            <li><a href="#painel">O painel</a></li>
+            <li><a href="#limites">Limites</a></li>
+            <li><a href="#perguntas">Perguntas</a></li>
+          </ul>
+        </details>
+      </nav>
+
+      <div class="opening page">
+        <div class="pitch">
+          <h1>Quem chama no WhatsApp já sai com horário marcado</h1>
+          <p>
+            O AgendaIA responde na hora, mostra os horários que estão mesmo livres e só marca depois
+            do “sim” do cliente. Reclamação e cobrança ele passa para a sua equipe.
+          </p>
+          <div class="actions">
+            <a class="button" href="#conversa" data-try>Testar a conversa</a>
+            <a href="#painel">Ver o painel da equipe</a>
+          </div>
+          <p class="status">Em teste. Nenhum negócio usa no dia a dia ainda.</p>
+        </div>
+
+        <div>
+          <div class="scene" id="cena">
+            <section class="phone" id="conversa" aria-label="Conversa de teste">
+              <header>
+                <div>
+                  <strong>Barbearia do Largo</strong>
+                  <span id="clock">atendimento automático</span>
+                </div>
+                <button type="button" id="restart">Recomeçar</button>
+              </header>
+              <div class="chat" id="chat" role="log" aria-label="Mensagens" tabindex="0">
+                <noscript>Esta conversa precisa do JavaScript ligado no navegador.</noscript>
+              </div>
+              <div class="chips" id="chips" role="group" aria-label="Respostas prontas"></div>
+              <form class="compose" id="compose">
+                <label class="sr" for="message">Escreva como se fosse o cliente</label>
+                <input
+                  id="message"
+                  type="text"
+                  autocomplete="off"
+                  enterkeyhint="send"
+                  maxlength="300"
+                  placeholder="Escreva como o cliente"
+                />
+                <button type="submit" aria-label="Enviar">
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M10 16.5v-13M4.5 9 10 3.5 15.5 9" />
+                  </svg>
+                </button>
+              </form>
+            </section>
+
+            <section class="sheet" id="agenda" aria-label="Agenda da equipe">
+              <header>
+                <h2 id="day-name">Agenda da equipe</h2>
+                <button type="button" id="day-before" aria-label="Dia anterior">
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M12.5 4.5 7 10l5.5 5.5" />
+                  </svg>
+                </button>
+                <button type="button" id="day-after" aria-label="Dia seguinte">
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.4"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M7.5 4.5 13 10l-5.5 5.5" />
+                  </svg>
+                </button>
+              </header>
+              <div class="window" id="window"><div class="day" id="day"></div></div>
+              <div class="note" id="note" hidden>
+                <p>
+                  <strong>Esperando a equipe.</strong> <span id="note-reason"></span>
+                  <b id="note-urgent" hidden>Prioridade alta</b>
+                </p>
+                <p id="note-draft">
+                  Rascunho para conferir, ainda não enviado: <q id="note-text"></q>
+                </p>
+              </div>
+              <footer>
+                <p id="caption" aria-live="polite"></p>
+                <button type="button" id="skip" hidden></button>
+                <button type="button" id="whole" aria-expanded="false" aria-controls="day">
+                  Ver o dia inteiro
+                </button>
+              </footer>
+            </section>
+
+            <svg
+              class="tool"
+              id="pen"
+              width="220"
+              height="26"
+              viewBox="0 0 220 26"
+              aria-hidden="true"
+            >
+              <path d="M0 13 20 7v12Z" fill="#b9bec9" />
+              <path d="M0 13 6 11.2v3.6Z" fill="#1a2233" />
+              <rect x="20" y="5" width="52" height="16" rx="2" fill="#37445f" />
+              <path
+                d="M30 5v16M38 5v16M46 5v16M54 5v16M62 5v16"
+                stroke="#1a2233"
+                stroke-width="2"
+              />
+              <rect x="72" y="4" width="122" height="18" fill="#1a2233" />
+              <rect x="72" y="7" width="122" height="3" fill="#fff" opacity="0.2" />
+              <rect x="194" y="6" width="14" height="14" rx="2" fill="#b9bec9" />
+              <rect x="208" y="9" width="9" height="8" rx="3" fill="#8d94a3" />
+              <rect x="136" y="0" width="60" height="5" rx="2.5" fill="#d5d9e2" />
+            </svg>
+            <svg
+              class="tool"
+              id="highlighter"
+              width="230"
+              height="38"
+              viewBox="0 0 230 38"
+              aria-hidden="true"
+            >
+              <path d="M0 24 14 11v16Z" fill="#f6c914" />
+              <path d="M14 9h14v20H14Z" fill="#3a4152" />
+              <path
+                d="M28 6h18l10-3h122a6 6 0 0 1 6 6v20a6 6 0 0 1-6 6H56l-10-3H28Z"
+                fill="#ffd60a"
+              />
+              <path d="M56 3h122a6 6 0 0 1 6 6H50Z" fill="#fff" opacity="0.45" />
+              <path d="M50 29h134a6 6 0 0 1-6 6H56Z" fill="#7a5b00" opacity="0.25" />
+              <path d="M96 9h54v20H96Z" fill="#1a2233" />
+              <path d="M184 7h36a8 8 0 0 1 8 8v8a8 8 0 0 1-8 8h-36Z" fill="#1a2233" />
+              <path d="M184 10h38" stroke="#fff" stroke-width="2.5" opacity="0.25" />
+            </svg>
+          </div>
+          <p class="fine">
+            Aqui você é o cliente. A barbearia é inventada, e nada do que você escreve sai deste
+            aparelho. Quem responde e marca é o código do AgendaIA; só a leitura das frases é mais
+            simples que a do modelo de IA usado no sistema.
+          </p>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="band" id="leitura">
+        <div class="page reading">
+          <div>
+            <h2>A IA lê a frase. Quem confere é a sua agenda</h2>
+            <p class="lead">
+              O modelo devolve o pedido em campos e diz o quanto tem de certeza. Preço, duração e
+              horário livre saem do seu cadastro, e quem grava o horário é um código sem IA nenhuma.
+            </p>
+          </div>
+          <div class="slip">
+            <blockquote id="said">
+              Oi! Quero corte e barba quarta às 17h, tanto faz com quem
+            </blockquote>
+            <dl>
+              <div>
+                <dt>Serviço</dt>
+                <dd id="field-service">Corte + barba</dd>
+              </div>
+              <div>
+                <dt>Com quem</dt>
+                <dd id="field-professional">Tanto faz</dd>
+              </div>
+              <div>
+                <dt>Dia</dt>
+                <dd id="field-date">Quarta-feira</dd>
+              </div>
+              <div>
+                <dt>Hora</dt>
+                <dd id="field-time">17:00</dd>
+              </div>
+            </dl>
+            <div>
+              <h3>O que a agenda confere antes de oferecer</h3>
+              <ul class="checks" style="margin-top: 14px">
+                <li>
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 18 18"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m2.5 9.5 4.3 4.3L15.5 4.5" />
+                  </svg>
+                  <span>O negócio abre nesse dia, contando feriado e dia fechado.</span>
+                </li>
+                <li>
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 18 18"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m2.5 9.5 4.3 4.3L15.5 4.5" />
+                  </svg>
+                  <span>Quem vai atender faz esse serviço e está no turno, fora do almoço.</span>
+                </li>
+                <li>
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 18 18"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="m2.5 9.5 4.3 4.3L15.5 4.5" />
+                  </svg>
+                  <span
+                    >O serviço inteiro cabe antes do próximo cliente, com o intervalo que você
+                    pediu.</span
+                  >
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band panel" id="painel">
+        <div class="page">
+          <h2>No painel, amarelo é o que espera por alguém</h2>
+          <p class="lead">
+            A equipe marca, muda, bloqueia horário e registra falta por aqui, no computador ou no
+            celular. O que está certo fica azul, e o olho vai direto para o resto.
+          </p>
+          <div class="shots">
+            <figure class="wide">
+              <img
+                src="fotos/agenda.webp"
+                width="1696"
+                height="1504"
+                loading="lazy"
+                alt="Agenda de terça-feira, 29 de dezembro, com três profissionais lado a lado. Três horários estão em amarelo, à espera da confirmação do cliente, e os outros, em azul."
+              />
+              <figcaption>
+                O dia de todos, lado a lado. Tiago, João Pedro e Eduardo ainda não disseram se vêm.
+              </figcaption>
+            </figure>
+            <figure class="tall phone-shot">
+              <img
+                src="fotos/agenda-celular.webp"
+                width="780"
+                height="1600"
+                loading="lazy"
+                alt="A mesma agenda na tela do celular, com um aviso amarelo no topo: duas conversas esperam pela equipe."
+              />
+              <figcaption>A mesma agenda no celular de quem está atendendo.</figcaption>
+            </figure>
+            <figure class="inbox">
+              <picture>
+                <source
+                  media="(max-width: 719px)"
+                  srcset="fotos/conversa-celular.webp"
+                  width="780"
+                  height="1600"
+                />
+                <img
+                  src="fotos/conversa.webp"
+                  width="1696"
+                  height="1504"
+                  loading="lazy"
+                  alt="Tela de atendimentos com a conversa de uma cliente que reclamou do corte. O robô chamou a equipe, e há uma sugestão de resposta escrita, com os botões Enviar e Escrever do zero."
+                />
+              </picture>
+              <figcaption>
+                Renata reclamou do corte, e o robô chamou a equipe. A sugestão de resposta fica
+                pronta, mas só sai quando alguém aperta Enviar.
+              </figcaption>
+            </figure>
+            <figure class="tall">
+              <img
+                src="fotos/pagina-publica.webp"
+                width="780"
+                height="1560"
+                loading="lazy"
+                alt="Página de agendamento no celular: corte e barba, tanto faz com quem, os dias em botões e os horários livres de terça-feira à tarde."
+              />
+              <figcaption>
+                Quem não quer conversar marca por um link, nos mesmos horários livres.
+              </figcaption>
+            </figure>
+          </div>
+          <p class="lead" style="margin-top: 34px; font-size: 16px">
+            Telas do sistema com a barbearia de exemplo. As pessoas são inventadas.
+          </p>
+        </div>
+      </section>
+
+      <section class="band night" id="equipe">
+        <div class="page">
+          <h2>Reclamação, cobrança e saúde vão para uma pessoa</h2>
+          <p class="lead">
+            O robô avisa o cliente, para de responder e põe a conversa no topo da lista da equipe.
+            Mande uma destas frases e veja o que ele faz.
+          </p>
+          <ul class="cases" id="cases">
+            <li>
+              <q>Tem estacionamento?</q>
+              <p><mark class="robot">Robô</mark> Responde com o texto que o negócio cadastrou.</p>
+              <button type="button" aria-label="Mandar: Tem estacionamento?">Mandar</button>
+            </li>
+            <li>
+              <q>Vou chegar atrasado</q>
+              <p><mark class="robot">Robô</mark> Explica a tolerância, também cadastrada.</p>
+              <button type="button" aria-label="Mandar: Vou chegar atrasado">Mandar</button>
+            </li>
+            <li>
+              <q>Fiquei esperando 40 minutos, péssimo atendimento</q>
+              <p><mark>Equipe</mark> Chega com uma sugestão de resposta escrita.</p>
+              <button
+                type="button"
+                aria-label="Mandar: Fiquei esperando 40 minutos, péssimo atendimento"
+              >
+                Mandar
+              </button>
+            </li>
+            <li>
+              <q>Cobraram duas vezes no meu cartão</q>
+              <p><mark>Equipe</mark> Dinheiro o robô não discute.</p>
+              <button type="button" aria-label="Mandar: Cobraram duas vezes no meu cartão">
+                Mandar
+              </button>
+            </li>
+            <li>
+              <q>Tive uma reação alérgica</q>
+              <p><mark>Equipe</mark> Entra com prioridade alta.</p>
+              <button type="button" aria-label="Mandar: Tive uma reação alérgica">Mandar</button>
+            </li>
+            <li>
+              <q>Quero falar com uma pessoa</q>
+              <p><mark>Equipe</mark> Na primeira vez que pedir.</p>
+              <button type="button" aria-label="Mandar: Quero falar com uma pessoa">Mandar</button>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="page rules">
+          <h2>Regras que nenhuma conversa contorna</h2>
+          <ul>
+            <li>
+              <h3>“Ok” não marca nada</h3>
+              <p>
+                Só um “sim” à pergunta que está aberta muda a agenda. Quem responde “ok”, “valeu” ou
+                um joinha recebe a pergunta de novo.
+              </p>
+              <button type="button" id="try-ok">Responder só “ok”</button>
+            </li>
+            <li>
+              <h3>Cada horário é de um cliente só</h3>
+              <p>
+                Se duas pessoas confirmam a mesma hora no mesmo instante, o banco de dados aceita a
+                primeira e recusa a segunda, que recebe outros horários para escolher.
+              </p>
+            </li>
+            <li>
+              <h3>O preço é o do cadastro</h3>
+              <p>
+                Pedir desconto na conversa, ou mandar o robô ignorar as regras, não muda valor nem
+                horário. Desconto continua sendo assunto seu.
+              </p>
+            </li>
+            <li>
+              <h3>Sem IA, o atendimento segue por menu</h3>
+              <p>
+                Se o modelo sair do ar, o cliente responde com números e marca do mesmo jeito. Se o
+                WhatsApp cair, o painel continua abrindo. O envio é tentado de novo por uma hora, e
+                o que não sair fica em “Envios que não chegaram”, para você decidir.
+              </p>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="days" id="lembretes">
+        <div class="page">
+          <h2>Na véspera, ele pergunta se a pessoa vem</h2>
+          <p class="lead">
+            Quem responde “não” já pode remarcar ou cancelar ali mesmo. A hora que sobra é oferecida
+            a quem entrou na lista de espera, uma pessoa por vez.
+          </p>
+        </div>
+        <div class="strip">
+          <svg class="moon" width="220" height="150" viewBox="0 0 220 150" aria-hidden="true">
+            <path d="M128 24a38 38 0 1 0 34 58 32 32 0 0 1-34-58Z" fill="#f6eebf" />
+            <g fill="#fff">
+              <circle cx="24" cy="40" r="1.6" />
+              <circle cx="58" cy="104" r="1.3" />
+              <circle cx="70" cy="22" r="1.1" />
+              <circle cx="186" cy="30" r="1.5" />
+              <circle cx="204" cy="96" r="1.2" />
+              <circle cx="176" cy="126" r="1.7" />
+            </g>
+          </svg>
+          <ul class="page">
+            <li class="high" style="--at: 3%">
+              <time>terça, 17h</time>
+              <p>“Podemos contar com você amanhã, às 17h? Responda SIM ou NÃO.”</p>
+            </li>
+            <li class="low dark" style="--at: 36%">
+              <time>terça, 23h10</time>
+              <p>Outro cliente cancela a quinta-feira. De madrugada, ninguém recebe oferta.</p>
+            </li>
+            <li class="high" style="--at: 66%">
+              <time>quarta, 8h</time>
+              <p>A vaga vai para o primeiro da lista, que tem 30 minutos para aceitar.</p>
+            </li>
+            <li class="low" style="--at: 82%">
+              <time>quarta, 15h</time>
+              <p>Último lembrete, duas horas antes do atendimento.</p>
+            </li>
+          </ul>
+        </div>
+        <div class="page proof">
+          <p>
+            Você escolhe quantos lembretes saem, com que antecedência e o horário de silêncio.
+            Lembrete por mensagem funciona: em
+            <a
+              href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5093388/"
+              target="_blank"
+              rel="noopener"
+              >16 estudos reunidos em 2016</a
+            >, as faltas caíram 25%. Todos foram feitos em serviços de saúde; em salão e barbearia,
+            não encontramos medição.
+          </p>
+        </div>
+      </section>
+
+      <section class="band plain">
+        <div class="page two">
+          <div id="limites">
+            <h2>O que ele ainda não faz</h2>
+            <ul class="limits">
+              <li>Cobrar sinal ou receber pagamento.</li>
+              <li>Ouvir áudio ou ver foto. Ele pede para a pessoa escrever.</li>
+              <li>Conversar com o Google Agenda.</li>
+              <li>Mandar promoção para a lista inteira de clientes.</li>
+              <li>
+                Rodar no dia a dia de um negócio. Faltam a conta do WhatsApp na Meta, a chave do
+                modelo de IA e o primeiro cliente.
+              </li>
+            </ul>
+          </div>
+          <div id="perguntas">
+            <h2>Perguntas</h2>
+            <div class="questions" id="questions">
+              <details open>
+                <summary>Serve para clínica, salão ou estúdio?</summary>
+                <p>
+                  Serve para quem trabalha com hora marcada. Serviços, durações, preços, equipe,
+                  turnos, feriados e mensagens são os que você cadastrar. A barbearia daqui é só o
+                  exemplo.
+                </p>
+              </details>
+              <details>
+                <summary>Uso o meu número de sempre?</summary>
+                <p>
+                  O robô precisa de um número só dele. Se a equipe responder pelo aplicativo no
+                  mesmo número, os dois falam com o cliente ao mesmo tempo, e o robô não vê o que
+                  foi dito.
+                </p>
+              </details>
+              <details>
+                <summary>A IA pode inventar um preço ou um horário?</summary>
+                <p>
+                  O que o cliente recebe do robô é montado com o seu cadastro e a sua agenda. O
+                  texto que a IA escreve com as palavras dela é a sugestão de resposta, e essa só
+                  sai quando alguém da equipe manda.
+                </p>
+              </details>
+              <details>
+                <summary>O cliente precisa instalar alguma coisa?</summary>
+                <p>Não. Ele conversa pelo WhatsApp ou marca por um link, no navegador.</p>
+              </details>
+              <details>
+                <summary>E quem não quiser receber lembrete?</summary>
+                <p>
+                  Responde PARAR e deixa de receber lembretes e ofertas de vaga. Continua podendo
+                  marcar, e RECEBER liga tudo de novo.
+                </p>
+              </details>
+              <details>
+                <summary>O que acontece com os dados dos clientes?</summary>
+                <p>
+                  Quem é dono do negócio baixa ou apaga os dados de um cliente quando ele pede. As
+                  conversas são apagadas sozinhas depois de 180 dias, ou no prazo que você escolher.
+                </p>
+              </details>
+              <details>
+                <summary>Quanto vai custar?</summary>
+                <p>
+                  Ainda não tem preço. A Meta cobra por parte das mensagens do WhatsApp, e a conta
+                  final depende do movimento de cada negócio.
+                </p>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band desk last">
+        <div class="page">
+          <h2>Escreva como o seu cliente mais enrolado escreve</h2>
+          <p>
+            Troque o dia no meio da frase, responda pela metade, mude de ideia. É o jeito mais
+            rápido de saber se serve para você.
+          </p>
+          <a class="button" href="#conversa" data-try>Voltar à conversa</a>
+          <a id="contact" hidden>Falar com quem fez</a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="night foot">
+      <div class="page">
+        <a class="brand" href="#topo">AgendaIA</a>
+        <ul>
+          <li><a href="#leitura">Como funciona</a></li>
+          <li><a href="#painel">O painel</a></li>
+          <li><a href="#equipe">Quem responde</a></li>
+          <li><a href="#lembretes">Lembretes</a></li>
+          <li><a href="#limites">Limites</a></li>
+          <li><a href="#perguntas">Perguntas</a></li>
+        </ul>
+        <p>
+          Agendamento pelo WhatsApp para quem trabalha com hora marcada. WhatsApp é marca da Meta,
+          que não tem relação com este projeto.
+        </p>
+      </div>
+    </footer>
+
+    <script>
+      /* página */
+    </script>
+    <script type="module">
+      const h = self.claude?.hot,
+        $ = (i) => document.getElementById(i),
+        v = (e) => (/checkbox|radio/.test(e.type) ? e.checked : e.value),
+        was = {},
+        t = {},
+        L = new Promise((r) => addEventListener("DOMContentLoaded", r)).then(() =>
+          document.querySelectorAll("input,textarea,select").forEach((e) => {
+            if (
+              /^[cr]|-o/.test(e.type) ||
+              !/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(
+                [
+                  "",
+                  e.type,
+                  e.id,
+                  e.name,
+                  e.autocomplete,
+                  e.ariaLabel,
+                  e.placeholder,
+                  e.labels?.[0]?.textContent,
+                  "",
+                ]
+                  .join()
+                  .replace(/[A-Z]+/g, (c) => " " + c),
+              )
+            )
+              was[e.id] = v(e);
+          }),
+        );
+      let n = 0;
+      for (const x of ["keydown", "pointerdown"])
+        addEventListener(x, (e) => e.isTrusted && (n = 0), true);
+      addEventListener(
+        "input",
+        (e) => {
+          t[e.target.id] = 1;
+          h?.snapshot(() => ({
+            _: Object.keys(t)
+              .filter((i) => i in was && $(i))
+              .map((i) => [i, was[i], v($(i))]),
+            n: n + 1,
+          }));
+        },
+        true,
+      );
+      h?.ready(async (d) => {
+        await L;
+        if ((n = d.n | 0) < 9)
+          d._?.forEach(([i, a, b]) => {
+            const e = $(i),
+              c = e && v(e);
+            if (e && was[i] === a && c !== b)
+              if (b === !!b) e.click();
+              else if (((e.value = b), e.value !== b)) e.value = c;
+              else
+                for (const x of ["input", "change"])
+                  e.dispatchEvent(new Event(x, { bubbles: true }));
+          });
+      });
+    </script>
+  </body>
+</html>
