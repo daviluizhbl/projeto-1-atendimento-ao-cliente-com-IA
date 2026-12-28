@@ -21,6 +21,8 @@ export type AtomValue = { type: "day"; atom: DayAtom } | { type: "hours"; atom: 
 
 export interface Atom {
   value: AtomValue;
+  /** O lugar dele na lista de tokens. */
+  at: number;
   /** As palavras que o dizem, de `from` até antes de `to`. */
   from: number;
   to: number;
@@ -75,7 +77,10 @@ export function tokenize(canon: Canon, { today, asked }: { today: Today; asked: 
     const hours = readHours(canon, index, { asked, followsClock: previous === "clock" });
     const cue = readCue(canon, index);
     const longestNext = Math.max(day?.next ?? 0, hours?.next ?? 0);
-    const base = { from: index, role: "wanted" as const, isLeaving: false, isFix: false };
+    const base = {
+      ...{ at: tokens.length, from: index, role: "wanted" as const },
+      ...{ isLeaving: false, isFix: false },
+    };
     if (cue && cue.next > longestNext) {
       tokens.push({ cue: cue.value, from: index, to: cue.next });
       index = cue.next;
@@ -92,10 +97,14 @@ export function tokenize(canon: Canon, { today, asked }: { today: Today; asked: 
   return tokens;
 }
 
+/** Entre dois itens cabem ", ou não": mais que isso, já não é a mesma lista. */
+const MOST_LINKS = 4;
+
 /** O que veio antes, se só há "ou", "e" ou vírgula depois dele. */
 function lastOfList(tokens: readonly Token[]): "number" | "clock" | null {
+  const isLink = (at: number) => isCue(tokens[at], "or", "and", "comma", "not");
   let index = tokens.length - 1;
-  while (isCue(tokens[index], "or", "and", "comma", "not")) index -= 1;
+  while (tokens.length - index <= MOST_LINKS && isLink(index)) index -= 1;
   const token = tokens[index];
   if (index === tokens.length - 1 || !isAtom(token)) return null;
   const { type, atom } = token.value;
@@ -105,11 +114,19 @@ function lastOfList(tokens: readonly Token[]): "number" | "clock" | null {
 
 const ENDS: Cue[] = ["stop", "question"];
 
+/**
+ * Até onde se olha em volta de uma palavra. Nenhuma frase tem tantos dias e horas, e sem o limite
+ * uma mensagem gigante de "não, não, não" prenderia o processo.
+ */
+const REACH = 40;
+
+const ahead = (tokens: readonly Token[], from: number): Token[] => tokens.slice(from, from + REACH);
+
 /** Do token `from` até a próxima vírgula ou o fim da frase. */
 function segment(tokens: readonly Token[], from: number): Token[] {
-  const rest = tokens.slice(from);
-  const end = rest.findIndex((token) => isCue(token, "comma", ...ENDS));
-  return end === -1 ? rest : rest.slice(0, end);
+  const near = ahead(tokens, from);
+  const end = near.findIndex((token) => isCue(token, "comma", ...ENDS));
+  return end === -1 ? near : near.slice(0, end);
 }
 
 /** "Não tem como ser sexta?": com a interrogação, é um pedido educado. */
@@ -122,7 +139,7 @@ function isPolite(tokens: readonly Token[], index: number): boolean {
 function listBefore(tokens: readonly Token[], index: number): Atom[] {
   const atoms: Atom[] = [];
   let hasAnd = false;
-  for (let at = index - 1; at >= 0; at -= 1) {
+  for (let at = index - 1; at >= Math.max(0, index - REACH); at -= 1) {
     const token = tokens[at];
     if (isAtom(token)) {
       atoms.push(token);
@@ -155,34 +172,26 @@ function continuesAfterComma(
   const [next] = atoms;
   if (after.some((token) => isCue(token, "yes", "book"))) return false;
   if (!next) return true;
-  const previous = tokens.slice(0, index).findLast(isAtom);
-  if (!previous || tokens.slice(0, index).findLastIndex(isAtom) < lastStart(tokens, index)) {
-    return true;
-  }
+  // Desde o último "não posso", "meu horário"... é o mesmo assunto.
+  const before = tokens.slice(Math.max(0, index - REACH), index);
+  const start = before.findLastIndex(
+    (token) => !isAtom(token) && !isCue(token, "comma", "or", "and"),
+  );
+  const previous = before.slice(start + 1).findLast(isAtom);
+  if (!previous) return true;
   const isSameType = next.value.type === previous.value.type;
   const hasBoth = new Set(atoms.map(({ value }) => value.type)).size > 1;
   if (!isSameType) return !hasBoth && !isBusy;
   if (role !== "unwanted") return false;
   // "Não posso segunda, terça e quarta" recusa as três. "Não posso quinta, sexta" oferece a sexta.
-  const list = tokens.slice(index + 1, index + 1 + rest(tokens, index + 1));
+  const near = ahead(tokens, index + 1);
+  const end = near.findIndex((token) => isCue(token, "yes", "book", "to", ...ENDS));
+  const list = end === -1 ? near : near.slice(0, end);
   return (
     list.some((token) => isCue(token, "and")) ||
     list.some((token) => isCue(token, "not") && token.to - token.from === 1) ||
     list.filter(isAtom).length > 1
   );
-}
-
-/** Quantos tokens faltam para o fim da frase, ou para algo que mude de assunto. */
-function rest(tokens: readonly Token[], from: number): number {
-  const end = tokens.slice(from).findIndex((token) => isCue(token, "yes", "book", "to", ...ENDS));
-  return end === -1 ? tokens.length - from : end;
-}
-
-/** Onde começou o que se diz agora: depois do último "não posso", "meu horário"... */
-function lastStart(tokens: readonly Token[], index: number): number {
-  return tokens
-    .slice(0, index)
-    .findLastIndex((token) => !isAtom(token) && !isCue(token, "comma", "or", "and"));
 }
 
 export interface Hints {

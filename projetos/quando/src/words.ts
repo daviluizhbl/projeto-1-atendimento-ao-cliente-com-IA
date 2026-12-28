@@ -13,6 +13,8 @@ export interface Word {
 interface Piece extends Word {
   /** Encostada na anterior: "15h" são duas partes coladas. */
   isGlued: boolean;
+  /** Com as letras repetidas que `text` já juntou: "feveeeiro". */
+  typed: string;
   /** Tinha cedilha: "março" é o mês, e "marco" pode ser "eu marco". */
   hasCedilla: boolean;
 }
@@ -28,9 +30,11 @@ const PIECE = /\d+|(?:(?![ªº])[\p{L}\p{M}])+|\n|\S/gu;
 function cut(text: string): Piece[] {
   const pieces: Piece[] = [];
   for (const { 0: raw, index } of text.matchAll(PIECE)) {
+    const typed = plain(raw);
     pieces.push({
       // "Hojeee" e "siiim": três letras iguais seguidas são só empolgação.
-      text: plain(raw).replace(/(\p{L})\1{2,}/gu, "$1"),
+      text: typed.replace(/(\p{L})\1{2,}/gu, "$1"),
+      typed,
       start: index,
       end: index + raw.length,
       isGlued: pieces.at(-1)?.end === index,
@@ -61,10 +65,13 @@ const ALIASES = new Map(
     ...{ amnh: "amanha", amnha: "amanha", amanh: "amanha", amn: "amanha", amanhan: "amanha" },
     ...{ dps: "depois", dpois: "depois", antis: "antes" },
     ...{ tersa: "terca", terxa: "terca", sesta: "sexta", sexra: "sexta", sezta: "sexta" },
+    ...{ sgd: "segunda", sgda: "segunda", qrt: "quarta", qrta: "quarta", qnta: "quinta" },
+    ...{ sxt: "sexta", sxta: "sexta", sbd: "sabado", sabd: "sabado", domg: "domingo" },
     ...{ sabadao: "sabado", domingao: "domingo", feiras: "feira", fera: "feira", fira: "feira" },
     ...{ pra: "para", pro: "para o", pros: "para os", pras: "para as", p: "para", pa: "para" },
     ...{ q: "que", prox: "proxima", proximas: "proxima", proximos: "proximo", mesma: "mesmo" },
     ...{ msm: "mesmo", msma: "mesmo", ateh: "ate", apartir: "a partir", daki: "daqui" },
+    ...{ daqi: "daqui", daui: "daqui", dqui: "daqui" },
     ...{ n: "nao", naum: "nao", ñ: "nao", nn: "nao", tbm: "tambem", tb: "tambem" },
     ...{ hs: "h", hr: "h", hrs: "h", hora: "horas", oras: "horas", ora: "horas" },
     ...{ mins: "min", minuto: "min", minutos: "min", minutinhos: "min", minutinho: "min" },
@@ -81,7 +88,7 @@ const ALIASES = new Map(
 
 const SHORT_WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"];
 
-const MONTHS = [
+export const MONTHS = [
   ...["janeiro", "fevereiro", "marco", "abril", "maio", "junho"],
   ...["julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
 ];
@@ -93,7 +100,7 @@ const MONTHS = [
 const CORRECTABLE = [
   ...["domingo", "segunda", "quarta", "quinta", "sabado"],
   ...["janeiro", "fevereiro", "agosto", "setembro", "outubro", "novembro", "dezembro"],
-  ...["amanha", "depois", "semana", "proxima", "proximo", "madrugada"],
+  ...["amanha", "depois", "semana", "proxima", "proximo", "madrugada", "daqui"],
 ];
 
 /** Palavras de verdade a uma letra das de cima, tiradas do dicionário VERO (veja o README). */
@@ -120,9 +127,15 @@ export function isOneEditAway(typed: string, target: string): boolean {
   return left.length === 2 && right.length === 2 && left[0] === right[1] && left[1] === right[0];
 }
 
-function corrected(typed: string): string {
-  if (typed.length < 5 || REAL_WORDS.has(typed) || CORRECTABLE.includes(typed)) return typed;
-  return CORRECTABLE.find((target) => isOneEditAway(typed, target)) ?? typed;
+function corrected(typed: string): string | null {
+  if (typed.length < 5 || REAL_WORDS.has(typed) || CORRECTABLE.includes(typed)) return null;
+  return closest(typed, CORRECTABLE);
+}
+
+/** O único a uma letra de distância. "Quanta" está a uma de quarta e a uma de quinta: nenhum. */
+function closest(typed: string, targets: readonly string[]): string | null {
+  const close = targets.filter((target) => isOneEditAway(typed, target));
+  return close.length === 1 ? (close[0] ?? null) : null;
 }
 
 /** O que costuma vir junto de um dia abreviado. "Ter" e "dom" sozinhos são outras palavras. */
@@ -130,7 +143,16 @@ const BEFORE_SHORT = new Set([
   ...["na", "no", "pra", "para", "p", "proxima", "prox", "essa", "esse", "nessa", "nesse"],
   ...["toda", "todo", "a", "ate", "/", "-", "de", "e", "ou", ","],
 ]);
-const AFTER_SHORT = new Set(["/", "-", ",", "que", "feira", "as", "a", "de", "e", "ou", "."]);
+const AFTER_SHORT = new Set([
+  ...["/", "-", ",", "que", "q", "feira", "as", "a", "de", "e", "ou", ".", "?", "!", ")", "\n"],
+]);
+
+/** "Ter?": o dia, a pontuação e um sorriso. */
+const MOST_ALONE = 6;
+const isOtherWord =
+  (index: number) =>
+  ({ text }: Piece, at: number): boolean =>
+    at !== index && /\p{L}/u.test(text);
 
 function weekdayFromShort(pieces: readonly Piece[], index: number): string | null {
   const weekday = SHORT_WEEKDAYS.indexOf(pieces[index]?.text ?? "");
@@ -143,16 +165,37 @@ function weekdayFromShort(pieces: readonly Piece[], index: number): string | nul
     [",", "/", "-", "a", "e", "ou", "ate"].includes(pieces[index + offset / 2]?.text ?? "");
   const isInList = isNearDay(2) || isNearDay(-2);
   const isRisky = weekday === 0 || weekday === 2;
-  const isAlone = pieces.every(({ text }, at) => at === index || !/\p{L}/u.test(text));
+  const isAlone = pieces.length <= MOST_ALONE && !pieces.some(isOtherWord(index));
   const fits = isRisky
     ? isInList || isAlone || isNumber(next) || previous === "na" || previous === "no"
     : isInList ||
       isAlone ||
       isNumber(next) ||
       BEFORE_SHORT.has(previous ?? "") ||
-      AFTER_SHORT.has(next ?? "");
+      next === undefined ||
+      AFTER_SHORT.has(next);
   return fits ? (WEEKDAYS[weekday] ?? null) : null;
 }
+
+const TEN_AFTER = new Set([
+  "h",
+  "hs",
+  "hrs",
+  "horas",
+  "e",
+  "em",
+  "da",
+  "para",
+  "pra",
+  "pras",
+  "min",
+]);
+
+/** Um mês que tanto pode ser um como outro: "juho". */
+export const SOME_MONTH = "mes?";
+
+/** A uma letra de "maio", e palavras de verdade. */
+const NOT_MAY = new Set(["mais", "maior", "mao", "meio", "raio"]);
 
 /**
  * "25 dez", "10/mar", "3 de set", "10 de abriu". Sem um número antes, "mar", "set" e "abriu" são
@@ -165,16 +208,26 @@ function monthAfterNumber(pieces: readonly Piece[], index: number): string | nul
     (["de", "/", "-"].includes(previous ?? "") && isDayNumber(pieces, index - 2));
   const typed = pieces[index]?.text ?? "";
   if (!isAfterNumber || typed.length < 3) return null;
-  const isMonth = (month: string) =>
-    month === typed ||
-    month.slice(0, 3) === typed ||
-    (typed.length > 3 && isOneEditAway(typed, month));
-  return MONTHS.find(isMonth) ?? null;
+  // "Dia 25 dez" é dezembro. "Dia 25 dez horas", "25/02 dez e meia" e "às 8:35, dez de maio", dez.
+  const next = pieces[index + 1]?.text;
+  const isTen =
+    TEN_AFTER.has(next ?? "") ||
+    pieces[index - 2]?.text === "/" ||
+    (next === "de" && isMonthName(pieces[index + 2]?.text));
+  if (typed === "dez" && previous !== "de" && previous !== "/" && isTen) return null;
+  const exact = MONTHS.find((month) => month === typed || month.slice(0, 3) === typed);
+  if (exact) return exact;
+  const spellings = [typed, pieces[index]?.typed ?? ""];
+  const close = MONTHS.filter((month) => spellings.some((one) => isOneEditAway(one, month)));
+  // "10 mais" não é "10 maio". Já "10 de maoi" só pode ser.
+  if (close[0] === "maio" && (NOT_MAY.has(typed) || isNumber(previous))) return null;
+  return close.length > 1 ? SOME_MONTH : (close[0] ?? null);
 }
 
 const isDayNumber = (pieces: readonly Piece[], index: number): boolean => {
   const text = pieces[index]?.text ?? "";
-  return isNumber(text) || NUMBERS.has(text) || text === "primeiro";
+  const isOrdinal = ORDINAL_MARKS.includes(text) && isNumber(pieces[index - 1]?.text);
+  return isOrdinal || isNumber(text) || NUMBERS.has(text) || text === "primeiro";
 };
 
 const BEFORE_MONTH = new Set([
@@ -195,20 +248,27 @@ function respelled(pieces: readonly Piece[], index: number): string {
   const { text } = pieces[index] as Piece;
   const next = pieces[index + 1]?.text;
   if (text === "num") return AFTER_NOT.has(next ?? "") ? "nao" : "em um";
+  // "Dia um" e "um de maio". Nos outros lugares, "um" é artigo.
+  const isFirst = next === "de" && isMonthName(pieces[index + 2]?.text);
+  if (text === "um" && (pieces[index - 1]?.text === "dia" || isFirst)) return "1";
   if (isVerbToBook(pieces, index)) return "marcar";
   // "Quita feira" e "cesta feira": ao lado de "feira", só pode ser um dia.
   if (next === "feira" || next === "feiras") {
-    const weekday = WEEKDAYS.find((name) => isOneEditAway(text, name));
-    if (weekday ?? text === "cesta") return weekday ?? "sexta";
+    const weekday = text === "cesta" ? "sexta" : closest(text, WEEKDAYS);
+    if (weekday) return weekday;
   }
   return (
     weekdayFromShort(pieces, index) ??
     monthAfterNumber(pieces, index) ??
     ALIASES.get(text) ??
     NUMBERS.get(text)?.toString() ??
-    corrected(text)
+    corrected(text) ??
+    corrected((pieces[index] as Piece).typed) ??
+    text
   );
 }
+
+const ORDINAL_MARKS = ["º", "°", "o"];
 
 /** "2ª", "3a feira", "1º": o número colado a uma letra que o torna ordinal. */
 function ordinal(pieces: readonly Piece[], index: number): string | null {
@@ -217,7 +277,7 @@ function ordinal(pieces: readonly Piece[], index: number): string | null {
   const value = Number(piece.text);
   if (["ª", "a"].includes(mark.text) && value >= 2 && value <= 6)
     return WEEKDAYS[value - 1] ?? null;
-  if (["º", "°", "o"].includes(mark.text) && value >= 1 && value <= 31) {
+  if (ORDINAL_MARKS.includes(mark.text) && value >= 1 && value <= 31) {
     return value === 1 ? "1o" : piece.text;
   }
   return null;
@@ -230,9 +290,33 @@ const wasSpelled = (piece: Piece | undefined): boolean =>
 function tens(pieces: readonly Piece[], index: number): string | null {
   const [first, and, unit] = [pieces[index], pieces[index + 1], pieces[index + 2]];
   if (!wasSpelled(first) || and?.text !== "e" || !wasSpelled(unit)) return null;
-  const ten = NUMBERS.get(first?.text ?? "") ?? 0;
-  const one = ["um", "uma"].includes(unit?.text ?? "") ? 1 : (NUMBERS.get(unit?.text ?? "") ?? 0);
-  return ten >= 20 && one >= 1 && one <= 9 ? String(ten + one) : null;
+  const isDate = pieces[index + 3]?.text === "de" && isMonthName(pieces[index + 4]?.text);
+  const ten = tenNamed(first?.text ?? "", isDate);
+  const one = unitNamed(unit?.text ?? "");
+  return ten >= 20 && one !== null ? String(ten + one) : null;
+}
+
+const NOT_TENS = new Set(["tinta", "trinca", "viste", "vinde"]);
+
+const isMonthName = (text: string | undefined): boolean => MONTHS.includes(text ?? "");
+
+/** Antes de "e cinco", "vinet" só pode ser vinte. Já "tinta e um corte" é tinta mesmo. */
+function tenNamed(typed: string, isDate: boolean): number {
+  const exact = NUMBERS.get(typed);
+  if (exact !== undefined || (NOT_TENS.has(typed) && !isDate)) return exact ?? 0;
+  if (isOneEditAway(typed, "vinte")) return 20;
+  return isOneEditAway(typed, "trinta") ? 30 : 0;
+}
+
+/** De 1 a 9. Depois de "vinte e", "cinnco" só pode ser cinco. */
+function unitNamed(typed: string): number | null {
+  if (typed === "um" || typed === "uma") return 1;
+  const isUnit = (value: number | undefined) => value !== undefined && value <= 9;
+  const exact = NUMBERS.get(typed);
+  if (exact !== undefined) return isUnit(exact) ? exact : null;
+  if (typed.length < 4) return null;
+  const units = [...NUMBERS].filter(([, value]) => isUnit(value)).map(([name]) => name);
+  return NUMBERS.get(closest(typed, units) ?? "") ?? null;
 }
 
 function respellAll(pieces: readonly Piece[]): Word[] {

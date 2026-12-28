@@ -1,5 +1,6 @@
 import { LAST_MINUTE, type Minute } from "./calendar.ts";
 import { longest, rule, type Canon, type Found, type Groups } from "./canon.ts";
+import { MONTHS } from "./words.ts";
 
 /** De que minuto a que minuto alguém começa a ser atendido. Os dois contam. */
 export interface Window {
@@ -30,19 +31,22 @@ const HALF = "(?<meia>meia)";
 const SPOKEN = `(?:${HALF}|(?<minute>[0-5][05]|5)(?: min)?(?! (?:h|horas|:)(?: |$)))`;
 const SUFFIX = "(?: (?:da|de|a|na|pela) (?<period>manha|tarde|noite|madrugada)| (?<half>[ap] ?m))?";
 
+/** Em "14h - 13/10" e "14h, 13 de maio", o 13 é dia. Em "às 9/10h", são duas horas. */
+const NOT_A_DAY = `(?! / (?:0?\\d|1[0-2])(?! (?:h|horas|:)(?: |$))(?: |$))(?! (?:de |do )?(?:${MONTHS.join("|")}))`;
+
 const TO_THE_HOUR = rule(
   `(?:falta(?:m|ndo)? )?(?<before>\\d{1,2}) (?:min )?para (?:as |a |o )?(?:${HOUR}(?: h| horas)?|(?<noon>meio dia)|(?<midnight>meia noite))${SUFFIX}`,
 );
 const NOON = rule(`meio dia(?: e ${SPOKEN})?`);
 const MIDNIGHT = rule(`meia noite(?: e ${SPOKEN})?`);
-const WITH_MINUTES = rule(`${HOUR} (?::|h|h :) (?<minute>\\d{2})(?: h| min)?${SUFFIX}`);
+const WITH_MINUTES = rule(`${HOUR} (?::|h|h :) (?<minute>\\d{2})${NOT_A_DAY}(?: h| min)?${SUFFIX}`);
 const ON_THE_HOUR = rule(`${HOUR} (?:h|horas)(?: em ponto)?${SUFFIX}(?: em ponto)?`);
 const MARKED = rule(`${HOUR} (?:h|horas) e ${SPOKEN}${SUFFIX}`);
 const AND_MINUTES = rule(`${HOUR} e ${SPOKEN}${SUFFIX}`);
 const DOTTED = rule(`${HOUR} \\. (?<minute>\\d{2})${SUFFIX}`);
 /** "Às 1530". */
 const TOGETHER = rule("(?<hour>[01]\\d|2[0-3])(?<minute>[0-5]\\d)");
-const BARE = rule(`${HOUR}${SUFFIX}`);
+const BARE = rule(`${HOUR}${SUFFIX}${NOT_A_DAY}`);
 
 const hourOf = ({ hour }: Groups): number => (hour === "uma" ? 1 : Number(hour));
 const minuteOf = ({ meia, minute }: Groups): number => (meia ? 30 : Number(minute ?? 0));
@@ -74,7 +78,7 @@ function faceBefore(groups: Groups): Face | null {
 }
 
 const DURATION_AFTER = rule(
-  "(?:depois|antes|de antecedencia|de duracao|de atraso|atrasad[oa]|atras|seguid[oa]s|por dia|por semana|mais tarde|mais cedo|de relogio|de folga|de espera|esperando)",
+  "(?:(?:depois|antes)(?! d)|de antecedencia|de duracao|de atraso|atrasad[oa]|atras|seguid[oa]s|por dia|por semana|mais tarde|mais cedo|de relogio|de folga|de espera|esperando)",
 );
 const DURATION_BEFORE = new Set([
   ...["dura", "duram", "durou", "demora", "demoram", "demorou", "leva", "levam", "levou", "faz"],
@@ -82,9 +86,9 @@ const DURATION_BEFORE = new Set([
   ...["atrasei", "esperando", "esperei", "espera", "em", "mais", "menos", "uns", "so", "gasta"],
   ...["dormi", "trabalhei", "fiquei", "quase", "umas"],
 ]);
-/** Depois destas, "2 horas" por extenso diz a hora: "amanhã 2 horas", "quinta, 9 horas". */
+/** Depois destas, "2 horas" por extenso diz a hora: "amanhã 2 horas", "quinta, 3 horas". */
 const HOUR_AFTER = new Set([
-  ...["", "hoje", "amanha", "feira", "vem", "agora", "ou", "e", ",", "\n", "?", "!", "."],
+  ...["", "hoje", "amanha", "feira", "vem", "agora", "ou", "e", ",", "\n", "?", "!", ".", "-", ")"],
   ...["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado", "mes"],
 ]);
 
@@ -95,9 +99,10 @@ function isDuration(canon: Canon, index: number, next: number, hour: number): bo
   if (hour > 12) return previous === "ha";
   if (previous === "de" || previous === "ate") return hour <= 5;
   const isSpelled = canon.word(index + 1) === "horas";
-  if (!isSpelled) return DURATION_BEFORE.has(previous);
-  const isAfterDay = HOUR_AFTER.has(previous) || /^\d+$/.test(previous);
-  return canon.word(index) === "uma" || !isAfterDay;
+  if (DURATION_BEFORE.has(previous) || !isSpelled) return DURATION_BEFORE.has(previous);
+  if (canon.word(index) === "uma") return true;
+  // "9 horas" quase sempre é a hora. "2 horas" pode ser quanto demora.
+  return hour <= 6 && !HOUR_AFTER.has(previous) && !/^\d+$/.test(previous);
 }
 
 /**
@@ -117,8 +122,9 @@ function readFaces(canon: Canon, index: number, hasCue: boolean): Found<Face>[] 
   const isHour = (groups: Groups, next: number) =>
     isSaid(groups) || !isDuration(canon, index, next, hourOf(groups));
 
-  // Em "das 15 para as 16", o "para" muda o horário de lugar.
-  const isMove = /^(?:das|de|do|da)$/.test(canon.word(index - 1));
+  // Em "das 15 para as 16", o "para" muda o horário de lugar. Em "será que dá 15 pras 3", não.
+  const previous = canon.word(index - 1);
+  const isMove = /^(?:das|de|do)$/.test(previous) || canon.slice(index - 1, index + 1) === "da 1";
   const before = isMove ? null : canon.read(TO_THE_HOUR, index);
   const beforeFace = before && faceBefore(before.value);
   if (beforeFace) faces.push({ value: beforeFace, next: before.next });
@@ -134,7 +140,7 @@ function readFaces(canon: Canon, index: number, hasCue: boolean): Found<Face>[] 
   read(ON_THE_HOUR, isHour);
   read(AND_MINUTES, (groups) => isSaid(groups) || Boolean(groups["meia"]));
   read(DOTTED, () => hasCue);
-  read(TOGETHER, () => hasCue);
+  read(TOGETHER, () => /^(?:as|das|pelas|ate)$/.test(previous));
   read(BARE, isSaid);
   return faces.sort((a, b) => b.next - a.next);
 }

@@ -136,7 +136,9 @@ export function questionAbout(doubt: RawDoubt, today: Today): string {
     const names = hours.map(({ from, to }) => spokenHour(from === 0 ? to : from));
     return `É ${alternatives(names)}?`;
   }
-  const names = days.map((span) =>
+  // A pergunta vai na ordem do calendário, seja qual for a leitura escolhida.
+  const inOrder = days.toSorted((a, b) => a.from - b.from || (a.to ?? a.from) - (b.to ?? b.from));
+  const names = inOrder.map((span) =>
     daysName(
       { from: isoOf(span.from), to: span.to === null ? null : isoOf(span.to), weekdays: null },
       today.day,

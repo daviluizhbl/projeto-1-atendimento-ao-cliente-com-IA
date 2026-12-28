@@ -39,6 +39,8 @@ export interface Option {
 export type DoubtKind =
   /** "Sexta que vem": a primeira ou a da outra semana? */
   | "which_week"
+  /** "Qta": quarta ou quinta? */
+  | "which_weekday"
   /** "Quarta", dito em uma quarta. */
   | "today_or_next_week"
   /** "Às 7": da manhã ou da noite? */
@@ -145,6 +147,11 @@ export function readWhen(text: string, { now, asked, open = USUAL_HOURS }: ReadO
     const [start, end] = [canon.words[from]?.start ?? 0, canon.words[to - 1]?.end ?? 0];
     return { text: text.slice(start, end), start, end };
   };
+  /** O que muda de uma leitura para a outra: em "até sexta que vem", é o fim. */
+  const daysOf = (days: Days[]): IsoDate[] => {
+    const isSameStart = new Set(days.map(({ from }) => from)).size < days.length;
+    return days.map(({ from, to }) => isoOf(isSameStart ? (to ?? from) : from));
+  };
   const doubtOf =
     (role: Doubt["role"]) =>
     (raw: RawDoubt): Doubt => ({
@@ -153,7 +160,7 @@ export function readWhen(text: string, { now, asked, open = USUAL_HOURS }: ReadO
       text: raw.words.map((words) => quote(...words).text).join(" "),
       choices:
         raw.about === "day"
-          ? raw.days.map(({ from }) => isoOf(from))
+          ? daysOf(raw.days)
           : raw.hours.map(({ from, to }) => clockOf(from === 0 ? to : from)),
       question: questionAbout(raw, clock.today),
     });

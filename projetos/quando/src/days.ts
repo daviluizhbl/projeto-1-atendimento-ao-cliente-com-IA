@@ -14,9 +14,15 @@ import {
 import { longest, rule, type Canon, type Found, type Groups } from "./canon.ts";
 import { readHoliday } from "./holidays.ts";
 import { isOneDay, oneDay, overlap, type Days, type Span } from "./span.ts";
+import { MONTHS, SOME_MONTH } from "./words.ts";
 
 export type DayDoubt =
-  "which_week" | "today_or_next_week" | "weekday_mismatch" | "fortnight" | "already_passed";
+  | "which_week"
+  | "which_weekday"
+  | "today_or_next_week"
+  | "weekday_mismatch"
+  | "fortnight"
+  | "already_passed";
 
 /** O que foi dito de um dia. Cada pedaço estreita os outros: "sexta" com "da semana que vem". */
 export interface Said {
@@ -59,10 +65,6 @@ const WEEKDAY = `(?:${WEEKDAYS.join("|")})`;
 const weekdayNamed = (name: string | undefined): Weekday =>
   WEEKDAYS.indexOf((name ?? "").replace(/s$/, "")) as Weekday;
 
-const MONTHS = [
-  ...["janeiro", "fevereiro", "marco", "abril", "maio", "junho"],
-  ...["julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
-];
 const MONTH = `(?:${MONTHS.join("|")})`;
 const DAY_NUMBER = "(?:\\d{1,2}|1o)";
 
@@ -312,6 +314,11 @@ const weekdaysBetween = (from: Weekday, to: Weekday): Weekday[] => {
 };
 
 const WEEKDAY_NAMES: Reader[] = [
+  // Há quem escreva "qta" para quarta e quem escreva para quinta.
+  reading("qta(?: feira)?", (_, { day }) => {
+    const [wednesday, thursday] = [oneDay(nextWeekday(3, day)), oneDay(nextWeekday(4, day))];
+    return said({ span: wednesday, instead: { span: thursday, doubt: "which_weekday" } });
+  }),
   reading(
     `(?:(?:(?<this>(?:ainda )?(?:n|d)?(?:ess|est)[ae](?: proxim[ao])?|agora(?: n[ao])?)|(?<next>proxim[ao])|(?<after>outr[ao])|(?<every>tod[ao]|cada|qualquer)) )?(?<weekday>${WEEKDAY})(?: feira)?${NOT_COUNTED}(?:(?<skips>(?: que vem)? sem ser (?:n?ess[ae]|(?:a |o )?proxim[ao]|agora)(?: agora)?(?:(?: ,)? (?:[ao]|n[ao]) (?:outr[ao]|seguinte))?)|(?<later> que vem| proxim[ao]| seguinte)|(?<now> agora))?`,
     ({ weekday, this: isThis, now, next, later, after, skips, every }) => {
@@ -357,13 +364,15 @@ function dateSaid({ day, month, name, year: typedYear }: Groups): DayAtom {
   return said({ dayOfMonth, ...(inThe && { month: inThe }), ...(year && { year }) });
 }
 
-/** "24/7" e "nota 10/10" não são datas. */
-const RATING =
-  /^(?:nota|top|atendimento|servico|atende|atendem|funciona|funcionam|aberto|aberta|abertos)$/;
+/** "Atendem 24/7" e "nota 10/10" não são datas. */
+function isRating(canon: Canon, index: number): boolean {
+  const [previous, date] = [canon.word(index - 1), canon.slice(index, index + 3)];
+  if (date === "24 / 7") return /^(?:atend|funciona|abert|abre)/.test(previous);
+  return /^\d{1,2} \/ 10$/.test(date) && /^(?:nota|top|atendimento|servico)$/.test(previous);
+}
 
 const DATES: Reader[] = [
-  (canon, index, today) =>
-    RATING.test(canon.word(index - 1)) ? null : SLASHED(canon, index, today),
+  (canon, index, today) => (isRating(canon, index) ? null : SLASHED(canon, index, today)),
   reading(
     "(?<day>\\d{1,2}) (?<mark>[.-]) (?<month>\\d{1,2}) \\k<mark> (?<year>\\d{4}|\\d{2})",
     dateSaid,
@@ -373,9 +382,21 @@ const DATES: Reader[] = [
     `(?:dia )?(?<day>${DAY_NUMBER}) (?:de |do )?(?<name>${MONTH})(?: (?:de |do )?(?<year>20\\d{2}))?`,
     dateSaid,
   ),
+  reading(`(?:dia )?${DAY_NUMBER} (?:/ |de |do )?${SOME_MONTH.replace("?", "\\?")}`, () => ({
+    kind: "missing",
+  })),
   reading(`dia (?<day>${DAY_NUMBER}) do (?:mes )?(?<month>\\d{1,2})`, dateSaid),
-  reading(`dias? (?<day>${DAY_NUMBER})(?: agora| que vem| proximo)?`, dateSaid),
+  // Em "daqui a 5 dias 14:15", o 14 é hora.
+  (canon, index, today) =>
+    canon.word(index) === "dias" && /^\d+$/.test(canon.word(index - 1))
+      ? null
+      : NUMBERED(canon, index, today),
 ];
+
+const NUMBERED = reading(
+  `dias? (?<day>${DAY_NUMBER})(?! (?:h|horas|: \\d{2})(?: |$))(?: agora| que vem| proximo)?`,
+  dateSaid,
+);
 
 const SLASHED = reading(
   `(?:dia )?(?<day>${DAY_NUMBER}) / (?:(?<month>\\d{1,2})|(?<name>${MONTH}))(?: / (?<year>\\d{4}|\\d{2}))?`,
@@ -387,7 +408,7 @@ const BARE_NUMBER = reading(`(?:o |no )?(?<day>${DAY_NUMBER})(?! (?:h|horas|:)(?
 
 /** "De 5 a 10 de março", "do dia 5 ao dia 10", "entre os dias 5 e 10". */
 const DATE_RANGE = rule(
-  `(?:(?:d[eo]s?|entre(?: os?)?) )?(?<hasDay>dias? )?(?<from>${DAY_NUMBER}) (?:(?:a|ao|ate|ate o|-)|(?<and>e))(?: (?:o )?dia)? (?<to>${DAY_NUMBER})(?: (?:de |do )?(?<name>${MONTH})| / (?<month>\\d{1,2}))?`,
+  `(?:(?:d[eo]s?|entre(?: os?)?) )?(?<hasDay>dias? )?(?<from>${DAY_NUMBER}) (?:(?:a|ao|ate|ate o|-)|(?<and>e))(?: (?:o )?dia)? (?<to>${DAY_NUMBER})(?! (?:h|horas|:|min|para|e meia|e \\d{1,2} da|d[ea] (?:manha|tarde|noite))(?: |$))(?: (?:de |do )?(?<name>${MONTH})| / (?<month>\\d{1,2}))?`,
 );
 
 const readDateRange: Reader = (canon, index, today) => {
@@ -482,24 +503,26 @@ export interface DayContext {
   followsNumber: boolean;
 }
 
-function readPart(canon: Canon, index: number, context: DayContext): Found<DayAtom> | null {
+function readSimple(canon: Canon, index: number, context: DayContext): Found<DayAtom> | null {
   const { today, isAsked, followsNumber } = context;
   const holiday = readHoliday(canon, index, { today: today.day, year: today.year });
-  const weekOf = canon.read(WEEK_OF, index);
-  const target = weekOf && readPart(canon, weekOf.next, { ...context, followsNumber: false });
-  const isWeekOfDay = target?.value.kind === "day" && !target.value.said.weekdays;
   return longest([
     holiday && { value: said({ span: holiday.value }), next: holiday.next },
     ...SIMPLE.map((read) => read(canon, index, today)),
     isAsked || followsNumber ? BARE_NUMBER(canon, index, today) : null,
-    isWeekOfDay && target.value.kind === "day"
-      ? {
-          value: said({ span: weekAround(firstOf(target.value.said, today).from) }),
-          next: target.next,
-        }
-      : null,
   ]);
 }
+
+function readWeekOf(canon: Canon, index: number, context: DayContext): Found<DayAtom> | null {
+  const weekOf = canon.read(WEEK_OF, index);
+  const day = weekOf && readSimple(canon, weekOf.next, { ...context, followsNumber: false });
+  if (day?.value.kind !== "day" || day.value.said.weekdays) return null;
+  const { from } = firstOf(day.value.said, context.today);
+  return { value: said({ span: weekAround(from) }), next: day.next };
+}
+
+const readPart = (canon: Canon, index: number, context: DayContext): Found<DayAtom> | null =>
+  longest([readSimple(canon, index, context), readWeekOf(canon, index, context)]);
 
 /** O que liga dois pedaços do mesmo dia: "quinta DA semana que vem", "sexta, dia 5". */
 const JOIN = rule("(?:(?:,|\\(|-) )?(?:que e |ou seja |la )?(?:d[aeo]|n[ao]|em)|,|\\(|-");
@@ -549,8 +572,10 @@ const RANGE_END = rule("(?:a|ao|ate|ate [oa]|e(?: [oa])?|-)");
 /** Aplica um limite a cada uma das leituras possíveis do dia. */
 function limited(target: Said, today: Today, limit: (days: Span) => Span): DayAtom {
   const { choices, doubt } = resolveDay(target, today);
-  const [span, other] = choices.map(limit);
-  if (!span) return { kind: "missing" };
+  if (choices.length === 0) return { kind: "missing" };
+  const [span, other] = choices.map(limit).filter(({ from, to }) => to === null || to >= from);
+  // "Antes de hoje".
+  if (!span) return { kind: "past" };
   return said({ span, ...(other && doubt && { instead: { span: other, doubt } }) });
 }
 

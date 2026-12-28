@@ -10,7 +10,7 @@
   "exports": "./src/index.ts",
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",
-    "bench": "node bench/compare.ts",
+    "bench": "tsx bench/compare.ts",
     "page": "node pagina/build.ts"
   }
 }

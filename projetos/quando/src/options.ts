@@ -40,7 +40,7 @@ type Link = "close" | "loose" | "or" | "stop" | "apart";
 const JOINING = /^(?:d[aeo]s?|n[ao]s?|em|dia|para|as|a|o|la|que|e)?$/;
 
 function linkBetween(tokens: readonly Token[], canon: Canon, from: Atom, to: Atom): Link {
-  const between = tokens.slice(tokens.indexOf(from) + 1, tokens.indexOf(to));
+  const between = tokens.slice(from.at + 1, to.at);
   const cues = between.flatMap((token) => (isAtom(token) ? [] : [token.cue]));
   if (cues.some((cue) => cue === "stop" || cue === "question")) return "stop";
   const isRefusal = from.role === "unwanted";

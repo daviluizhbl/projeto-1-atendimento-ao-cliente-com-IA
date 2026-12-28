@@ -122,7 +122,7 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
       "(?:marcad|agendad)[oa](?: para(?: [oa])?)?|marquei(?: para(?: [oa])?)?|agendei(?: para(?: [oa])?)?|marcaram(?: para)?",
     ),
   ],
-  ["instead", rule("(?:em vez|ao inves|inves|no lugar) d[eoa]")],
+  ["instead", rule("(?:em vez|ao inves|inves|no lugar) d[eoa]s?")],
   ["to", rule("para(?: o| a)?")],
   [
     "busy",
@@ -151,7 +151,7 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
   [
     "was",
     rule(
-      "(?:fui|estive|cortei|fiz|vim|passei|paguei|comprei|faltei|liguei|mandei|falei|atendeu|atenderam|cortou|combinei|combinamos)",
+      "(?:fui|estive|cortei|fiz|vim|passei|paguei|comprei|faltei|liguei|mandei|falei|atendeu|atenderam|atenderao|chamaram|cortou|combinei|combinamos)",
     ),
   ],
   [
