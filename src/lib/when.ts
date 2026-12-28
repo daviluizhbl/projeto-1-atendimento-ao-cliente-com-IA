@@ -1,3 +1,4 @@
+import { parseMinute } from "./parse";
 import { FILLERS, plain } from "./plain-text";
 import { addDaysToDate, weekdayOf } from "./time";
 
@@ -10,34 +11,49 @@ export interface When {
 }
 
 const WEEKDAYS = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+/** Da primeira à última hora de cada parte do dia, como se fala. */
+const PERIODS: Record<string, [first: number, last: number]> = {
+  madrugada: [0, 6],
+  manha: [1, 11],
+  tarde: [12, 19],
+  noite: [18, 23],
+};
+const PERIOD = Object.keys(PERIODS).join("|");
 const MONTHS = [
   ...["janeiro", "fevereiro", "marco", "abril", "maio", "junho"],
   ...["julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
 ];
 
-type Reader = (groups: Record<string, string | undefined>, today: string) => string | null;
+/** Onde a pessoa está ao escrever. */
+interface Context {
+  today: string;
+  /** Os horários da lista que ela tem na tela. */
+  offered: readonly string[];
+}
+
+type Reader = (groups: Record<string, string | undefined>, context: Context) => string | null;
 
 const DATES: [pattern: RegExp, read: Reader][] = [
-  [/\bdepois de amanha\b/g, (_, today) => addDaysToDate(today, 2)],
-  [/\bamanha\b/g, (_, today) => addDaysToDate(today, 1)],
-  [/\b(?:hoje|hj)\b/g, (_, today) => today],
+  [/\bdepois de amanha\b/g, (_, { today }) => addDaysToDate(today, 2)],
+  [/\bamanha\b/g, (_, { today }) => addDaysToDate(today, 1)],
+  [/\b(?:hoje|hj)\b/g, (_, { today }) => today],
   [
     /\b(?:dia )?(?<day>\d{1,2})\/(?<month>\d{1,2})(?:\/(?<year>\d{4}|\d{2}))?\b/g,
-    ({ day, month, year }, today) => yearlyDate(Number(day), Number(month), year, today),
+    ({ day, month, year }, { today }) => yearlyDate(Number(day), Number(month), year, today),
   ],
   [
     new RegExp(`\\b(?:dia )?(?<day>\\d{1,2}) de (?<month>${MONTHS.join("|")})\\b`, "g"),
-    ({ day, month }, today) =>
+    ({ day, month }, { today }) =>
       yearlyDate(Number(day), MONTHS.indexOf(month ?? "") + 1, undefined, today),
   ],
-  [/\bdia (?<day>\d{1,2})\b(?![:h])/g, ({ day }, today) => dayOfMonth(Number(day), today)],
+  [/\bdia (?<day>\d{1,2})\b(?![:h])/g, ({ day }, { today }) => dayOfMonth(Number(day), today)],
   [
     // "Segunda via" e "quinta vez" contam, e não dizem dia.
     new RegExp(
       `\\b(?<weekday>${WEEKDAYS.join("|")})\\b(?: feira\\b)?(?! (?:via|vez|opcao|parcela|sessao)\\b)`,
       "g",
     ),
-    ({ weekday }, today) => {
+    ({ weekday }, { today }) => {
       // O mesmo dia da semana é o da outra semana: para o de agora se diz "hoje".
       const ahead = (WEEKDAYS.indexOf(weekday ?? "") - weekdayOf(today) + 7) % 7 || 7;
       return addDaysToDate(today, ahead);
@@ -48,11 +64,19 @@ const DATES: [pattern: RegExp, read: Reader][] = [
 const TIMES: [pattern: RegExp, read: Reader][] = [
   [/\bmeio dia(?<half> e meia)?\b/g, ({ half }) => (half ? "12:30" : "12:00")],
   [
-    /\b(?<cue>as |pelas )?(?<hour>\d{1,2})(?::(?<minutes>\d{2}))?(?<mark> ?h(?:oras?|rs|s)?(?![a-z]) ?(?<after>\d{2})?)?(?<half> e meia\b)?(?: d[ae] (?<period>manha|tarde|noite)\b)?(?![\d/:])/g,
-    ({ cue, hour, minutes, mark, after, half, period }) =>
+    new RegExp(
+      [
+        `\\b(?:(?:a|d[ae]|na|pela) (?<before>${PERIOD}) )?`,
+        "(?<cue>as |pelas )?(?<hour>\\d{1,2})(?::(?<minutes>\\d{2}))?",
+        "(?<mark> ?h(?:oras?|rs|s)?(?![a-z])(?: ?(?<after>\\d{2}))?)?(?<half> e meia\\b)?",
+        `(?: (?:a|d[ae]) (?<period>${PERIOD})\\b)?(?![\\d/:])`,
+      ].join(""),
+      "g",
+    ),
+    ({ before, cue, hour, minutes, mark, after, half, period = before }, { offered }) =>
       // Um número solto pode ser qualquer coisa.
-      cue || minutes || mark || half || period
-        ? clock(Number(hour), half ? 30 : Number(minutes ?? after ?? 0), period)
+      cue || minutes || mark || half || period !== before
+        ? clock(Number(hour), half ? 30 : Number(minutes ?? after ?? 0), offered, period)
         : null,
   ],
 ];
@@ -61,27 +85,36 @@ const TIMES: [pattern: RegExp, read: Reader][] = [
  * O dia e a hora citados no meio de uma frase. Se ela cita mais de um ("de quinta para
  * sexta"), nenhum: quem chama pergunta. `rest` é o que sobra da frase sem eles.
  */
-export function findWhen(text: string, today: string): When & { rest: string } {
-  const dates = extract(plain(text), DATES, today);
-  const times = extract(dates.rest, TIMES, today);
+export function findWhen(
+  text: string,
+  today: string,
+  offered: readonly string[] = [],
+): When & { rest: string } {
+  const context = { today, offered };
+  const dates = extract(plain(text), DATES, context);
+  const times = extract(dates.rest, TIMES, context);
   return { ...single("date", dates.found), ...single("time", times.found), rest: times.rest };
 }
 
 /** Todos os dias citados, mesmo que sejam mais de um. */
 export const findDates = (text: string, today: string): ReadonlySet<string> =>
-  extract(plain(text), DATES, today).found;
+  extract(plain(text), DATES, { today, offered: [] }).found;
 
 /** O dia e a hora de uma resposta que não diz mais nada. "Não posso sexta" é nulo. */
-export function readWhen(text: string, today: string): When | null {
-  const { rest, ...when } = findWhen(text, today);
+export function readWhen(
+  text: string,
+  today: string,
+  offered: readonly string[] = [],
+): When | null {
+  const { rest, ...when } = findWhen(text, today, offered);
   const saysMore = rest.split(" ").some((word) => word !== "" && !FILLERS.has(word));
   return saysMore || (!when.date && !when.time) ? null : when;
 }
 
 /** "15" quando se perguntou a hora. */
-export const readBareHour = (text: string): string | null => {
+export const readBareHour = (text: string, offered: readonly string[] = []): string | null => {
   const [, hour] = /^(\d{1,2})$/.exec(plain(text)) ?? [];
-  return hour ? clock(Number(hour), 0) : null;
+  return hour ? clock(Number(hour), 0, offered) : null;
 };
 
 /** "25" quando se perguntou o dia. */
@@ -90,12 +123,12 @@ export const readBareDay = (text: string, today: string): string | null => {
   return day ? dayOfMonth(Number(day), today) : null;
 };
 
-function extract(text: string, rules: typeof DATES, today: string) {
+function extract(text: string, rules: typeof DATES, context: Context) {
   const found = new Set<string>();
   let rest = text;
   for (const [pattern, read] of rules) {
     rest = rest.replace(pattern, (match: string, ...details: unknown[]) => {
-      const value = read(details.at(-1) as Record<string, string | undefined>, today);
+      const value = read(details.at(-1) as Record<string, string | undefined>, context);
       if (value === null) return match;
       found.add(value);
       return " ";
@@ -109,12 +142,34 @@ const single = (name: keyof When, found: ReadonlySet<string>): When => {
   return found.size === 1 ? { [name]: value } : {};
 };
 
-function clock(hour: number, minutes: number, period?: string): string | null {
+/** Mais longe que isto de qualquer horário da lista, é outra hora do dia. */
+const NEAR_MINUTES = 120;
+
+const isNear = (offered: readonly string[], time: string): boolean =>
+  offered.some(
+    (each) => Math.abs((parseMinute(each) ?? 0) - (parseMinute(time) ?? 0)) <= NEAR_MINUTES,
+  );
+
+/** A hora escrita, na metade do dia em que a pessoa deve estar pensando. */
+function clock(
+  hour: number,
+  minutes: number,
+  offered: readonly string[],
+  period?: string,
+): string | null {
   if (hour > 23 || minutes > 59) return null;
-  const isAfternoon = period === "tarde" || period === "noite";
-  // "Às 3" é da tarde: ninguém marca hora de madrugada.
-  const isPm = hour < 12 && (isAfternoon || (!period && hour > 0 && hour < 7));
-  return [isPm ? hour + 12 : hour, minutes].map((part) => String(part).padStart(2, "0")).join(":");
+  const [first, last] = PERIODS[period ?? ""] ?? [0, 23];
+  // "8" pode ser 08:00 ou 20:00.
+  const [likeWritten, inOtherHalf] = (hour > 0 && hour < 12 ? [hour, hour + 12] : [hour])
+    .filter((each) => first <= each && each <= last)
+    .map((each) => [each, minutes].map((part) => String(part).padStart(2, "0")).join(":"));
+  if (!likeWritten || !inOtherHalf) return likeWritten ?? null;
+
+  const listed = [likeWritten, inOtherHalf].find((time) => offered.includes(time));
+  if (listed) return listed;
+  // "Às 3" é da tarde, e "às 8", da manhã. A não ser que só se atenda na outra metade do dia.
+  const [usual, other] = hour < 7 ? [inOtherHalf, likeWritten] : [likeWritten, inOtherHalf];
+  return isNear(offered, other) && !isNear(offered, usual) ? other : usual;
 }
 
 /** A data existe? 31/02 não. */

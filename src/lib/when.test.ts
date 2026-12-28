@@ -28,6 +28,14 @@ describe("readWhen", () => {
     ["15 horas", { time: "15:00" }],
     ["9 da manhã", { time: "09:00" }],
     ["3 da tarde", { time: "15:00" }],
+    ["2h da madrugada", { time: "02:00" }],
+    ["8h da noite", { time: "20:00" }],
+    ["às 7 horas da noite", { time: "19:00" }],
+    ["7h e meia da noite", { time: "19:30" }],
+    ["8h à noite", { time: "20:00" }],
+    ["9h da manhã", { time: "09:00" }],
+    ["sexta à noite, às 8", { date: "2026-12-25", time: "20:00" }],
+    ["amanhã de manhã, às 6h30", { date: "2026-12-25", time: "06:30" }],
     ["às 3", { time: "15:00" }],
     ["às 3 e meia", { time: "15:30" }],
     ["às 7", { time: "07:00" }],
@@ -49,10 +57,38 @@ describe("readWhen", () => {
     "31/02",
     "25h",
     "10",
+    "boa noite",
+    "sexta 12 de manhã",
+    "12h da noite",
+    "10 à tarde",
     "oi",
     "",
   ])("%s: diz mais que um dia e uma hora, ou não diz nenhum", (typed) => {
     expect(readWhen(typed, TODAY)).toBeNull();
+  });
+});
+
+describe("com uma lista de horários na tela", () => {
+  it.each([
+    ["1h30", ["23:00", "01:30"], "01:30"],
+    ["às 6", ["06:00", "18:00"], "06:00"],
+    ["às 2", ["01:30", "14:00"], "14:00"],
+    ["às 8", ["13:00", "20:00"], "20:00"],
+    // Nem todo horário livre cabe na lista, mas ela diz a que horas se atende.
+    ["2h15", ["23:00", "01:30"], "02:15"],
+    ["às 8", ["13:00", "20:30"], "20:00"],
+    ["às 8", ["07:00", "09:00", "20:30"], "08:00"],
+    ["às 2", ["09:00", "11:30"], "14:00"],
+    ["às 9", ["14:00", "17:30"], "09:00"],
+    ["1h30 da tarde", ["01:30", "13:30"], "13:30"],
+    ["8 da noite", ["08:00"], "20:00"],
+  ])("%s, vendo %j: é %s", (typed, offered, time) => {
+    expect(readWhen(typed, TODAY, offered)).toEqual({ time });
+  });
+
+  it("o número sozinho segue a mesma regra", () => {
+    expect(readBareHour("6", ["06:00", "07:30"])).toBe("06:00");
+    expect(readBareHour("6", ["09:00", "18:00"])).toBe("18:00");
   });
 });
 

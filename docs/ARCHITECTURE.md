@@ -244,6 +244,7 @@ A decisão segue esta ordem e para na primeira que servir:
 
 Não bastou? O robô pede para repetir e mostra o que estava em aberto. Na segunda vez seguida, chama a equipe.
 
+- **"Às 8" e "1h30" não dizem a metade do dia.** Vale o horário que está na lista mostrada. Sem lista, ou longe dela, das 7h às 11h é de manhã, e o resto, à tarde ou à noite.
 - **Palavra conhecida no meio de uma frase maior** recebe a resposta dela, mas conta como não entendida. Se não era isso que a pessoa perguntou, insistir a leva à equipe.
 - **Preço, horário e resposta pronta** que ela acabou de ler saem mais uma vez, e na terceira quem responde é a equipe: a mesma resposta não se repete para sempre.
 - **Assunto que o negócio deixou com a equipe** vai para ela, seja a palavra ou a IA que o reconheça, mesmo que a pergunta venha junto de um pedido ("queria marcar amanhã, vocês aceitam pix?"). Só citar não conta. Cobrança e reclamação vão sempre, e por isso nem aparecem entre o que o robô pode resolver sozinho.

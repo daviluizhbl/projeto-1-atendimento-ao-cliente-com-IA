@@ -50,22 +50,25 @@ const continueOrRestart = (goal: Goal, plan: Plan | undefined): Plan =>
   plan?.goal === goal ? plan : { goal };
 
 /** O que a linha acrescenta ao plano: um dia, uma hora, um serviço, um profissional. */
-function refine({ catalog, today }: Setting, plan: Plan, line: string): Plan | null {
+function refine({ catalog, today, options }: Setting, plan: Plan, line: string): Plan | null {
   // Com a lista de agendamentos na tela, "quinta" é qual deles, e não o dia novo.
   if (plan.goal !== "book" && !(plan.goal === "reschedule" && plan.appointmentId)) return null;
 
-  const when = readWhen(line, today);
+  const offered = (options ?? []).flatMap((option) =>
+    option.goal !== "human" && option.time ? option.time : [],
+  );
+  const when = readWhen(line, today, offered);
   if (when) return { ...plan, ...when };
   if (!plan.date) {
     const date = readBareDay(line, today);
     if (date) return { ...plan, date };
   } else if (!plan.time) {
-    const time = readBareHour(line);
+    const time = readBareHour(line, offered);
     if (time) return { ...plan, time };
   }
 
   // "Corte amanhã às 15h" diz tudo de uma vez.
-  const { rest, ...cited } = findWhen(line, today);
+  const { rest, ...cited } = findWhen(line, today, offered);
   const service = plan.goal === "book" && readName(catalog.services, rest);
   if (service) return { ...plan, ...cited, serviceId: service.id };
   if (plan.serviceId && plan.professionalId === undefined && isAnyone(rest)) {

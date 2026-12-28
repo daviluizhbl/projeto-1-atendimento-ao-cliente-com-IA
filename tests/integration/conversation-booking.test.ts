@@ -29,6 +29,20 @@ async function atTheSummary(options?: Parameters<typeof createOpenBusiness>[0]) 
   return { ...business, business, chat };
 }
 
+/** Atende das 22h às 3h, em vez de das 9h às 18h. */
+async function openAtNight({ tenantId, professional }: OpenBusinessFixture) {
+  const night = [0, 1, 2, 3, 4, 5, 6].flatMap((weekday) => [
+    { tenantId, weekday, startMinute: 0, endMinute: 3 * 60 },
+    { tenantId, weekday, startMinute: 22 * 60, endMinute: 24 * 60 },
+  ]);
+  await adminDb.businessHour.deleteMany({ where: { tenantId } });
+  await adminDb.professionalShift.deleteMany({ where: { tenantId } });
+  await adminDb.businessHour.createMany({ data: night });
+  await adminDb.professionalShift.createMany({
+    data: night.map((shift) => ({ ...shift, professionalId: professional.id })),
+  });
+}
+
 const otherCustomerTakes = async (business: OpenBusinessFixture, startsAt: Date) => {
   const { id } = await createCustomer(business.tenantId);
   return bookFor(business, { startsAt, customer: { id } });
@@ -190,6 +204,19 @@ describe("agendar pelo menu", () => {
     expect(await chat.say("agendar")).toContain(
       "Não encontrei horário nos próximos 14 dias. Escreva outro dia, como 22/03, ou responda ATENDENTE para falar com a equipe.",
     );
+  });
+
+  it.each([
+    ["1h15", "01:15"],
+    // Está livre, mas não coube na lista.
+    ["às 2h15", "02:15"],
+    ["2 da madrugada", "02:00"],
+  ])("negócio que atende de madrugada: %s é o que está escrito", async (typed, time) => {
+    const business = await createOpenBusiness();
+    await openAtNight(business);
+    const chat = startChat(business);
+    expect(await chat.say("agendar", "dia 04/03")).toContain("\n3. 01:15\n");
+    expect(await chat.say(typed)).toContain(`Corte com Rita, quinta-feira, 04/03, às ${time}`);
   });
 
   it("negócio sem serviço cadastrado: só resta chamar a equipe", async () => {
