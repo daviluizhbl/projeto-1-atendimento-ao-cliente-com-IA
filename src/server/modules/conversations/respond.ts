@@ -267,7 +267,10 @@ async function answerUnasked(turn: Turn, said: string): Promise<Outcome | null> 
     if (answer === "yes") return act(turn, { kind: "plan", plan: plan ?? { goal: "book" } });
     return isNoThanks(said) ? SILENCE : resume(turn, "Tudo bem.");
   }
-  if (!notice && (plan || options)) return null;
+  if (!notice && (plan || options)) {
+    // "Não, obrigado" encerra o que estava pela metade.
+    return isNoThanks(said) ? { text: "Tudo bem. Quando quiser, é só escrever.", next: {} } : null;
+  }
   // Um segundo "sim", ou um "não, obrigado" com tudo já resolvido.
   if (lastRead && (answer === "yes" || (!notice && isNoThanks(said)))) return SILENCE;
   if (answer === "yes") return null;

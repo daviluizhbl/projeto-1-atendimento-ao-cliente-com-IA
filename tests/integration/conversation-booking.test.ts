@@ -295,6 +295,16 @@ describe("o sim que autoriza a gravar", () => {
     expect(await storedAppointments(tenantId)).toEqual([]);
   });
 
+  it("não, obrigado encerra o pedido pela metade, em vez de virar uma dúvida", async () => {
+    const { tenantId, chat } = await atTheSummary();
+    await chat.say("não");
+    expect(await chat.say("não, obrigado")).toBe("Tudo bem. Quando quiser, é só escrever.");
+    expect(await chat.stored()).toMatchObject({ status: "automated", consecutiveMisses: 0 });
+    // O dia e o serviço que ela tinha escolhido não voltam sozinhos.
+    expect(await chat.say("oi")).toContain("Como posso ajudar?");
+    expect(await storedAppointments(tenantId)).toEqual([]);
+  });
+
   it("com os horários na tela, outro dia volta aos dias, e outro horário não diz nada", async () => {
     const business = await createOpenBusiness();
     const chat = startChat(business);
