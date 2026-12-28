@@ -98,6 +98,27 @@ export async function createOpenBusiness(options: OpenBusinessOptions = {}) {
   return { ...business, service, team, channel };
 }
 
+/** Atende todo dia nestes horários, em vez de das 9h às 18h. */
+export async function openAt(
+  { tenantId, professional }: OpenBusinessFixture,
+  ...spans: [opens: number, closes: number][]
+) {
+  const hours = [0, 1, 2, 3, 4, 5, 6].flatMap((weekday) =>
+    spans.map(([opens, closes]) => ({
+      tenantId,
+      weekday,
+      startMinute: opens * 60,
+      endMinute: closes * 60,
+    })),
+  );
+  await adminDb.businessHour.deleteMany({ where: { tenantId } });
+  await adminDb.professionalShift.deleteMany({ where: { tenantId } });
+  await adminDb.businessHour.createMany({ data: hours });
+  await adminDb.professionalShift.createMany({
+    data: hours.map((shift) => ({ ...shift, professionalId: professional.id })),
+  });
+}
+
 /** Mais um cliente do negócio, com telefone próprio. */
 export const createCustomer = (
   tenantId: string,

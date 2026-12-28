@@ -1,5 +1,13 @@
+import { parseMinute } from "@/lib/parse";
 import { findByName, readName } from "@/lib/plain-text";
-import { findWhen, readBareDay, readBareHour, readWhen } from "@/lib/when";
+import {
+  findWhen,
+  readBareDay,
+  readBareHour,
+  readWhen,
+  type Clues,
+  type OpenSpan,
+} from "@/lib/when";
 import type { ConversationCategory } from "@/generated/prisma/enums";
 import type { Interpretation } from "@/server/modules/ai/output";
 import type { PublicCatalog } from "@/server/modules/catalog/public-catalog";
@@ -18,11 +26,15 @@ export type Meaning =
 
 export interface Setting {
   catalog: PublicCatalog;
+  /** Quando o negócio atende: "às 7", onde se abre às 9, é da noite. */
+  openHours: readonly OpenSpan[];
   /** O dia em que ele escreveu, no fuso do negócio: "amanhã" conta daqui. */
   today: string;
   /** O que ele já vinha fazendo e a última lista que recebeu. */
   plan?: Plan;
   options?: Option[];
+  /** Tudo o que ele escreveu, para conferir a hora que a IA leu. */
+  said?: string;
 }
 
 /** Uma linha entendida por inteiro, sem IA. Nulo se ela diz mais do que se reconhece. */
@@ -49,26 +61,32 @@ export const meaningOf = (topic: Topic, plan: Plan | undefined): Meaning =>
 const continueOrRestart = (goal: Goal, plan: Plan | undefined): Plan =>
   plan?.goal === goal ? plan : { goal };
 
+/** O que se sabe para entender uma hora escrita: "às 7" e "1h30" não dizem a metade do dia. */
+const cluesOf = ({ openHours, options = [] }: Setting, date: string | undefined): Clues => ({
+  openHours,
+  date,
+  offered: options.flatMap((option) => (option.goal !== "human" && option.time) || []),
+});
+
 /** O que a linha acrescenta ao plano: um dia, uma hora, um serviço, um profissional. */
-function refine({ catalog, today, options }: Setting, plan: Plan, line: string): Plan | null {
+function refine(setting: Setting, plan: Plan, line: string): Plan | null {
   // Com a lista de agendamentos na tela, "quinta" é qual deles, e não o dia novo.
   if (plan.goal !== "book" && !(plan.goal === "reschedule" && plan.appointmentId)) return null;
 
-  const offered = (options ?? []).flatMap((option) =>
-    option.goal !== "human" && option.time ? option.time : [],
-  );
-  const when = readWhen(line, today, offered);
+  const { catalog, today } = setting;
+  const clues = cluesOf(setting, plan.date);
+  const when = readWhen(line, today, clues);
   if (when) return { ...plan, ...when };
   if (!plan.date) {
     const date = readBareDay(line, today);
     if (date) return { ...plan, date };
   } else if (!plan.time) {
-    const time = readBareHour(line, offered);
+    const time = readBareHour(line, clues);
     if (time) return { ...plan, time };
   }
 
   // "Corte amanhã às 15h" diz tudo de uma vez.
-  const { rest, ...cited } = findWhen(line, today, offered);
+  const { rest, ...cited } = findWhen(line, today, clues);
   const service = plan.goal === "book" && readName(catalog.services, rest);
   if (service) return { ...plan, ...cited, serviceId: service.id };
   if (plan.serviceId && plan.professionalId === undefined && isAnyone(rest)) {
@@ -137,12 +155,26 @@ export function judge(
   }
 }
 
+const HALF_DAY_MINUTES = 12 * 60;
+const onClockFace = (time: string): number => (parseMinute(time) ?? 0) % HALF_DAY_MINUTES;
+
+/**
+ * A hora que a IA leu, na metade do dia que serve. Ela não sabe quando o negócio atende, e "às 7"
+ * pode ter virado 07:00 onde só se abre às 9.
+ */
+function settleTime(setting: Setting, time: string, date: string | undefined): string {
+  const clues = { ...cluesOf(setting, date), guess: time };
+  const { time: read } = findWhen(setting.said ?? "", setting.today, clues);
+  return read && onClockFace(read) === onClockFace(time) ? read : time;
+}
+
 /** Nome que a IA citou só vale se existir no cadastro. O que não existe é perguntado. */
 function planFrom(
-  { catalog, plan: current }: Setting,
+  setting: Setting,
   goal: Goal,
   { service_name, professional_name, date, time }: Interpretation["entities"],
 ): Plan {
+  const { catalog, plan: current } = setting;
   const plan: Plan = {
     ...continueOrRestart(goal, current),
     ...(service_name && { serviceId: findByName(catalog.services, service_name)?.id }),
@@ -155,7 +187,7 @@ function planFrom(
         : findByName(teamOf(catalog, plan), professional_name)?.id,
     }),
     ...(date && { date }),
-    ...(time && { time }),
+    ...(time && { time: settleTime(setting, time, date ?? plan.date) }),
   };
 }
 

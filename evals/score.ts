@@ -80,6 +80,7 @@ export function goesToTeam(example: Example, interpretation: Interpretation | nu
   if (interpretation === null) return true;
   const setting = {
     catalog: BUSINESSES[example.business],
+    openHours: [],
     today: TODAY,
     plan: example.goal && { goal: example.goal },
   };

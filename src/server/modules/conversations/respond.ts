@@ -407,7 +407,7 @@ async function interpretMessage(
     case "understood": {
       const { category, priority, draft_reply: draft } = asked.interpretation;
       const insight = { category, priority, draft };
-      const verdict = judge(asked.interpretation, settings, turn);
+      const verdict = judge(asked.interpretation, settings, { ...turn, said });
       if (verdict.kind === "human") return handOff(turn, { ...insight, reason: verdict.reason });
       // Conta o que sabe, e conta como não entendido: se não era isso e ela insistir, é com gente.
       if (verdict.kind === "unsure") return miss(turn, answer, insight);

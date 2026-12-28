@@ -10,6 +10,7 @@ import {
   createCustomer,
   createMember,
   createOpenBusiness,
+  openAt,
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { untilQueuedFor } from "../support/locks";
@@ -27,20 +28,6 @@ async function atTheSummary(options?: Parameters<typeof createOpenBusiness>[0]) 
   const chat = startChat(business);
   expect(await chat.say("quero marcar", "dia 04/03 às 15:30")).toContain(SUMMARY);
   return { ...business, business, chat };
-}
-
-/** Atende das 22h às 3h, em vez de das 9h às 18h. */
-async function openAtNight({ tenantId, professional }: OpenBusinessFixture) {
-  const night = [0, 1, 2, 3, 4, 5, 6].flatMap((weekday) => [
-    { tenantId, weekday, startMinute: 0, endMinute: 3 * 60 },
-    { tenantId, weekday, startMinute: 22 * 60, endMinute: 24 * 60 },
-  ]);
-  await adminDb.businessHour.deleteMany({ where: { tenantId } });
-  await adminDb.professionalShift.deleteMany({ where: { tenantId } });
-  await adminDb.businessHour.createMany({ data: night });
-  await adminDb.professionalShift.createMany({
-    data: night.map((shift) => ({ ...shift, professionalId: professional.id })),
-  });
 }
 
 const otherCustomerTakes = async (business: OpenBusinessFixture, startsAt: Date) => {
@@ -213,10 +200,23 @@ describe("agendar pelo menu", () => {
     ["2 da madrugada", "02:00"],
   ])("negócio que atende de madrugada: %s é o que está escrito", async (typed, time) => {
     const business = await createOpenBusiness();
-    await openAtNight(business);
+    await openAt(business, [0, 3], [22, 24]);
     const chat = startChat(business);
     expect(await chat.say("agendar", "dia 04/03")).toContain("\n3. 01:15\n");
     expect(await chat.say(typed)).toContain(`Corte com Rita, quinta-feira, 04/03, às ${time}`);
+  });
+
+  it.each([
+    ["dia 04/03 às 7", "19:00"],
+    ["quinta 8h30", "20:30"],
+    ["quinta às 10", "10:00"],
+  ])("sem lista na tela, vale quando o negócio abre: %s", async (typed, time) => {
+    const business = await createOpenBusiness();
+    await openAt(business, [9, 21]);
+    const chat = startChat(business);
+    expect(await chat.say("agendar", typed)).toContain(
+      `Corte com Rita, quinta-feira, 04/03, às ${time}`,
+    );
   });
 
   it("negócio sem serviço cadastrado: só resta chamar a equipe", async () => {

@@ -66,6 +66,10 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
       recentReplies: await db.message.count({
         where: { ...sent, authorType: "system", createdAt: { gt: subHours(now, 1) } },
       }),
+      openHours: await db.businessHour.findMany({
+        where: { tenantId },
+        select: { weekday: true, startMinute: true, endMinute: true },
+      }),
       readyAnswers: await db.readyAnswer.findMany({
         where: { tenantId },
         orderBy: { title: "asc" },

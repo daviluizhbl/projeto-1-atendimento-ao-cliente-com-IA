@@ -22,6 +22,7 @@ import {
   adminDb,
   createMember,
   createOpenBusiness,
+  openAt,
   type OpenBusinessFixture,
 } from "../support/fixtures";
 import { processEvents } from "../support/outbox";
@@ -106,6 +107,21 @@ describe("do que a IA entendeu ao que acontece", () => {
     ]);
     // O sim não passa pela IA.
     expect(interpret).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["queria ver um corte pra quinta às 7", "07:00", "19:00"],
+    ["queria ver um corte pra quinta 7h", "19:00", "19:00"],
+    // As duas servem, e a IA pode ter entendido pelo resto da frase.
+    ["depois do trabalho dá um corte quinta às 10?", "22:00", "22:00"],
+    ["queria ver um corte pra quinta às 10", "10:00", "10:00"],
+    // A IA leu outra coisa, e não a outra metade do dia: fica o que ela leu.
+    ["queria ver um corte pra quinta às 7, não, às 15", "15:00", "15:00"],
+  ])("a IA não sabe quando o negócio abre: %s, lido %s", async (typed, read, time) => {
+    const entities = { service_name: "corte", date: THURSDAY, time: read };
+    const { business, chat } = await chatWith(scripted(understood({ entities })));
+    await openAt(business, [9, 23]);
+    expect(await chat.say(typed)).toContain(`Corte com Rita, quinta-feira, 04/03, às ${time}`);
   });
 
   it("o que as palavras-chave resolvem não chega à IA", async () => {

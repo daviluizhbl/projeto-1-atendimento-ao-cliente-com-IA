@@ -83,12 +83,80 @@ describe("com uma lista de horários na tela", () => {
     ["1h30 da tarde", ["01:30", "13:30"], "13:30"],
     ["8 da noite", ["08:00"], "20:00"],
   ])("%s, vendo %j: é %s", (typed, offered, time) => {
-    expect(readWhen(typed, TODAY, offered)).toEqual({ time });
+    expect(readWhen(typed, TODAY, { offered })).toEqual({ time });
   });
 
   it("o número sozinho segue a mesma regra", () => {
-    expect(readBareHour("6", ["06:00", "07:30"])).toBe("06:00");
-    expect(readBareHour("6", ["09:00", "18:00"])).toBe("18:00");
+    expect(readBareHour("6", { offered: ["06:00", "07:30"] })).toBe("06:00");
+    expect(readBareHour("6", { offered: ["09:00", "18:00"] })).toBe("18:00");
+  });
+});
+
+describe("sabendo quando o negócio atende", () => {
+  /** Das 9h às 21h, e no sábado, das 7h às 13h. */
+  const BARBERSHOP = [
+    ...[1, 2, 3, 4, 5].map((weekday) => ({ weekday, startMinute: 9 * 60, endMinute: 21 * 60 })),
+    { weekday: 6, startMinute: 7 * 60, endMinute: 13 * 60 },
+  ];
+  /** Das 18h às 2h, de sexta para sábado. */
+  const STUDIO = [
+    { weekday: 5, startMinute: 18 * 60, endMinute: 24 * 60 },
+    { weekday: 6, startMinute: 0, endMinute: 2 * 60 },
+  ];
+  const [FRIDAY, SATURDAY] = ["2026-12-25", "2026-12-26"];
+
+  it.each([
+    ["sexta às 7", FRIDAY, "19:00"],
+    ["sexta às 8h30", FRIDAY, "20:30"],
+    ["sábado às 8h30", SATURDAY, "08:30"],
+    // As duas servem: vale o costume.
+    ["sexta às 10", FRIDAY, "10:00"],
+    // Nenhuma serve, mas só uma é perto de quando se atende.
+    ["sábado às 6", SATURDAY, "06:00"],
+    // O que a pessoa disse vale mais que o horário do negócio.
+    ["sexta às 7 da manhã", FRIDAY, "07:00"],
+    ["sexta 19h", FRIDAY, "19:00"],
+  ])("barbearia: %s", (typed, date, time) => {
+    expect(readWhen(typed, TODAY, { openHours: BARBERSHOP })).toEqual({ date, time });
+  });
+
+  it.each([
+    ["sábado 01:00", SATURDAY, "01:00"],
+    // Já fechou, e ainda assim é dessa hora que se fala.
+    ["sábado às 2h", SATURDAY, "02:00"],
+    ["sexta à 1h", FRIDAY, "01:00"],
+  ])("estúdio que vara a noite: %s", (typed, date, time) => {
+    expect(readWhen(typed, TODAY, { openHours: STUDIO })).toEqual({ date, time });
+  });
+
+  it("sem dia na frase, vale o de que já se falava", () => {
+    const openHours = BARBERSHOP;
+    expect(readWhen("às 8h30", TODAY, { openHours, date: SATURDAY })).toEqual({ time: "08:30" });
+    expect(readWhen("às 8h30", TODAY, { openHours, date: FRIDAY })).toEqual({ time: "20:30" });
+    expect(readBareHour("7", { openHours, date: FRIDAY })).toBe("19:00");
+  });
+
+  it("a lista na tela diz mais que o horário do negócio", () => {
+    const openHours = [{ weekday: 5, startMinute: 7 * 60, endMinute: 22 * 60 }];
+    const clues = { openHours, offered: ["14:00", "20:00"], date: FRIDAY };
+    expect(readWhen("às 8", TODAY, clues)).toEqual({ time: "20:00" });
+    // O dia está quase cheio, mas o negócio abre de manhã e não atende às 19h30.
+    const clinic = [{ weekday: 5, startMinute: 7 * 60, endMinute: 19 * 60 }];
+    const afternoon = { openHours: clinic, offered: ["14:00", "18:00"], date: FRIDAY };
+    expect(readWhen("7h30", TODAY, afternoon)).toEqual({ time: "07:30" });
+  });
+
+  it("um palpite só desempata o que as outras pistas não resolvem", () => {
+    const openHours = BARBERSHOP;
+    const read = (text: string, guess: string) =>
+      readWhen(text, TODAY, { openHours, date: FRIDAY, guess })?.time;
+    expect(read("às 10", "22:00")).toBe("10:00");
+    expect(read("às 9h30", "21:30")).toBe("09:30");
+    expect(read("às 7", "07:00")).toBe("19:00");
+    const allDay = [{ weekday: 5, startMinute: 7 * 60, endMinute: 23 * 60 }];
+    expect(readWhen("às 8", TODAY, { openHours: allDay, date: FRIDAY, guess: "20:00" })).toEqual({
+      time: "20:00",
+    });
   });
 });
 
