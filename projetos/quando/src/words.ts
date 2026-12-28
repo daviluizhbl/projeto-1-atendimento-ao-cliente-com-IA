@@ -1,0 +1,328 @@
+// Do texto de WhatsApp para palavras que as regras entendem: sem acento, minúsculas, com
+// abreviação desfeita, erro de digitação corrigido e número por extenso em algarismos. Cada
+// palavra lembra o trecho do texto original de onde veio.
+
+export interface Word {
+  /** Como as regras leem. */
+  text: string;
+  /** Onde começa e termina no texto original. */
+  start: number;
+  end: number;
+}
+
+interface Piece extends Word {
+  /** Encostada na anterior: "15h" são duas partes coladas. */
+  isGlued: boolean;
+  /** Tinha cedilha: "março" é o mês, e "marco" pode ser "eu marco". */
+  hasCedilla: boolean;
+}
+
+export const plain = (text: string): string =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
+/** Número que não pode ser dia nem hora: preço, telefone, idade, endereço. */
+export const NOT_A_TIME = "#";
+
+const PIECE = /\d+|(?:(?![ªº])[\p{L}\p{M}])+|\n|\S/gu;
+
+function cut(text: string): Piece[] {
+  const pieces: Piece[] = [];
+  for (const { 0: raw, index } of text.matchAll(PIECE)) {
+    pieces.push({
+      // "Hojeee" e "siiim": três letras iguais seguidas são só empolgação.
+      text: plain(raw).replace(/(\p{L})\1{2,}/gu, "$1"),
+      start: index,
+      end: index + raw.length,
+      isGlued: pieces.at(-1)?.end === index,
+      hasCedilla: /ç|c\u0327/iu.test(raw),
+    });
+  }
+  return pieces;
+}
+
+const isNumber = (text: string | undefined): boolean => text !== undefined && /^\d+$/.test(text);
+
+const WEEKDAYS = ["domingo", "segunda", "terca", "quarta", "quinta", "sexta", "sabado"];
+
+/** `Map`, e não objeto: "constructor" em uma mensagem acharia o que não está na tabela. */
+const NUMBERS = new Map(
+  Object.entries({
+    ...{ dois: 2, duas: 2, tres: 3, treis: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8 },
+    ...{ nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15 },
+    ...{ quize: 15, dezesseis: 16, dezeseis: 16, dezessete: 17, dezesete: 17, dezoito: 18 },
+    ...{ dezenove: 19, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50 },
+  }),
+);
+
+/** Um espaço no valor vira mais de uma palavra. */
+const ALIASES = new Map(
+  Object.entries({
+    ...{ hj: "hoje", oje: "hoje", hje: "hoje", hoj: "hoje", ojee: "hoje", hojee: "hoje" },
+    ...{ amnh: "amanha", amnha: "amanha", amanh: "amanha", amn: "amanha", amanhan: "amanha" },
+    ...{ dps: "depois", dpois: "depois", antis: "antes" },
+    ...{ tersa: "terca", terxa: "terca", sesta: "sexta", sexra: "sexta", sezta: "sexta" },
+    ...{ sabadao: "sabado", domingao: "domingo", feiras: "feira", fera: "feira", fira: "feira" },
+    ...{ pra: "para", pro: "para o", pros: "para os", pras: "para as", p: "para", pa: "para" },
+    ...{ q: "que", prox: "proxima", proximas: "proxima", proximos: "proximo", mesma: "mesmo" },
+    ...{ msm: "mesmo", msma: "mesmo", ateh: "ate", apartir: "a partir", daki: "daqui" },
+    ...{ n: "nao", naum: "nao", ñ: "nao", nn: "nao", tbm: "tambem", tb: "tambem" },
+    ...{ hs: "h", hr: "h", hrs: "h", hora: "horas", oras: "horas", ora: "horas" },
+    ...{ mins: "min", minuto: "min", minutos: "min", minutinhos: "min", minutinho: "min" },
+    ...{ meiodia: "meio dia", meidia: "meio dia", meianoite: "meia noite" },
+    ...{ cedinho: "cedo", cedim: "cedo", manhazinha: "manha", manhanzinha: "manha" },
+    ...{ matina: "manha", noiti: "noite", tardi: "tarde", tardinha: "fim da tarde" },
+    ...{ tardezinha: "fim da tarde", noitinha: "comeco da noite", madruga: "madrugada" },
+    ...{ final: "fim", finalzinho: "fim", fimzinho: "fim", finzinho: "fim", inicio: "comeco" },
+    ...{ iniciozinho: "comeco", comecinho: "comeco", meados: "meio", meado: "meio" },
+    ...{ fds: "fim de semana", finde: "fim de semana", smn: "semana" },
+    ...{ primeiro: "1o", feriadao: "feriado", feriados: "feriado" },
+  }),
+);
+
+const SHORT_WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sab"];
+
+const MONTHS = [
+  ...["janeiro", "fevereiro", "marco", "abril", "maio", "junho"],
+  ...["julho", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+];
+
+/**
+ * O que se corrige com uma letra de diferença. Palavra curta fica de fora: "terça" está a uma
+ * letra de "cerca", e "sexta", de "sexto".
+ */
+const CORRECTABLE = [
+  ...["domingo", "segunda", "quarta", "quinta", "sabado"],
+  ...["janeiro", "fevereiro", "agosto", "setembro", "outubro", "novembro", "dezembro"],
+  ...["amanha", "depois", "semana", "proxima", "proximo", "madrugada"],
+];
+
+/** Palavras de verdade a uma letra das de cima, tiradas do dicionário VERO (veja o README). */
+const REAL_WORDS = new Set([
+  ...["domino", "dominio", "domingos", "segundo", "segundos", "segundar", "segundas"],
+  ...["quarto", "quartos", "quartas", "quinto", "quintos", "quintas", "quintal"],
+  ...["quinoa", "quita", "babado", "gosto", "agostos", "aposto", "manha", "amanhar"],
+  ...["semanal", "semanas", "proximas", "proximos", "sabados", "quartao"],
+]);
+
+/** Uma letra a mais, a menos, trocada ou fora de ordem. */
+export function isOneEditAway(typed: string, target: string): boolean {
+  if (typed === target || Math.abs(typed.length - target.length) > 1) return false;
+  let start = 0;
+  while (start < typed.length && typed[start] === target[start]) start += 1;
+  let end = 0;
+  const shortest = Math.min(typed.length, target.length) - start;
+  while (end < shortest && typed.at(-1 - end) === target.at(-1 - end)) end += 1;
+  const [left, right] = [
+    typed.slice(start, typed.length - end),
+    target.slice(start, target.length - end),
+  ];
+  if (left.length <= 1 && right.length <= 1) return true;
+  return left.length === 2 && right.length === 2 && left[0] === right[1] && left[1] === right[0];
+}
+
+function corrected(typed: string): string {
+  if (typed.length < 5 || REAL_WORDS.has(typed) || CORRECTABLE.includes(typed)) return typed;
+  return CORRECTABLE.find((target) => isOneEditAway(typed, target)) ?? typed;
+}
+
+/** O que costuma vir junto de um dia abreviado. "Ter" e "dom" sozinhos são outras palavras. */
+const BEFORE_SHORT = new Set([
+  ...["na", "no", "pra", "para", "p", "proxima", "prox", "essa", "esse", "nessa", "nesse"],
+  ...["toda", "todo", "a", "ate", "/", "-", "de", "e", "ou", ","],
+]);
+const AFTER_SHORT = new Set(["/", "-", ",", "que", "feira", "as", "a", "de", "e", "ou", "."]);
+
+function weekdayFromShort(pieces: readonly Piece[], index: number): string | null {
+  const weekday = SHORT_WEEKDAYS.indexOf(pieces[index]?.text ?? "");
+  if (weekday === -1) return null;
+  const [previous, next] = [pieces[index - 1]?.text, pieces[index + 1]?.text];
+  // "30 seg" são segundos.
+  if (isNumber(previous) && weekday === 1) return null;
+  const isNearDay = (offset: number) =>
+    SHORT_WEEKDAYS.includes(pieces[index + offset]?.text ?? "") &&
+    [",", "/", "-", "a", "e", "ou", "ate"].includes(pieces[index + offset / 2]?.text ?? "");
+  const isInList = isNearDay(2) || isNearDay(-2);
+  const isRisky = weekday === 0 || weekday === 2;
+  const isAlone = pieces.every(({ text }, at) => at === index || !/\p{L}/u.test(text));
+  const fits = isRisky
+    ? isInList || isAlone || isNumber(next) || previous === "na" || previous === "no"
+    : isInList ||
+      isAlone ||
+      isNumber(next) ||
+      BEFORE_SHORT.has(previous ?? "") ||
+      AFTER_SHORT.has(next ?? "");
+  return fits ? (WEEKDAYS[weekday] ?? null) : null;
+}
+
+/**
+ * "25 dez", "10/mar", "3 de set", "10 de abriu". Sem um número antes, "mar", "set" e "abriu" são
+ * outras palavras.
+ */
+function monthAfterNumber(pieces: readonly Piece[], index: number): string | null {
+  const previous = pieces[index - 1]?.text;
+  const isAfterNumber =
+    isDayNumber(pieces, index - 1) ||
+    (["de", "/", "-"].includes(previous ?? "") && isDayNumber(pieces, index - 2));
+  const typed = pieces[index]?.text ?? "";
+  if (!isAfterNumber || typed.length < 3) return null;
+  const isMonth = (month: string) =>
+    month === typed ||
+    month.slice(0, 3) === typed ||
+    (typed.length > 3 && isOneEditAway(typed, month));
+  return MONTHS.find(isMonth) ?? null;
+}
+
+const isDayNumber = (pieces: readonly Piece[], index: number): boolean => {
+  const text = pieces[index]?.text ?? "";
+  return isNumber(text) || NUMBERS.has(text) || text === "primeiro";
+};
+
+const BEFORE_MONTH = new Set([
+  ...["em", "de", "do", "ate", "/", "-", "mes", "desde", "ou", "comeco", "fim", "meio", "inicio"],
+]);
+
+/** "Como eu marco?" é o verbo. Sem a cedilha, só o que vem antes diz que é o mês. */
+const isVerbToBook = (pieces: readonly Piece[], index: number): boolean => {
+  const [piece, previous] = [pieces[index], pieces[index - 1]?.text];
+  const isMonth = piece?.hasCedilla || isNumber(previous) || BEFORE_MONTH.has(previous ?? "");
+  return piece?.text === "marco" && !isMonth;
+};
+
+/** "Num vai dar" é "não vai dar"; "num sábado" é "em um sábado". */
+const AFTER_NOT = new Set(["vai", "da", "posso", "consigo", "quero", "vou", "rola", "tem", "deu"]);
+
+function respelled(pieces: readonly Piece[], index: number): string {
+  const { text } = pieces[index] as Piece;
+  const next = pieces[index + 1]?.text;
+  if (text === "num") return AFTER_NOT.has(next ?? "") ? "nao" : "em um";
+  if (isVerbToBook(pieces, index)) return "marcar";
+  // "Quita feira" e "cesta feira": ao lado de "feira", só pode ser um dia.
+  if (next === "feira" || next === "feiras") {
+    const weekday = WEEKDAYS.find((name) => isOneEditAway(text, name));
+    if (weekday ?? text === "cesta") return weekday ?? "sexta";
+  }
+  return (
+    weekdayFromShort(pieces, index) ??
+    monthAfterNumber(pieces, index) ??
+    ALIASES.get(text) ??
+    NUMBERS.get(text)?.toString() ??
+    corrected(text)
+  );
+}
+
+/** "2ª", "3a feira", "1º": o número colado a uma letra que o torna ordinal. */
+function ordinal(pieces: readonly Piece[], index: number): string | null {
+  const [piece, mark] = [pieces[index], pieces[index + 1]];
+  if (!piece || !mark?.isGlued || !isNumber(piece.text)) return null;
+  const value = Number(piece.text);
+  if (["ª", "a"].includes(mark.text) && value >= 2 && value <= 6)
+    return WEEKDAYS[value - 1] ?? null;
+  if (["º", "°", "o"].includes(mark.text) && value >= 1 && value <= 31) {
+    return value === 1 ? "1o" : piece.text;
+  }
+  return null;
+}
+
+const wasSpelled = (piece: Piece | undefined): boolean =>
+  piece !== undefined && !isNumber(piece.text);
+
+/** "Vinte e cinco" é 25. "20 e 5", em algarismos, são dois números. */
+function tens(pieces: readonly Piece[], index: number): string | null {
+  const [first, and, unit] = [pieces[index], pieces[index + 1], pieces[index + 2]];
+  if (!wasSpelled(first) || and?.text !== "e" || !wasSpelled(unit)) return null;
+  const ten = NUMBERS.get(first?.text ?? "") ?? 0;
+  const one = ["um", "uma"].includes(unit?.text ?? "") ? 1 : (NUMBERS.get(unit?.text ?? "") ?? 0);
+  return ten >= 20 && one >= 1 && one <= 9 ? String(ten + one) : null;
+}
+
+function respellAll(pieces: readonly Piece[]): Word[] {
+  const words: Word[] = [];
+  const push = (text: string, first: number, last: number) => {
+    const [start, end] = [pieces[first]?.start ?? 0, pieces[last]?.end ?? 0];
+    for (const part of text.split(" ")) words.push({ text: part, start, end });
+  };
+  for (let index = 0; index < pieces.length; index += 1) {
+    const special = tens(pieces, index);
+    const numbered = ordinal(pieces, index);
+    if (special !== null) {
+      push(special, index, index + 2);
+      index += 2;
+    } else if (numbered !== null) {
+      push(numbered, index, index + 1);
+      index += 1;
+    } else if (!isHyphenInWord(pieces, index)) {
+      push(respelled(pieces, index), index, index);
+    }
+  }
+  return words;
+}
+
+/** "Segunda-feira" e "meio-dia" perdem o hífen. "14h-16h" e "seg-sex" não. */
+const isHyphenInWord = (pieces: readonly Piece[], index: number): boolean =>
+  pieces[index]?.text === "-" &&
+  (/^feiras?$/.test(pieces[index + 1]?.text ?? "") ||
+    /^mei[oa]$/.test(pieces[index - 1]?.text ?? ""));
+
+/** O número que vem depois destas palavras é nome, não quantidade nem hora. */
+const NUMBERED = new Set([
+  ...["numero", "n°", "nº", "apto", "apt", "ap", "apartamento", "sala", "bloco", "casa", "loja"],
+  ...["andar", "quadra", "lote", "km", "opcao", "item", "mesa", "cep", "cpf", "tel", "fone"],
+  ...["ramal", "conjunto", "cj", "nivel", "fase", "tamanho", "numeracao", "maquina", "pente"],
+]);
+const STREETS = new Set(["rua", "r", "av", "avenida", "alameda", "travessa", "praca", "largo"]);
+
+/** Depois de um número, estas não são coisas contadas, mesmo terminando em "s". */
+const NOT_COUNTED = new Set([
+  ...["horas", "dias", "semanas", "meses", "depois", "antes", "mais", "menos", "voces", "vcs"],
+  ...["apos", "pelas", "umas", "elas", "eles", "todos", "todas", "quais", "alias", "gracas"],
+  ...["as", "das", "nas", "aos", "nos", "os", "dos", "mas", "tres", "seis", "dois", "duas"],
+  ...["segundas", "tercas", "quartas", "quintas", "sextas", "sabados", "domingos", "ambos"],
+  ...["simples", "pais", "ingles", "is", "s", "tens", "les", "uns", "entes", "vamos", "podemos"],
+  ...["temos", "conseguimos", "queremos", "fechamos", "marcamos", "meus", "minhas", "nossos"],
+]);
+const COUNTED = new Set(["real", "conto", "pila", "ano", "%", "x", "kg", "cm", "ml", "vez", "mm"]);
+
+const isCounted = (next: string | undefined): boolean =>
+  next !== undefined &&
+  (COUNTED.has(next) || (/^\p{L}{3,}s$/u.test(next) && !NOT_COUNTED.has(next)));
+
+/** Troca por `#` os números que não são dia nem hora. */
+function maskCounts(words: Word[]): Word[] {
+  const at = (index: number): string => words[index]?.text ?? "";
+  const isGluedTo = (index: number): boolean => words[index]?.end === words[index + 1]?.start;
+  const mask = (from: number, to = from) => {
+    for (let index = from; index <= to; index += 1) {
+      const word = words[index];
+      if (word) words[index] = { ...word, text: NOT_A_TIME };
+    }
+  };
+  for (let index = 0; index < words.length; index += 1) {
+    const word = at(index);
+    if (STREETS.has(word) && isNumber(at(index + 1))) {
+      // "Rua 25 de Março" não é uma data.
+      const isDate = at(index + 2) === "de" && MONTHS.includes(at(index + 3));
+      mask(index + 1, isDate ? index + 3 : index + 1);
+    } else if (word === "$") {
+      mask(index + 1);
+      if ([",", "."].includes(at(index + 2)) && isGluedTo(index + 1)) mask(index + 3);
+    } else if (NUMBERED.has(word) && isNumber(at(index + 1))) {
+      mask(index + 1);
+    }
+    if (!isNumber(at(index))) continue;
+    if (word.length > 4 || isCounted(at(index + 1))) mask(index);
+    // "15,50" e "1.500"; "98888-7777".
+    const [mark, after] = [at(index + 1), at(index + 2)];
+    if (isGluedTo(index) && isGluedTo(index + 1) && isNumber(after)) {
+      const isDecimal = mark === "," && after.length <= 2;
+      const isThousand = mark === "." && after.length === 3;
+      const isPhone =
+        mark === "-" && word.length >= 3 && after.length >= 3 && word.length + after.length >= 7;
+      if (isDecimal || isThousand || isPhone) mask(index, index + 2);
+    }
+    // "(11) 98888-7777".
+    if (at(index - 1) === "(" && at(index + 1) === ")") mask(index);
+  }
+  return words;
+}
+
+export const wordsOf = (text: string): Word[] => maskCounts(respellAll(cut(text)));
