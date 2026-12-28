@@ -22,7 +22,10 @@ export function settle(reading: Reading, doubt: Doubt, index: number): Reading {
 }
 
 const FIRST = /\bprimeir[ao]\b/;
-const LAST = /\b(?:ultim[ao]|outr[ao])\b/;
+/** "A segunda", quando nenhuma das escolhas cai em uma segunda-feira. */
+const LAST = /\b(?:ultim[ao]|outr[ao])\b|^(?:[ao] |n[ao] )?segund[ao](?: opcao)?\W*$/;
+/** "Essa sexta", "sexta agora": a mais perto. */
+const NEAREST = /\b(?:[nd]?(?:ess|est)[ae]|agora)\b/;
 
 /**
  * Qual das escolhas a pessoa quis, na resposta à pergunta: "a do dia 12", "da noite", "a primeira".
@@ -36,19 +39,22 @@ export function answerTo(
   const { choices } = doubt;
   // Na pergunta, as escolhas vão na ordem do calendário e do relógio.
   const [first = "", last = ""] = [choices.toSorted()[0], choices.toSorted().at(-1)];
+  const isDay = first.includes("-");
+  const said = plain(reply);
+  const isNearest = isDay && NEAREST.test(said);
   const fits = choicesIn(doubt, reply, now);
   if (fits.length > 0) {
     // "Sexta", quando as duas são sextas: dito no dia seguinte à primeira, seria a outra.
-    const isDay = first.includes("-");
-    const later = isDay
-      ? choicesIn(doubt, reply, { ...now, date: isoOf(parseIso(first) + 1) })
-      : fits;
+    const later =
+      isDay && !isNearest
+        ? choicesIn(doubt, reply, { ...now, date: isoOf(parseIso(first) + 1) })
+        : fits;
     const isSure = fits.length === 1 && later.every((index) => fits.includes(index));
     return isSure ? (fits[0] ?? null) : null;
   }
-  const said = plain(reply);
   if (FIRST.test(said)) return choices.indexOf(first);
-  return LAST.test(said) ? choices.indexOf(last) : null;
+  if (LAST.test(said)) return choices.indexOf(last);
+  return isNearest ? choices.indexOf(first) : null;
 }
 
 /** As escolhas que servem para o que foi dito. */

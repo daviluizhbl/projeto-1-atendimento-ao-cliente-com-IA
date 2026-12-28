@@ -15,8 +15,8 @@ interface Piece extends Word {
   isGlued: boolean;
   /** Com as letras repetidas que `text` já juntou: "feveeeiro". */
   typed: string;
-  /** Tinha cedilha: "março" é o mês, e "marco" pode ser "eu marco". */
-  hasCedilla: boolean;
+  /** Do jeito que foi escrita. "Março" é o mês, e "marco" pode ser "eu marco". */
+  raw: string;
 }
 
 export const plain = (text: string): string =>
@@ -38,7 +38,7 @@ function cut(text: string): Piece[] {
       start: index,
       end: index + raw.length,
       isGlued: pieces.at(-1)?.end === index,
-      hasCedilla: /ç|c\u0327/iu.test(raw),
+      raw: raw.normalize("NFC").toLowerCase(),
     });
   }
   return pieces;
@@ -103,12 +103,20 @@ const CORRECTABLE = [
   ...["amanha", "depois", "semana", "proxima", "proximo", "madrugada", "daqui"],
 ];
 
-/** Palavras de verdade a uma letra das de cima, tiradas do dicionário VERO (veja o README). */
+/**
+ * Palavras de verdade a uma letra das de cima, que alguém pode mandar. Procurei todas no dicionário
+ * VERO, de 312 mil palavras, e deixei de fora as que quase ninguém usa, como "amanhar": nelas, é
+ * mais provável o erro de digitação. No fim, os nomes de gente.
+ */
 const REAL_WORDS = new Set([
-  ...["domino", "dominio", "domingos", "segundo", "segundos", "segundar", "segundas"],
-  ...["quarto", "quartos", "quartas", "quinto", "quintos", "quintas", "quintal"],
-  ...["quinoa", "quita", "babado", "gosto", "agostos", "aposto", "manha", "amanhar"],
-  ...["semanal", "semanas", "proximas", "proximos", "sabados", "quartao"],
+  ...["domino", "dominio", "domingos", "domingou", "seguida", "segundo", "segundos", "segundas"],
+  ...["quanta", "quarto", "quartos", "quartas", "quartao", "quenta", "quieta", "quina", "quinoa"],
+  ...["quinto", "quintos", "quintas", "quintal", "quita", "babado", "sabao", "sabados", "sabido"],
+  ...["sacado", "safado", "sambado", "sanado", "sapado", "sarado", "sebado", "maneiro", "gosto"],
+  ...["aposto", "acosto", "agasto", "acanha", "amansa", "apanha", "aranha", "manha", "tamanha"],
+  ...["semanal", "semanas", "emana", "aproxima", "aproximo", "proximal", "proximas", "proximos"],
+  ...["madrugado", "madrugava", "madrugara", "caqui", "raqui", "taqui"],
+  ...["amanda", "amandha", "dominga"],
 ]);
 
 /** Uma letra a mais, a menos, trocada ou fora de ordem. */
@@ -197,15 +205,20 @@ export const SOME_MONTH = "mes?";
 /** A uma letra de "maio", e palavras de verdade. */
 const NOT_MAY = new Set(["mais", "maior", "mao", "meio", "raio"]);
 
+/** "Às 10 Marcos", "às 15 junto": sem o "de", só se corrige mês que não parece outra palavra. */
+const LONG_MONTH = 7;
+
 /**
  * "25 dez", "10/mar", "3 de set", "10 de abriu". Sem um número antes, "mar", "set" e "abriu" são
  * outras palavras.
  */
 function monthAfterNumber(pieces: readonly Piece[], index: number): string | null {
   const previous = pieces[index - 1]?.text;
+  // "10-mar" é data. Em "às 10 - Marcos", o traço só separa.
+  const isLinked =
+    ["de", "/"].includes(previous ?? "") || (previous === "-" && pieces[index]?.isGlued === true);
   const isAfterNumber =
-    isDayNumber(pieces, index - 1) ||
-    (["de", "/", "-"].includes(previous ?? "") && isDayNumber(pieces, index - 2));
+    isDayNumber(pieces, index - 1) || (isLinked && isDayNumber(pieces, index - 2));
   const typed = pieces[index]?.text ?? "";
   if (!isAfterNumber || typed.length < 3) return null;
   // "Dia 25 dez" é dezembro. "Dia 25 dez horas", "25/02 dez e meia" e "às 8:35, dez de maio", dez.
@@ -218,9 +231,12 @@ function monthAfterNumber(pieces: readonly Piece[], index: number): string | nul
   const exact = MONTHS.find((month) => month === typed || month.slice(0, 3) === typed);
   if (exact) return exact;
   const spellings = [typed, pieces[index]?.typed ?? ""];
-  const close = MONTHS.filter((month) => spellings.some((one) => isOneEditAway(one, month)));
-  // "10 mais" não é "10 maio". Já "10 de maoi" só pode ser.
-  if (close[0] === "maio" && (NOT_MAY.has(typed) || isNumber(previous))) return null;
+  const close = MONTHS.filter(
+    (month) =>
+      (isLinked || month.length >= LONG_MONTH) &&
+      spellings.some((one) => isOneEditAway(one, month)),
+  );
+  if (close[0] === "maio" && NOT_MAY.has(typed)) return null;
   return close.length > 1 ? SOME_MONTH : (close[0] ?? null);
 }
 
@@ -237,16 +253,22 @@ const BEFORE_MONTH = new Set([
 /** "Como eu marco?" é o verbo. Sem a cedilha, só o que vem antes diz que é o mês. */
 const isVerbToBook = (pieces: readonly Piece[], index: number): boolean => {
   const [piece, previous] = [pieces[index], pieces[index - 1]?.text];
-  const isMonth = piece?.hasCedilla || isNumber(previous) || BEFORE_MONTH.has(previous ?? "");
+  const isMonth =
+    piece?.raw.includes("ç") || isNumber(previous) || BEFORE_MONTH.has(previous ?? "");
   return piece?.text === "marco" && !isMonth;
 };
+
+/** Sem o acento, "dá" é "de a", e "é" é "e". Com ele, só pode ser o verbo. */
+const VERBS = new Map(Object.entries({ dá: "daria", é: "eh" }));
 
 /** "Num vai dar" é "não vai dar"; "num sábado" é "em um sábado". */
 const AFTER_NOT = new Set(["vai", "da", "posso", "consigo", "quero", "vou", "rola", "tem", "deu"]);
 
 function respelled(pieces: readonly Piece[], index: number): string {
-  const { text } = pieces[index] as Piece;
+  const { text, raw } = pieces[index] as Piece;
   const next = pieces[index + 1]?.text;
+  const verb = VERBS.get(raw);
+  if (verb) return verb;
   if (text === "num") return AFTER_NOT.has(next ?? "") ? "nao" : "em um";
   // "Dia um" e "um de maio". Nos outros lugares, "um" é artigo.
   const isFirst = next === "de" && isMonthName(pieces[index + 2]?.text);
@@ -366,9 +388,20 @@ const NOT_COUNTED = new Set([
 ]);
 const COUNTED = new Set(["real", "conto", "pila", "ano", "%", "x", "kg", "cm", "ml", "vez", "mm"]);
 
-const isCounted = (next: string | undefined): boolean =>
-  next !== undefined &&
-  (COUNTED.has(next) || (/^\p{L}{3,}s$/u.test(next) && !NOT_COUNTED.has(next)));
+/** O que se conta com artigo: "as 2 meninas". Em "às 10 Carlos", a palavra é um nome. */
+const COUNTED_WITH_ARTICLE = new Set([
+  ...["pessoas", "meninas", "criancas", "filhas", "irmas", "amigas", "mulheres", "mocas"],
+  ...["opcoes", "vezes", "unhas", "sobrancelhas", "sessoes", "parcelas", "vagas", "datas"],
+]);
+
+/** Se o número é uma quantidade: "2 cortes", "45 reais". Em "15h30 Carlos", é a hora. */
+function isCount(previous: string, isGlued: boolean, next: string): boolean {
+  if (previous === "dia" || previous === "dias") return false;
+  if (isGlued && (previous === "h" || previous === ":")) return false;
+  if (COUNTED.has(next)) return true;
+  if (/^(?:as|das|pelas)$/.test(previous)) return COUNTED_WITH_ARTICLE.has(next);
+  return /^\p{L}{3,}s$/u.test(next) && !NOT_COUNTED.has(next);
+}
 
 /** Troca por `#` os números que não são dia nem hora. */
 function maskCounts(words: Word[]): Word[] {
@@ -393,11 +426,22 @@ function maskCounts(words: Word[]): Word[] {
       mask(index + 1);
     }
     if (!isNumber(at(index))) continue;
-    if (word.length > 4 || isCounted(at(index + 1))) mask(index);
+    const previous = at(index - 1);
+    if (word.length > 4 || isCount(previous, isGluedTo(index - 1), at(index + 1))) mask(index);
+    // "De 20 em 20 dias" e "a cada 15 dias" dizem o intervalo, e não um dia.
+    if (previous === "cada") mask(index);
+    if (at(index + 1) === "em" && at(index + 2) === word) mask(index, index + 2);
     // "15,50" e "1.500"; "98888-7777".
     const [mark, after] = [at(index + 1), at(index + 2)];
     if (isGluedTo(index) && isGluedTo(index + 1) && isNumber(after)) {
-      const isDecimal = mark === "," && after.length <= 2;
+      const isHour = /^(?:as|das|pelas|ate)$/.test(previous);
+      const isMinute = Number(after) > 23 && Number(after) < 60;
+      // "Às 10,30" é 10:30.
+      const comma = words[index + 1];
+      if (mark === "," && isHour && isMinute && comma) words[index + 1] = { ...comma, text: ":" };
+      // "Dia 15,16 ou 17" é uma lista.
+      const isList = isHour || /^dias?$/.test(previous) || /^(?:,|ou|e)$/.test(at(index + 3));
+      const isDecimal = mark === "," && after.length <= 2 && !isList;
       const isThousand = mark === "." && after.length === 3;
       const isPhone =
         mark === "-" && word.length >= 3 && after.length >= 3 && word.length + after.length >= 7;

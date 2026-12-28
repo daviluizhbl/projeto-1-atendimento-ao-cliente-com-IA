@@ -117,19 +117,19 @@ const countOf = ({ count }: Groups): number => (/^um/.test(count ?? "") ? 1 : Nu
 /** "Daqui a duas semanas" é a semana inteira em que esse dia cai. */
 const weekAround = (day: Day): Span => ({ from: mondayOf(day), to: mondayOf(day) + 6 });
 
-function fromNow(groups: Groups, { day, year, month }: Today): DayAtom {
+function fromNow(groups: Groups, { day, year, month }: Today): Said {
   const count = countOf(groups);
   if (groups["days"]) {
     const span = oneDay(day + count);
     // "Quinze dias" são duas semanas, e "oito", uma: há quem conte 15 e quem conte 14.
     const other = count === 15 ? 14 : count === 8 ? 7 : null;
-    if (other === null) return said({ span });
-    return said({ span, instead: { span: oneDay(day + other), doubt: "fortnight" } });
+    if (other === null) return { span };
+    return { span, instead: { span: oneDay(day + other), doubt: "fortnight" } };
   }
-  if (groups["weeks"]) return said({ span: weekAround(day + 7 * count) });
+  if (groups["weeks"]) return { span: weekAround(day + 7 * count) };
   const [toYear, toMonth] = shiftMonth(year, month, count);
   const dayOfMonth = Math.min(civilOf(day).dayOfMonth, daysInMonth(toYear, toMonth));
-  return said({ span: weekAround(mustExist(dayFrom(toYear, toMonth, dayOfMonth))) });
+  return { span: weekAround(mustExist(dayFrom(toYear, toMonth, dayOfMonth))) };
 }
 
 const LOOSE_DAYS: Reader[] = [
@@ -139,9 +139,27 @@ const LOOSE_DAYS: Reader[] = [
   reading("amanha(?: mesmo)?", inDays(1)),
   reading("amanha ou depois(?: de amanha)?", inDays(1, 2)),
   reading("depois(?: de)? amanha", inDays(2)),
+  // "De hoje a oito" é de hoje a uma semana, e "a quinze", a duas.
+  reading(
+    `(?:de )?(?:(?<base>hoje|amanha)|(?<weekday>${WEEKDAY})(?: feira)?) a (?<count>8|15)(?: dias)?(?! (?:h|horas|:|e|da)(?: |$))`,
+    ({ base, weekday, count }, { day }) => {
+      const start =
+        base === undefined
+          ? nextWeekday(weekdayNamed(weekday), day)
+          : day + (base === "hoje" ? 0 : 1);
+      return said({ span: oneDay(start + (count === "8" ? 7 : 14)) });
+    },
+  ),
+  reading(
+    `(?:depois|apos)(?: de)?(?: uns| umas)? ${COUNT} (?:(?<days>dias?)|(?<weeks>semanas?)|(?:mes|meses))`,
+    (groups, today) => {
+      const start = fromNow(groups, today).span?.from ?? today.day;
+      return said({ span: { from: start, to: null } });
+    },
+  ),
   reading(
     `(?:daqui(?: a| ha)?|dentro de|em)(?: uns| umas)? ${COUNT} (?:(?<days>dias?)|(?<weeks>semanas?)|(?:mes|meses))`,
-    fromNow,
+    (groups, today) => said(fromNow(groups, today)),
   ),
   reading(
     "(?:em )?qualquer (?:um )?(?:dia|data)|(?:o )?dia tanto faz|tanto faz (?:o )?dia|todos os dias|todo dia",
@@ -306,14 +324,33 @@ const COUNTED = [
   ...["fase", "rodada", "chamada", "pergunta", "coisa", "camada", "linha", "serie", "parte"],
   ...["quinzena", "semana", "categoria", "colocada", "avaliacao", "cabine", "sala", "turma"],
 ];
-const NOT_COUNTED = `(?! (?:${COUNTED.join("|")})(?: |$))`;
+/** "Segunda semana" conta. Em "segunda semana que vem", são o dia e a semana. */
+const NOT_COUNTED = `(?! (?:${COUNTED.join("|")})(?! (?:que vem|seguinte|proxima)(?: |$))(?: |$))`;
 
 const weekdaysBetween = (from: Weekday, to: Weekday): Weekday[] => {
   const count = (to - from + 7) % 7;
   return Array.from({ length: count + 1 }, (_, index) => ((from + index) % 7) as Weekday);
 };
 
+/** O que vem depois do dia quando se fala da hora. */
+const THEN_HOURS =
+  "(?= (?:as|a partir|depois|antes|entre|la pelas|cedo|(?:de|pela|a) (?:manha|tarde|noite)|\\d{1,2} (?:h|:))(?: |$))";
+const WITH_NUMBER = rule(
+  `(?:n[ao] )?(?<weekday>${WEEKDAY})(?: feira)? (?<day>\\d{1,2})${THEN_HOURS}`,
+);
+
+/** "Segunda 15 às 14h": sem "dia", o 15 só é o do mês se ele cai em uma segunda. */
+const readWeekdayAndNumber: Reader = (canon, index, today) => {
+  const found = canon.read(WITH_NUMBER, index);
+  if (!found) return null;
+  const [weekday, dayOfMonth] = [weekdayNamed(found.value["weekday"]), Number(found.value["day"])];
+  const [date] = datesWith({}, dayOfMonth, today);
+  if (date === undefined || weekdayOf(date) !== weekday) return null;
+  return { value: said({ weekdays: [weekday], dayOfMonth }), next: found.next };
+};
+
 const WEEKDAY_NAMES: Reader[] = [
+  readWeekdayAndNumber,
   // Há quem escreva "qta" para quarta e quem escreva para quinta.
   reading("qta(?: feira)?", (_, { day }) => {
     const [wednesday, thursday] = [oneDay(nextWeekday(3, day)), oneDay(nextWeekday(4, day))];
@@ -630,6 +667,12 @@ export function readDay(canon: Canon, index: number, context: DayContext): Found
 }
 
 // ─── Do que foi dito para a data ────────────────────────────────────────────
+
+/** "Só volto sexta": de hoje até a véspera não dá. Nulo se é hoje. */
+export function daysBefore(value: Said, today: Today): Said | null {
+  const { from } = firstOf(value, today);
+  return from > today.day ? { span: { from: today.day, to: from - 1 } } : null;
+}
 
 export interface Resolved {
   /** A primeira é a que vale. Havendo outra, há dúvida, e `doubt` diz qual. */

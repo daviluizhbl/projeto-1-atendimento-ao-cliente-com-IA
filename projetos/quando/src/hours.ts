@@ -26,20 +26,26 @@ const at = (hour: number, minute = 0): Minute => hour * 60 + minute;
 // ─── A hora ─────────────────────────────────────────────────────────────────
 
 const HOUR = "(?<hour>\\d{1,2}|uma)";
-const HALF = "(?<meia>meia)";
+/** "E meio" é engano comum. "9h e meio-dia" são duas horas. */
+const HALF = "(?<meia>meia(?! noite(?: |$))|meio(?! dia(?: |$)))";
 /** Minuto falado é de cinco em cinco: "às 15 e 16" são duas horas, e "às 15 e 15" é uma. */
 const SPOKEN = `(?:${HALF}|(?<minute>[0-5][05]|5)(?: min)?(?! (?:h|horas|:)(?: |$)))`;
 const SUFFIX = "(?: (?:da|de|a|na|pela) (?<period>manha|tarde|noite|madrugada)| (?<half>[ap] ?m))?";
 
-/** Em "14h - 13/10" e "14h, 13 de maio", o 13 é dia. Em "às 9/10h", são duas horas. */
-const NOT_A_DAY = `(?! / (?:0?\\d|1[0-2])(?! (?:h|horas|:)(?: |$))(?: |$))(?! (?:de |do )?(?:${MONTHS.join("|")}))`;
+/**
+ * Em "14h - 13/10" e "14h, 13 de maio", o 13 é dia; em "depois de 15 dias", é prazo. Em "às
+ * 9/10h", são duas horas.
+ */
+const NOT_A_DAY = `(?! / (?:0?\\d|1[0-2])(?! (?:h|horas|:)(?: |$))(?: |$))(?! (?:de |do )?(?:${MONTHS.join("|")})(?: |$))(?! (?:dias|semanas|meses|anos|min)(?: |$))`;
 
 const TO_THE_HOUR = rule(
   `(?:falta(?:m|ndo)? )?(?<before>\\d{1,2}) (?:min )?para (?:as |a |o )?(?:${HOUR}(?: h| horas)?|(?<noon>meio dia)|(?<midnight>meia noite))${SUFFIX}`,
 );
 const NOON = rule(`meio dia(?: e ${SPOKEN})?`);
 const MIDNIGHT = rule(`meia noite(?: e ${SPOKEN})?`);
-const WITH_MINUTES = rule(`${HOUR} (?::|h|h :) (?<minute>\\d{2})${NOT_A_DAY}(?: h| min)?${SUFFIX}`);
+const WITH_MINUTES = rule(
+  `${HOUR} (?::|h|h :) (?<minute>\\d{2})(?: min)?${NOT_A_DAY}(?: h)?${SUFFIX}`,
+);
 const ON_THE_HOUR = rule(`${HOUR} (?:h|horas)(?: em ponto)?${SUFFIX}(?: em ponto)?`);
 const MARKED = rule(`${HOUR} (?:h|horas) e ${SPOKEN}${SUFFIX}`);
 const AND_MINUTES = rule(`${HOUR} e ${SPOKEN}${SUFFIX}`);
@@ -47,9 +53,23 @@ const DOTTED = rule(`${HOUR} \\. (?<minute>\\d{2})${SUFFIX}`);
 /** "Às 1530". */
 const TOGETHER = rule("(?<hour>[01]\\d|2[0-3])(?<minute>[0-5]\\d)");
 const BARE = rule(`${HOUR}${SUFFIX}${NOT_A_DAY}`);
+const ALONE = rule(`${HOUR}${NOT_A_DAY}`);
 
 const hourOf = ({ hour }: Groups): number => (hour === "uma" ? 1 : Number(hour));
 const minuteOf = ({ meia, minute }: Groups): number => (meia ? 30 : Number(minute ?? 0));
+
+/** "10 à tarde" não é uma hora: ou o 10 é dia, ou a pessoa se enganou. */
+function isInPeriod(groups: Groups): boolean {
+  const hour = hourOf(groups);
+  if (groups["period"] === "tarde") return hour <= 7 || (hour >= 12 && hour < 20);
+  return groups["period"] !== "manha" || hour <= 12;
+}
+
+/** "14h15h" é engano de digitação. "14h 15h" são duas horas. */
+function isTwoHours(canon: Canon, index: number): boolean {
+  const [hour, minute] = [canon.words[index + 1], canon.words[index + 2]];
+  return hour?.text === "h" && canon.word(index + 3) === "h" && hour.end !== minute?.start;
+}
 
 /** Vazio se a hora não existe. */
 function faceOf(groups: Groups): Face {
@@ -135,13 +155,14 @@ function readFaces(canon: Canon, index: number, hasCue: boolean): Found<Face>[] 
     const found = canon.read(pattern, index);
     if (found) faces.push({ value: [at(hour, minuteOf(found.value))], next: found.next });
   }
-  read(WITH_MINUTES, isHour);
+  read(WITH_MINUTES, (groups, next) => isHour(groups, next) && !isTwoHours(canon, index));
   read(MARKED, isHour);
   read(ON_THE_HOUR, isHour);
   read(AND_MINUTES, (groups) => isSaid(groups) || Boolean(groups["meia"]));
   read(DOTTED, () => hasCue);
   read(TOGETHER, () => /^(?:as|das|pelas|ate)$/.test(previous));
-  read(BARE, isSaid);
+  read(BARE, (groups) => isSaid(groups) && isInPeriod(groups));
+  read(ALONE, () => hasCue);
   return faces.sort((a, b) => b.next - a.next);
 }
 
@@ -208,11 +229,17 @@ const LIMITS: [pattern: RegExp, read: (face: Face) => HoursAtom][] = [
   [BEFORE, (face) => ({ kind: "until", face, isInclusive: false })],
 ];
 
+/** "Até 2 horas antes" é antecedência. "Até as 2 horas" é um horário. */
+const NOTICE = rule("(?:antes|depois)(?! d)|de antecedencia");
+
 function readLimit(canon: Canon, index: number): Found<HoursAtom> | null {
   for (const [pattern, read] of LIMITS) {
     const cue = canon.read(pattern, index);
     const face = cue && readFace(canon, cue.next, true);
-    if (face && face.value.length > 0) return { value: read(face.value), next: face.next };
+    if (!face || face.value.length === 0) continue;
+    const hasArticle = /^(?:[ao]s?|das?)$/.test(canon.word(cue.next - 1));
+    if (!hasArticle && canon.read(NOTICE, face.next)) return null;
+    return { value: read(face.value), next: face.next };
   }
   return null;
 }
@@ -244,6 +271,25 @@ function readClock(canon: Canon, index: number, hasCue: boolean): Found<HoursAto
     value: { kind: "clock", face: face.value, isApproximate },
     next: trailing?.next ?? face.next,
   };
+}
+
+// ─── "Daqui a 2 horas" ──────────────────────────────────────────────────────
+
+export const DAY_MINUTES = 24 * 60;
+
+const WAIT = rule(
+  "(?:daqui|dentro)(?: a| ha| de)?(?: uns| umas?)?(?: (?<hours>\\d{1,2}) (?:h|horas)(?: e (?<meia>meia)|(?: e)? (?<minutes>\\d{2})(?: min)?)?| (?<only>\\d{1,3}) min| (?<half>meia) horas| uma horas(?: e (?<andHalf>meia))?)",
+);
+
+/** Quantos minutos faltam, em "daqui a 2h" e "daqui a meia hora". */
+export function readWait(canon: Canon, index: number): Found<Minute> | null {
+  const found = canon.read(WAIT, index);
+  if (!found) return null;
+  const { hours, meia, minutes, only, half, andHalf } = found.value;
+  // "Daqui a uma hora": o "uma" foi lido como artigo.
+  const whole = only || half ? 0 : Number(hours ?? 1);
+  const rest = half || meia || andHalf ? 30 : Number(only ?? minutes ?? 0);
+  return { value: at(whole, rest), next: found.next };
 }
 
 // ─── Partes do dia ──────────────────────────────────────────────────────────

@@ -1,16 +1,25 @@
 import { LAST_MINUTE, type Minute } from "./calendar.ts";
 import type { Canon } from "./canon.ts";
-import { merge, resolveDay, type DayDoubt, type Resolved, type Said, type Today } from "./days.ts";
+import {
+  daysBefore,
+  merge,
+  resolveDay,
+  type DayDoubt,
+  type Resolved,
+  type Said,
+  type Today,
+} from "./days.ts";
 import type { Face, HoursAtom, Window } from "./hours.ts";
 import { isAtom, type Atom, type Role, type Token } from "./roles.ts";
-import type { Days } from "./span.ts";
+import type { Days, Span } from "./span.ts";
 
 /** O que foi dito da hora. Como em `Said`, cada pedaço estreita os outros. */
 interface HoursSaid {
   clock?: Face;
   isApproximate?: boolean;
   from?: { face: Face; isLoose: boolean };
-  until?: { face: Face; isInclusive: boolean };
+  /** `isLate`: "chego às 7" fala da noite. */
+  until?: { face: Face; isInclusive: boolean; isLate?: boolean };
   between?: [from: Face, to: Face];
   period?: Window;
 }
@@ -21,6 +30,8 @@ interface Item<Value> {
   value: Value;
   /** As palavras que o dizem, para citar na pergunta. */
   words: Words[];
+  /** "Menos segunda": todas as segundas. */
+  isExcept?: boolean;
 }
 
 /** Os dias e as horas que se combinam entre si: "quinta ou sexta, às 15 ou 16h" são quatro. */
@@ -29,7 +40,13 @@ interface Block {
   hours: Item<HoursSaid>[];
   isHoursFirst: boolean;
   last: "day" | "hours";
+  /** O que vier depois começa outro bloco. */
+  isClosed?: boolean;
 }
+
+/** Nenhum pedido tem tantos. Sem o limite, os pares de uma mensagem gigante prenderiam o processo. */
+const MOST_DAYS = 31;
+const MOST_HOURS = 24;
 
 /**
  * Como um pedaço se liga ao anterior. "Close": sem nada no meio, um explica o outro. "Apart": é
@@ -52,11 +69,27 @@ function linkBetween(tokens: readonly Token[], canon: Canon, from: Atom, to: Ato
 
 // ─── Horas que se completam ─────────────────────────────────────────────────
 
-function saidOf(atom: HoursAtom, isLeaving: boolean): HoursSaid | null {
+/** "Saio às 18h", "chego à noite": só não serve o que vem antes. Nulo em "trabalho até as 18h". */
+function leavingFace(atom: HoursAtom): Face | null {
   switch (atom.kind) {
     case "clock":
-      // "Saio às 18h" só recusa o que vem antes.
-      if (isLeaving) return { until: { face: atom.face, isInclusive: false } };
+    case "from":
+      return atom.face;
+    case "between":
+      return atom.to;
+    case "period":
+      return [atom.window.from];
+    case "until":
+    case "missing":
+      return null;
+  }
+}
+
+function saidOf(atom: HoursAtom, isLeaving: boolean): HoursSaid | null {
+  const leaving = isLeaving ? leavingFace(atom) : null;
+  if (leaving) return { until: { face: leaving, isInclusive: false, isLate: true } };
+  switch (atom.kind) {
+    case "clock":
       return { clock: atom.face, isApproximate: atom.isApproximate };
     case "between":
       return { between: [atom.from, atom.to] };
@@ -136,18 +169,25 @@ function place(atoms: readonly Atom[], tokens: readonly Token[], canon: Canon): 
   }));
 }
 
-function blocksOf(placed: readonly Placed[], canon: Canon): Block[] {
+function blocksOf(placed: readonly Placed[], canon: Canon, today: Today): Block[] {
   const blocks: Block[] = [];
   const open = (block: Partial<Block> & Pick<Block, "last">) => {
     blocks.push({ days: [], hours: [], isHoursFirst: block.last === "hours", ...block });
   };
   for (const { atom, link, next, after } of placed) {
     const { type } = atom.value;
-    const block = link === "apart" ? undefined : blocks.at(-1);
+    const last = blocks.at(-1);
+    const block = link === "apart" || last?.isClosed ? undefined : last;
     const words = wordsOf(atom);
     if (atom.value.type === "day") {
       if (atom.value.atom.kind !== "day") continue;
-      const item = { value: atom.value.atom.said, words: [words] };
+      const { said } = atom.value.atom;
+      if (atom.isLeaving) {
+        const value = daysBefore(said, today);
+        if (value) open({ days: [{ value, words: [words] }], last: type, isClosed: true });
+        continue;
+      }
+      const item = { value: said, words: [words], isExcept: atom.isExcept };
       if (atom.isFix && block && block.days.length > 0) block.days.pop();
       if (!block) open({ days: [item], last: type });
       else if (!addDay(block, item, link, canon)) open({ days: [item], last: type });
@@ -190,7 +230,9 @@ function addDay(block: Block, item: Item<Said>, link: Link, canon: Canon): boole
   if (block.hours.length > 0 && !(block.isHoursFirst && block.last === "day")) return false;
   const isSuffixed = STARTS_WITH_DAY.test(canon.slice(...(item.words[0] ?? [0, 0])));
   if (isSuffixed) shareBackwards(block.days, item.value);
-  block.days.push({ ...item, value: inherited(last, item.value, canon) });
+  if (block.days.length < MOST_DAYS) {
+    block.days.push({ ...item, value: inherited(last, item.value, canon) });
+  }
   block.last = "day";
   return true;
 }
@@ -237,7 +279,7 @@ function addHours(block: Block, item: Item<HoursSaid>, link: Link): void {
     last && (link !== "or" || isBound) ? meet(last.value, item.value, link === "close") : null;
   if (last && merged) {
     block.hours[block.hours.length - 1] = { value: merged, words: [...last.words, ...item.words] };
-  } else {
+  } else if (block.hours.length < MOST_HOURS) {
     block.hours.push(item);
   }
   block.last = "hours";
@@ -319,7 +361,7 @@ function windowsOf(said: HoursSaid, { now, open }: Clock, isToday: boolean): Hou
   }
   if (until) {
     const ends = narrow(until.face, (x) => !period || x > period.from, isOpen);
-    if (until.isInclusive) ends.reverse();
+    if (until.isInclusive || until.isLate) ends.reverse();
     return ends.map((end) =>
       exactly({
         from: period?.from ?? 0,
@@ -360,11 +402,38 @@ function borrowedDays(block: Block, role: Role, tokens: readonly Token[]): Item<
   return isBorrowed ? [{ value: token.value.atom.said, words: [wordsOf(token)] }] : [];
 }
 
+/** Do primeiro ao último dia que se quer, se é mais de um. */
+export function rangeOf(options: readonly Choice[]): Span | null {
+  const days = options.flatMap(({ day }) => (day && day.from !== day.to ? [day] : []));
+  const [first, ...others] = days;
+  if (!first) return null;
+  return others.reduce<Span>(
+    (range, { from, to }) => ({
+      from: Math.min(range.from, from),
+      to: range.to === null || to === null ? null : Math.max(range.to, to),
+    }),
+    { from: first.from, to: first.to },
+  );
+}
+
+/**
+ * "Semana que vem, menos sexta" recusa a sexta da semana que vem, e não a desta. "Qualquer dia,
+ * menos segunda", todas; já em "não posso segunda, qualquer outro dia dá", é só a próxima.
+ */
+function refusedDay({ value, isExcept }: Item<Said>, wanted: Span | null, today: Today): Said {
+  const isBare = Object.keys(value).length === 1 && value.weekdays?.length === 1;
+  if (!isBare) return value;
+  const span = isExcept ? (wanted ?? { from: today.day, to: null }) : wanted;
+  return span && (isExcept || span.to !== null) ? { ...value, span } : value;
+}
+
 export function optionsOf(
   tokens: readonly Token[],
   role: Role,
   canon: Canon,
   clock: Clock,
+  /** Para o que se recusa: de que dia a que dia se quer. */
+  wanted: Span | null = null,
 ): Options {
   const atoms = tokens.filter(isAtom).filter((atom) => atom.role === role);
   const doubts: RawDoubt[] = [];
@@ -375,13 +444,16 @@ export function optionsOf(
   }
 
   const options: Choice[] = [];
-  const blocks = blocksOf(place(atoms, tokens, canon), canon);
+  const blocks = blocksOf(place(atoms, tokens, canon), canon, clock.today);
   const hasDay = blocks.some((block) => block.days.length > 0);
   for (const block of blocks) {
     if (role !== "wanted" ? block.days.length === 0 : !hasDay) {
       block.days = borrowedDays(block, role, tokens);
     }
-    const days = block.days.map((item) => ({ item, ...resolveDay(item.value, clock.today) }));
+    const days = block.days.map((item) => {
+      const value = role === "unwanted" ? refusedDay(item, wanted, clock.today) : item.value;
+      return { item, ...resolveDay(value, clock.today) };
+    });
     for (const day of days) {
       const { doubt, choices, item } = day;
       if (doubt)

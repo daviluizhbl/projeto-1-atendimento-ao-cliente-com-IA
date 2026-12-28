@@ -27,6 +27,8 @@ export type Cue =
   | "to"
   /** "Trabalho", "tenho aula": nesse horário não dá. */
   | "busy"
+  /** "Tem aula?", "tem dentista?": quem pergunta quer; quem conta do filho não pode. */
+  | "maybe_busy"
   /** "Saio às 18h", "chego às 19h": antes disso não dá. */
   | "leaving"
   /** "Casamento", "viagem": explica o pedido, e não é o que se quer. */
@@ -35,6 +37,8 @@ export type Cue =
   | "was"
   /** "Quer dizer", "digo": o que vem corrige o que veio. */
   | "fix"
+  /** "Não sei se": um "não" que não recusa nada. */
+  | "aside"
   | "same_day"
   | "same_hours"
   | "earliest"
@@ -43,11 +47,34 @@ export type Cue =
 const SUBJECT = "(?:eu |ja |que |ai |la )?";
 const CANNOT = [
   ...["posso", "consigo", "conseguiria", "poderia", "poderei", "conseguirei", "pude", "podia"],
-  ...["quero", "queria", "da", "daria", "deu", "vai dar", "vai rolar", "rola", "serve", "gosto"],
-  ...["vou poder", "vou conseguir", "vou estar", "vou", "irei", "estarei", "estou", "to"],
-  ...["pode ser", "pode", "seria", "tenho como", "tenho", "tem como", "tem jeito", "prefiro"],
-  ...["precisa ser", "atendo", "funciona para mim", "me serve", "me atende", "bate"],
+  ...["quero", "queria", "gosto", "vou poder", "vou conseguir", "vou estar", "vou", "irei"],
+  ...["estarei", "estou", "to", "tenho como", "tenho", "prefiro", "atendo"],
 ];
+/** Com uma interrogação no fim, estes são pedidos: "não dá pra ser sexta?". */
+const WOULD_NOT = [
+  ...["da", "daria", "deu", "vai dar", "vai rolar", "rola", "rolaria", "serve", "bate", "seria"],
+  ...["pode ser", "podia ser", "poderia ser", "pode", "tem como", "teria como", "tem jeito"],
+  ...["precisa ser", "funciona para mim", "me serve", "me atende"],
+  ...["atendem?", "abrem?", "abriram", "funcionam?", "trabalham?"],
+];
+
+/** "Quero mudar o corte" não muda o horário. */
+const NOT_THE_APPOINTMENT = `(?! (?:[oa]s? |d[eoa] |meu |minha )?(?:${[
+  ...["cor", "corte", "visual", "cabelo", "gel", "esmaltes?", "unhas?", "alongamento", "estilo"],
+  ...["tom", "forma", "penteado", "franja", "barba", "sobrancelhas?", "cilios", "aplique", "mega"],
+  ...["profissional", "barbeiro", "cabeleireir[oa]", "manicure", "dentista", "medic[oa]"],
+  ...["aparelho", "borrachinhas?", "protese", "curativo", "lentes?", "oculos", "piercing", "joia"],
+  ...["servico", "plano", "pacote", "produto", "endereco", "telefone", "numero", "roupa", "foto"],
+  ...["pneus?", "oleo", "filtro", "tela", "peca"],
+].join("|")})(?: |$))`;
+
+const WEEKDAY = "(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)";
+/** "Passar" muda o horário em "passar para sexta" e "passa o de quinta". Em "passo aí", não. */
+const PASSED = `(?:pass(?:ar|a|e|em)(?= (?:(?:para|meu|minha|nosso|nossa|das|(?:o |a )?(?:horario|consulta|sessao)|(?:o |a )?d[aeo]s? (?:dia|${WEEKDAY}|\\d|amanha|hoje))(?: |$)))(?! para (?:fazer|cortar|buscar|pegar|ver|deixar|pagar|conhecer|tirar|marcar)))`;
+
+/** O que ocupa o dia de quem escreve, e que também pode ser o que o negócio vende. */
+const COMMITMENT =
+  "(?:um |uma )?(?:aulas?|reuniao|plantao|compromisso|medico|dentista|faculdade|curso|prova|escola|treino|academia|fisioterapia|terapia)";
 
 const CUES: [cue: Cue, pattern: RegExp][] = [
   ["or", rule("ou(?: entao| ate)?|/")],
@@ -64,32 +91,58 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
   [
     "yes",
     rule(
-      "(?:voces |vcs |vc |voce )?nao (?:tem|teria|ha|sobrou|abriu|apareceu|surgiu|consegue|conseguem|conseguiria|conseguiriam)(?! (?:como|jeito|condicoes)(?: |$))",
+      "(?:voces |vcs |vc |voce )?nao (?:tem|teria|ha|sobrou|abriu|apareceu|surgiu|consegue|conseguem|conseguiriam)(?! (?:como|jeito|condicoes|problema|importancia|pressa)(?: |$))|(?:voces|vcs|vc|voce) nao (?:conseguiria|poderia|quer|querem)",
+    ),
+  ],
+  // "Sábado eu não trabalho": nesse dia dá.
+  [
+    "yes",
+    rule(
+      "nao (?:eu )?(?:trabalho|estudo|trampo|tenho (?:aulas?|nada|compromisso|faculdade|escola|curso|plantao|trabalho|reuniao)(?: marcad[oa])?)",
+    ),
+  ],
+  [
+    "aside",
+    rule(
+      "nao (?:me )?(?:sei|lembro|importa|importo|recordo|tenho (?:certeza|pressa)|tem (?:problema|importancia|pressa)|esque[cq][a-z]*|entendi|vi|recebi|eh melhor|seria melhor|consegui (?:ligar|falar|ver|responder|entrar))(?: (?:bem|direito|ainda))?(?: (?:se|que)(?: eh)?)?",
     ),
   ],
   [
     "not",
     rule(
-      `nao ${SUBJECT}(?:me )?(?:${CANNOT.join("|")})(?: ir| fazer| mais| ser| aparecer| comparecer| estar)?`,
+      `nao ${SUBJECT}(?:me )?(?:${[...CANNOT, ...WOULD_NOT].join("|")}|seja|sejam|for|eh)(?: ir| fazer| mais| ser| aparecer| comparecer| estar)?`,
     ),
   ],
   [
     "not",
     rule(
-      "nem|sem ser|exceto|tirando|fora|a nao ser|evitar|impossivel|(?:e |fica )?(?:ruim|dificil|complicado|pessimo)",
+      "nao sei se (?:eu )?(?:consigo|posso|vou (?:poder|conseguir|estar)|vai dar|da|daria|rola)(?: ir)?",
+    ),
+  ],
+  [
+    "not",
+    rule(
+      "nem|sem ser|exceto|tirando|fora|a nao ser|evitar|impossivel|(?:eh? |fica )?(?:ruim|dificil|complicado|pessimo)",
     ),
   ],
   ["no", rule("nao")],
   [
     "yes",
     rule(
-      "(?:so )?(?:posso|pode|poderia|podemos|podia|consigo|consegue|conseguem|conseguiria|quero|queria|gostaria|prefiro|preferia|preciso|da|daria|rola|rolaria|serve|tem|teria|melhor|seria|disponivel|livre|sim|vou|topo|fecha|beleza|perfeito|otimo|tranquilo|qualquer coisa)(?: ser| sim)?",
+      "(?:so )?(?:posso|pode|poderia|podemos|podia|consigo|consegue|conseguem|conseguiria|quero|queria|gostaria|prefiro|preferia|preciso|daria|rola|rolaria|serve|tem|teria|melhor|seria|disponivel|livre|sim|vou|topo|fecha|beleza|perfeito|otimo|tranquilo|qualquer coisa)(?: ser| sim)?",
+    ),
+  ],
+  // Sem acento, "da" também é "de a". Antes destas, só pode ser o verbo.
+  [
+    "yes",
+    rule(
+      "da(?= (?:para|certo|sim|hoje|amanha|sabado|domingo|dia|as|em|n[oa]|depois|antes|algum|um|tempo|ne|\\d+|,|\\.|!|\\?)(?: |$)|$)",
     ),
   ],
   [
     "yes",
     rule(
-      "so|somente|apenas|tenho (?:disponibilidade|tempo|livre|disponivel|folga|horarios? livres?)|estou (?:livre|de folga|disponivel)",
+      "so|somente|apenas|tenho (?:disponibilidade|tempo|livre|disponivel|folga|horarios? livres?)|(?:so )?(?:estou|to|fico|estarei|vou estar) (?:livre|de folga|disponivel)",
     ),
   ],
   [
@@ -101,13 +154,13 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
   [
     "change",
     rule(
-      "(?:remarc|desmarc|cancel|mud|troc|transfer|adi|adiant|antecip|reagend|alter|pass)(?:ar|a|o|e|ir|em)(?: (?:de|do) (?:dia|horario|data))?",
+      `(?:(?:remarc|desmarc|cancel|transfer|adi|antecip|reagend)(?:ar|a|o|e|ir|em)|adiant(?:ar|e|em)|(?:mud|troc|alter)(?:ar|a|o|e|em)${NOT_THE_APPOINTMENT}|${PASSED})(?: (?:de|do) (?:dia|horario|data))?`,
     ),
   ],
   [
     "mine",
     rule(
-      "(?:o |a )?(?:meu|minha|nosso|nossa) (?:horario|horas|consulta|sessao|corte|agendamento|marcacao|atendimento|reserva|retorno|encaixe|avaliacao)",
+      "(?:o |a )?(?:meu|minha|nosso|nossa) (?:horario|horas|consulta|sessao|corte|agendamento|marcacao|atendimento|reserva|retorno|encaixe|avaliacao)(?! (?:d[eo] )?(?:almoco|trabalho|servico|expediente|aula|escola|estudo|janta|descanso|intervalo|folga)(?: |$))",
     ),
   ],
   [
@@ -122,30 +175,55 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
       "(?:marcad|agendad)[oa](?: para(?: [oa])?)?|marquei(?: para(?: [oa])?)?|agendei(?: para(?: [oa])?)?|marcaram(?: para)?",
     ),
   ],
+  // "Nos vemos sexta" fala do que já está marcado.
+  ["mine", rule("(?:nos vemos|te vejo|a gente se ve)(?: ai| la)?")],
   ["instead", rule("(?:em vez|ao inves|inves|no lugar) d[eoa]s?")],
-  ["to", rule("para(?: o| a)?")],
   [
-    "busy",
+    "to",
     rule(
-      "(?:trabalho|trabalhando|trampo|estudo|estudando|viajo|viajando|ocupad[oa]|em reuniao|de plantao|sem tempo|enrolad[oa])",
+      `para(?: o| a)?|por(?: o| a)?(?! (?:favor|gentileza|volta|isso|conta|causa|enquanto|ai|hora|motivo|mim|dia|semana)(?: |$))|pel[oa](?= (?:dia|proxim[oa]|outr[oa]|${WEEKDAY})(?: |$))`,
     ),
   ],
   [
     "busy",
     rule(
-      "(?:tenho|tem|terei|vou ter|dou|dando|com) (?:um |uma )?(?:aula|aulas|reuniao|plantao|compromisso|medico|dentista|faculdade|curso|prova|escola|treino|academia|fisioterapia|terapia)",
+      "(?:vou |to |estou |estarei |vou estar |tenho que |preciso )?(?:trabalho|trabalhando|trampo|estudo|estudando|viajo|viajando|ocupad[oa]|em reuniao|de plantao|de viagem|sem tempo|enrolad[oa])",
     ),
   ],
+  ["busy", rule("(?:vou|tenho que|vou ter que|terei que|preciso) (?:trabalhar|estudar|viajar)")],
+  [
+    "busy",
+    rule(
+      "(?:meu|minha) (?:horario d[eo] (?:trabalho|servico|aula|escola|estudo|expediente)|expediente|turno|escala|jornada)",
+    ),
+  ],
+  ["busy", rule(`(?:tenho|terei|vou ter|dou|dando|(?:estou|to) com) ${COMMITMENT}`)],
+  ["maybe_busy", rule(`tem ${COMMITMENT}`)],
   [
     "leaving",
     rule(
-      "(?:so )?(?:saio|largo|saindo|termino|chego|chegando|volto|acabo|libero|fico livre|estou livre)(?: d[aeo] (?:trabalho|servico|trampo|aula|escola|faculdade|curso|expediente|la))?(?: em casa| la| ai)?(?: so)?",
+      "(?:so )?(?:saio|largo|saindo|termino|acabo|libero)(?: d[aeo] (?:trabalho|servico|trampo|aula|escola|faculdade|curso|expediente|la))?(?: so)?(?! de (?:ferias|viagem))",
+    ),
+  ],
+  // "Chego aí às 15h" é o horário que a pessoa quer.
+  [
+    "leaving",
+    rule(
+      "(?:so )?(?:chego|chegando|volto|retorno)(?: d[aeo] (?:trabalho|servico|trampo|aula|escola|faculdade|curso|viagem|ferias|la))?(?: em casa| para casa| la)?(?: so)?(?! ai(?: |$))",
+    ),
+  ],
+  ["busy", rule("(?:saio|saindo) de viagem")],
+  // "Fico livre às 18h" é daí em diante. "Fico livre na sexta" é o dia.
+  [
+    "leaving",
+    rule(
+      "(?:so )?(?:estou|to|fico|estarei|vou estar) (?:livre|disponivel)(?= (?:so )?(?:as|la pelas|por volta das|depois das|a partir das) \\d)",
     ),
   ],
   [
     "reason",
     rule(
-      "(?:casamento|festa|formatura|viagem|voo|aniversario|evento|entrevista|batizado|ensaio|show|baile|apresentacao)",
+      "(?:(?:tenho|terei|vou ter|tem|vai ter) (?:um |uma |o |a )?)?(?:casamento|festa|formatura|viagem|voo|aniversario|evento|entrevista|batizado|ensaio|show|baile|apresentacao)",
     ),
   ],
   [
@@ -181,6 +259,13 @@ const NOT_EXCEPT = new Set(["ou", "pelo", "ao", "mais", "de", "nada"]);
 /** "No trabalho", "meu trabalho": é o lugar, não quem está ocupado. */
 const NOUN_BEFORE = new Set(["o", "no", "do", "meu", "ao", "pelo", "um", "de"]);
 
+/** "Meu filho tem aula", "ela tem prova": quem fala conta por que não dá. */
+const SOMEONE = new Set([
+  ...["ele", "ela", "filho", "filha", "marido", "esposa", "mulher", "mae", "pai", "neto", "neta"],
+  ...["sobrinho", "sobrinha", "menino", "menina", "crianca", "irmao", "irma", "namorado"],
+  ...["namorada", "vo", "avo", "bebe", "pequeno", "pequena", "eles", "elas", "criancas", "filhos"],
+]);
+
 export function readCue(canon: Canon, index: number): Found<Cue> | null {
   const previous = canon.word(index - 1);
   const except = NOT_EXCEPT.has(previous) ? null : canon.read(EXCEPT, index);
@@ -189,7 +274,8 @@ export function readCue(canon: Canon, index: number): Found<Cue> | null {
     ...CUES.map(([cue, pattern]) => {
       if (cue === "busy" && NOUN_BEFORE.has(previous)) return null;
       const found = canon.read(pattern, index);
-      return found && { value: cue, next: found.next };
+      const isSomeone = cue === "maybe_busy" && SOMEONE.has(previous);
+      return found && { value: isSomeone ? "busy" : cue, next: found.next };
     }),
   ]);
 }

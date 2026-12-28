@@ -29,6 +29,8 @@ const REPEATED = {
   "semanas dentro de semanas": "semana de ",
   letras: "a",
   feriados: "sexta feira santa ",
+  despedidas: "obrigada até sexta ",
+  esperas: "daqui a 2h e ",
   frase: "Oi, tem horário quinta depois das 15h? Não posso sexta de manhã. ",
 };
 
@@ -44,3 +46,9 @@ for (const [name, piece] of Object.entries(REPEATED)) {
     );
   });
 }
+
+void test("muitos dias seguidos de muitas horas não viram todos os pares", () => {
+  const text = "sexta ou ".repeat(3_000) + "às 8h ou ".repeat(3_000);
+  assert.ok(timeOf(text) < 1_000);
+  assert.ok(readWhen(text, { now }).wanted.length < 1_000);
+});

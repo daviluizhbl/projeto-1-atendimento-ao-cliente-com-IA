@@ -2,7 +2,14 @@ import { clockOf, isoOf, parseClock, parseIso, type IsoDate } from "./calendar.t
 import { Canon } from "./canon.ts";
 import { todayOf } from "./days.ts";
 import { questionAbout } from "./describe.ts";
-import { optionsOf, type Choice, type Clock, type HoursWindow, type RawDoubt } from "./options.ts";
+import {
+  optionsOf,
+  rangeOf,
+  type Choice,
+  type Clock,
+  type HoursWindow,
+  type RawDoubt,
+} from "./options.ts";
 import type { DaySpan, Doubt, HourSpan, Mention, Option, Reading, ReadOptions } from "./reading.ts";
 import { assignRoles, isAtom, tokenize, type Role } from "./roles.ts";
 import type { Days } from "./span.ts";
@@ -34,11 +41,12 @@ export function readWhen(text: string, { now, asked, open = USUAL_HOURS }: ReadO
     now: parseClock(now.time),
     open: { from: parseClock(open.from), to: parseClock(open.to) },
   };
-  const tokens = tokenize(canon, { today: clock.today, asked });
+  const tokens = tokenize(canon, { today: clock.today, now: clock.now, asked });
   const { prefers, keeps, isChanging } = assignRoles(tokens, canon);
   const inRole = (role: Role) => optionsOf(tokens, role, canon, clock);
 
-  const [wanted, unwanted, current] = [inRole("wanted"), inRole("unwanted"), inRole("current")];
+  const [wanted, current] = [inRole("wanted"), inRole("current")];
+  const unwanted = optionsOf(tokens, "unwanted", canon, clock, rangeOf(wanted.options));
   // Quem diz "não vou poder amanhã às 10h" também está falando do horário que tem.
   const { options: known } = current.options.length > 0 ? current : unwanted;
   const [had] = known;
@@ -83,7 +91,11 @@ export function readWhen(text: string, { now, asked, open = USUAL_HOURS }: ReadO
     unwanted: unwanted.options.map(optionFrom),
     current: current.options.map(optionFrom),
     doubts: [...wanted.doubts.map(doubtOf("wanted")), ...current.doubts.map(doubtOf("current"))],
-    mentions: tokens.filter(isAtom).map(({ from, to, role }) => ({ ...quote(from, to), role })),
+    mentions: tokens
+      .filter(isAtom)
+      // "Daqui a 2h" diz o dia e a hora com as mesmas palavras.
+      .filter(({ from }, index, atoms) => from !== atoms[index - 1]?.from)
+      .map(({ from, to, role }) => ({ ...quote(from, to), role })),
     prefers,
     keeps,
   };
