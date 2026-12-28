@@ -294,11 +294,10 @@ export class Clientele {
     const { weekday } = localOf(instantOf(date, 0));
     const open = hours.filter((each) => each.weekday === weekday);
     const { from, to } = open.length > 0 ? pick(random, open) : { from: 9 * 60, to: 18 * 60 };
-    // Um ou outro pede uma hora em que está fechado. Antes das 7, sem dizer "da manhã", o robô
-    // entende "da tarde", e com razão.
+    // Um ou outro pede uma hora em que está fechado.
     const isOutside = chance(random, 0.05);
     const minute = isOutside
-      ? 30 * between(random, 14, 47)
+      ? 30 * between(random, 2, 47)
       : from + 30 * between(random, 0, Math.floor((to - from) / 30) - 1);
     return {
       date: chance(random, 0.9) ? date : null,
@@ -343,7 +342,7 @@ export class Clientele {
       }
       const { professional: host, startsAt } = booked.done;
       const visit = { service: service.name, professional: host.name, at: startsAt.getTime() };
-      person.hear("booked", visit);
+      person.hear({ gained: visit });
       log.say({
         at: timeline.now,
         who: person.name,
@@ -451,7 +450,7 @@ export class Clientele {
     if (goal.kind === "cancel") {
       const cancelled = await desk.cancel(row, actor, authorize);
       if ("refused" in cancelled) return;
-      person.hear("cancelled", visit);
+      person.hear({ gone: visit });
       log.say({
         at: timeline.now,
         who: person.name,
@@ -479,9 +478,8 @@ export class Clientele {
       authorize,
     );
     if ("refused" in moved) return;
-    person.hear("cancelled", visit);
     const now = { ...visit, at: chosen.startsAt.getTime() };
-    person.hear("booked", now);
+    person.hear({ gone: visit, gained: now });
     log.say({
       at: timeline.now,
       who: person.name,

@@ -143,6 +143,12 @@ export async function runMonth({
     call: (person: Parameters<Team["answerPhone"]>[0]) => team.answerPhone(person),
     offline: faults.offline,
     isCalm: faults === CALM,
+    isOpen: (at: number) => {
+      const { weekday, minute } = localOf(at);
+      return shop.hours.some(
+        ({ weekday: day, from, to }) => day === weekday && from <= minute && minute < to,
+      );
+    },
   };
   const clientele = new Clientele({
     shop,

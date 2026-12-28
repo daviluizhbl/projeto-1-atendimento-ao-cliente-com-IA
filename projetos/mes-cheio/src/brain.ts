@@ -9,6 +9,7 @@ import {
   dayWords,
   GIVE_UP,
   GREETINGS,
+  NO_THANKS,
   noTo,
   QUESTIONS,
   THANKS,
@@ -62,10 +63,13 @@ export interface Mind {
   /** O que escrever para corrigir o que o robô entendeu errado. */
   correction: string | null;
   /**
-   * Há o que explique o robô se perder: ela escreveu com erro, demorou horas para responder, deixou
-   * de receber uma resposta, ou ele acabou de dizer que não entendeu. Aí ninguém estranha o que vier.
+   * Há o que explique o robô se perder: ela escreveu com erro, demorou horas para ler ou responder,
+   * deixou de receber uma resposta, a equipe mudou a agenda dela no meio, ou ele acabou de dizer que
+   * não entendeu. Aí ninguém estranha o que vier.
    */
   isExcused: boolean;
+  /** Acabou de dizer que não quer mais nada. */
+  isLeaving: boolean;
   /** Falaram que alguém da equipe continua por ali. */
   withTeam: boolean;
   optedOut: boolean;
@@ -80,10 +84,36 @@ export const freshMind = (): Mind => ({
   moving: null,
   correction: null,
   isExcused: false,
+  isLeaving: false,
   withTeam: false,
   optedOut: false,
   patience: 4,
 });
+
+/** O que alguém do negócio conta na hora: sai um horário, entra outro, ou as duas coisas. */
+export interface News {
+  gone?: Visit;
+  gained?: Visit;
+}
+
+/** Soube por telefone, no balcão ou pela tela da página: não precisa ler nada para acreditar. */
+export function hear(mind: Mind, { gone, gained }: News): void {
+  const isOld = (visit: Visit) =>
+    [gone, gained].some((each) => each !== undefined && isSame(each, visit));
+  const others = mind.visits.filter((visit) => !isOld(visit));
+  mind.visits = (gained ? [...others, gained] : others).sort((a, b) => a.at - b.at);
+
+  const { goal } = mind;
+  const isAbout = (goal?.kind === "cancel" || goal?.kind === "reschedule") && gone !== undefined;
+  if (!isAbout || !isSame(goal.visit, gone)) return;
+  // O que ela ia fazer com o horário antigo passa a ser com o novo.
+  if (gained) {
+    goal.visit = gained;
+    return;
+  }
+  mind.goal = null;
+  mind.chosen = {};
+}
 
 /** Uma pergunta de sim ou não que a pessoa respondeu com "sim". */
 export type Accepted =
@@ -105,12 +135,21 @@ export interface Context {
   now: number;
   random: Random;
   traits: Traits;
+  /** Se o negócio costuma estar aberto nessa hora. Todo mundo sabe, mais ou menos. */
+  isOpen: (at: number) => boolean;
+}
+
+/** "Às 8h30", onde só se abre às 18, é da noite: quem quer de manhã precisa dizer. */
+function isDoubtful({ isOpen }: Context, date: string, minute: number): boolean {
+  const at = instantOf(date, minute);
+  return !isOpen(at) || isOpen(at + 12 * HOUR);
 }
 
 const silence = (): Reaction => ({ says: [], expects: false, odd: [] });
 
 /** A primeira mensagem, com o que ela quer na cabeça. */
-export function open(mind: Mind, { now, random, traits }: Context): Reaction {
+export function open(mind: Mind, context: Context): Reaction {
+  const { now, random, traits } = context;
   const { goal } = mind;
   const reaction = { ...silence(), expects: true };
   mind.chosen = {};
@@ -132,7 +171,9 @@ export function open(mind: Mind, { now, random, traits }: Context): Reaction {
       const { date: today } = localOf(now);
       const day = date !== null && chance(random, 0.85) ? dayWords(random, date, today) : undefined;
       const time =
-        day && minute !== null && chance(random, 0.8) ? timeWords(random, minute) : undefined;
+        day && date && minute !== null && chance(random, 0.8)
+          ? timeWords(random, minute, isDoubtful(context, date, minute))
+          : undefined;
       if (day && date) mind.chosen.date = date;
       if (time && date && minute !== null) mind.chosen.at = instantOf(date, minute);
       if (goal.kind === "reschedule") return say(wantToChange(random, "reschedule", { day, time }));
@@ -160,11 +201,14 @@ const firstName = (name: string): string => name.split(" ")[0] ?? name;
 export function react(mind: Mind, sayings: readonly Saying[], context: Context): Reaction {
   const reaction = silence();
   const hadGoal = mind.goal !== null;
-  if (sayings.some(({ kind }) => kind === "misunderstood" || kind === "unreadable")) {
-    mind.isExcused = true;
-  }
+  if (sayings.some(({ kind }) => EXPLAINS.has(kind))) mind.isExcused = true;
   catchUp(mind, context.now);
   for (const saying of sayings) absorb(mind, saying, reaction);
+  if (mind.isLeaving && sayings.some(({ kind }) => kind === "misunderstood")) {
+    const detail = "ela disse que não queria mais nada";
+    reaction.odd.push({ rule: "o robô não a deixou ir embora", detail });
+  }
+  mind.isLeaving = false;
   if (mind.withTeam) return reaction;
   // Uma pergunta que já teve desfecho, na mesma leva de mensagens, não espera resposta.
   const settled = sayings.findLastIndex(({ kind }) => SETTLED.has(kind));
@@ -187,9 +231,13 @@ function catchUp(mind: Mind, now: number): void {
   if ((goal?.kind === "reschedule" || goal?.kind === "cancel") && goal.visit.at <= now) {
     mind.goal = null;
     mind.chosen = {};
+    // O que está na tela foi escrito quando ainda dava tempo.
+    mind.isExcused = true;
   }
 }
 
+/** Lido junto de uma pergunta, explica que ela não faça sentido: o robô se perdeu, ou a agenda mudou. */
+const EXPLAINS: ReadonlySet<Saying["kind"]> = new Set(["misunderstood", "unreadable", "notice"]);
 const SETTLED: ReadonlySet<Saying["kind"]> = new Set(["booked", "won", "rescheduled", "cancelled"]);
 
 type Question = Extract<
@@ -311,7 +359,7 @@ function answer(mind: Mind, question: Question, context: Context, reaction: Reac
       const target = goal?.kind === "cancel" || goal?.kind === "reschedule" ? goal.visit : null;
       const choice = target && question.choices.find(({ value }) => isSame(value, target));
       if (choice) return say(String(choice.number));
-      if (target) {
+      if (target && !mind.isExcused) {
         reaction.odd.push({
           rule: "a lista de horários não tem o que a pessoa sabe que tem",
           detail: target.service,
@@ -462,7 +510,7 @@ function answerTimes(
   if (minute !== null && !isExact && chance(random, 0.35)) {
     mind.chosen = { date, at: instantOf(date, minute) };
     goal.wish.minute = null;
-    reaction.says.push(timeWords(random, minute));
+    reaction.says.push(timeWords(random, minute, isDoubtful(context, date, minute)));
     return;
   }
   const isFar = minute !== null && Math.abs(choice.value - instantOf(date, minute)) > 4 * HOUR;
@@ -635,6 +683,13 @@ function answerPaths(
       reaction.says.push(mind.correction);
       reaction.expects = true;
       mind.correction = null;
+      return;
+    }
+    if (chance(random, 0.12)) {
+      mind.goal = null;
+      mind.isLeaving = true;
+      reaction.says.push(pick(random, NO_THANKS));
+      reaction.expects = true;
       return;
     }
     if (chance(random, 0.5)) {

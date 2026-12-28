@@ -18,6 +18,7 @@ export const THANKS = [
 ];
 export const NUDGES = ["?", "oi?", "alguém?", "e aí?", "Oi"];
 export const GIVE_UP = ["deixa pra lá", "desisto", "sair", "voltar"];
+export const NO_THANKS = ["não, obrigado", "Não, obrigada!", "agora não, valeu"];
 export const WANT_PERSON = [
   "atendente",
   "quero falar com uma pessoa",
@@ -95,8 +96,16 @@ export function dayWords(random: Random, date: string, today: string): string {
   return pick(random, forms);
 }
 
-export function timeWords(random: Random, minute: number): string {
+/** Com `isDoubtful`, a hora caberia nas duas metades do dia: aí ninguém deixa de dizer qual é. */
+export function timeWords(random: Random, minute: number, isDoubtful = false): string {
   const [hours, minutes] = [Math.floor(minute / 60), minute % 60];
+  // A partir das 13, o próprio número já diz.
+  if (isDoubtful && hours >= 1 && hours < 12) {
+    const short = minutes === 0 ? `${hours}` : `${hours}h${String(minutes).padStart(2, "0")}`;
+    const long = `${hours}:${String(minutes).padStart(2, "0")}`;
+    const half = hours < 5 ? "da madrugada" : "da manhã";
+    return `${pick(random, [short, `às ${short}`, long])} ${half}`;
+  }
   const clock = `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
   const forms = [clock, `às ${clock}`, `${hours}:${String(minutes).padStart(2, "0")}`];
   if (minutes === 0) forms.push(`${hours}h`, `às ${hours}h`, `as ${hours} horas`);

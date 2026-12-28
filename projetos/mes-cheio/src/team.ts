@@ -125,7 +125,7 @@ export class Team {
     log.count("chegou sem hora e foi atendido");
     const { professional } = booked.done;
     const visit = { service: service.name, professional: professional.name, at };
-    person.hear("booked", visit);
+    person.hear({ gained: visit });
     log.say({
       at: timeline.now,
       who: person.name,
@@ -310,7 +310,7 @@ export class Team {
       return this.#bookFor(person, customer, service, professional, wish, attempts + 1);
     }
     const visit = { service: service.name, professional: slot.professional.name, at: slot.at };
-    person.hear("booked", visit);
+    person.hear({ gained: visit });
     return `Marquei para você: ${tell(visit)}.`;
   }
 
@@ -347,7 +347,7 @@ export class Team {
     const visit = agenda.visitOf(row);
     const cancelled = await desk.cancel(row, this.#actor);
     if ("refused" in cancelled) return cancelled.refused.publicMessage;
-    person.hear("cancelled", visit);
+    person.hear({ gone: visit });
     return `Cancelei: ${tell(visit)}.`;
   }
 
@@ -364,8 +364,7 @@ export class Team {
     const moved = await desk.reschedule(row, { service, ...slot }, this.#actor);
     if ("refused" in moved) return `Deixei como estava. ${moved.refused.publicMessage}`;
     const visit = { service: service.name, professional: slot.professional.name, at: slot.at };
-    person.hear("cancelled", old);
-    person.hear("booked", visit);
+    person.hear({ gone: old, gained: visit });
     return `Mudei para ${tell(visit)}.`;
   }
 

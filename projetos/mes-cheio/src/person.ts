@@ -2,21 +2,22 @@
 // repete o "sim", manda áudio. O que ele decide está em `brain.ts`.
 
 import { between, pick, type Random } from "../../comum/sorteio.ts";
-import { isSame } from "./beliefs.ts";
 import {
   freshMind,
+  hear,
   isQuestion,
   open,
   react,
   type Accepted,
   type Goal,
   type Mind,
+  type News,
   type Reaction,
   type Traits,
 } from "./brain.ts";
 import type { Network, Phone, Shown } from "./network.ts";
 import { GREETINGS, isYes, noTo, NUDGES, withTypo } from "./phrases.ts";
-import { read, type Saying, type Visit } from "./reading.ts";
+import { read, type Saying } from "./reading.ts";
 import type { Record as Log } from "./record.ts";
 import { chance, wait } from "./streams.ts";
 import { HOUR, MINUTE, SECOND, type Timeline } from "./timeline.ts";
@@ -34,6 +35,8 @@ export interface Surroundings {
   offline: number;
   /** Nada falha no caminho: qualquer demora é do AgendaIA. */
   isCalm: boolean;
+  /** Se o negócio costuma estar aberto nessa hora. */
+  isOpen: (at: number) => boolean;
 }
 
 export interface Identity {
@@ -177,11 +180,9 @@ export class Person implements Phone {
     timeline.after(delay, "olha o celular", () => this.#look());
   }
 
-  /** Alguém do negócio falou com ela, por telefone ou no balcão. */
-  hear(change: "booked" | "cancelled", visit: Visit): void {
-    const others = this.mind.visits.filter((each) => !isSame(each, visit));
-    this.mind.visits =
-      change === "booked" ? [...others, visit].sort((a, b) => a.at - b.at) : others;
+  /** Alguém do negócio falou com ela, por telefone ou no balcão, ou ela viu na página. */
+  hear(news: News): void {
+    hear(this.mind, news);
   }
 
   /** O assunto foi resolvido por uma pessoa. */
@@ -198,7 +199,12 @@ export class Person implements Phone {
     return this.#lastShown?.sentAt ?? this.#around.timeline.now;
   }
 
-  #context = () => ({ now: this.#around.timeline.now, random: this.#random, traits: this.traits });
+  #context = () => ({
+    now: this.#around.timeline.now,
+    random: this.#random,
+    traits: this.traits,
+    isOpen: this.#around.isOpen,
+  });
 
   #look(): void {
     const { network, log, timeline, call } = this.#around;

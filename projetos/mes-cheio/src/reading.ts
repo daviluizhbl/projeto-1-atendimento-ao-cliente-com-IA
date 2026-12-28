@@ -49,6 +49,8 @@ export type Saying =
   | { kind: "misunderstood" }
   | { kind: "unreadable" }
   | { kind: "kept" }
+  /** Entendeu que a pessoa não quer mais nada. */
+  | { kind: "goodbye" }
   | { kind: "still_waiting" }
   | { kind: "stopped" }
   | { kind: "resumed" }
@@ -278,6 +280,7 @@ const ALONE: [pattern: string, read: Reader][] = [
     () => ({ kind: "unreadable" }),
   ],
   ["Tudo bem, seu horário continua marcado\\.", () => ({ kind: "kept" })],
+  ["Tudo bem\\. Quando quiser, é só escrever\\.", () => ({ kind: "goodbye" })],
   ["Tudo bem\\. Você continua na lista de espera\\.", () => ({ kind: "still_waiting" })],
   [
     "Pronto: você não vai mais receber lembretes nem avisos de vaga\\..*",
