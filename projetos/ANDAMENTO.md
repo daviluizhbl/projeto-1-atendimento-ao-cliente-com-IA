@@ -18,7 +18,7 @@ Ideia que ficou: trocar o `when.ts` do AgendaIA por ele. É mudança no produto,
 
 ## 2. Quanto custa a falta (`projetos/custo-da-falta`): pronto
 
-Calculadora com página (`npm run page`), 16 testes, pesquisa com fontes lidas uma a uma e README. A página de cada projeto é montada por `projetos/montar.ts`.
+Calculadora com página (`npm run page`), 22 testes, pesquisa com fontes lidas uma a uma e README. A página de cada projeto é montada por `projetos/montar.ts`.
 
 Não testado: celular e leitor de tela de verdade. Não achado: taxa de faltas medida em salão no Brasil, nem estudo sobre cobrar sinal.
 
@@ -38,7 +38,12 @@ Conta do custo e do preço da mensalidade, com página (`npm run page`), 26 test
 
 Não testado: celular e leitor de tela de verdade. Não medido: quanto o robô conversa com gente real e quantos assinantes cabem em um servidor.
 
+## 5. Encaixe (`projetos/encaixe`): pronto, sem hospedagem
+
+Quebra-cabeça diário com 400 dias já escolhidos, página (`npm run page`), 42 testes do motor, 13 testes que jogam a página no navegador (`npm run test:page`) e README.
+
+Não testado: ninguém jogou ainda, então a dificuldade é a do cálculo; celular e leitor de tela de verdade; Safari e Firefox.
+
 ## Próximos
 
-5. `encaixe`: quebra-cabeça diário de agenda.
 6. `mes-cheio`: milhares de clientes simulados contra o AgendaIA de verdade.

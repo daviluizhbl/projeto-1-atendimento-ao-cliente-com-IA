@@ -8,5 +8,6 @@ Projetos pequenos e completos em volta do assunto do AgendaIA. Cada pasta se sus
 | [`custo-da-falta`](custo-da-falta/) | Calculadora do prejuízo de quem marca e não aparece, com pesquisa e margem de erro | pronto |
 | [`site`](site/) | Página de apresentação do AgendaIA, com a conversa e a agenda funcionando dentro dela | pronto, sem hospedagem |
 | [`preco-certo`](preco-certo/) | Quanto custa atender um negócio com o AgendaIA e quanto cobrar por mês | pronto |
+| [`encaixe`](encaixe/) | Quebra-cabeça diário: dar um horário a cada pedido, sem deixar buraco na agenda | pronto, sem hospedagem |
 
 O andamento, com o que falta e o que não foi testado, está em [`ANDAMENTO.md`](ANDAMENTO.md).

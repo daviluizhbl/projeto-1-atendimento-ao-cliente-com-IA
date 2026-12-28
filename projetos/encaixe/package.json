@@ -1,0 +1,15 @@
+{
+  "name": "encaixe",
+  "version": "0.1.0",
+  "description": "Quebra-cabeça diário: encaixe todos os pedidos na agenda sem deixar buraco. Um jogo por dia, com uma solução só.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "test:page": "node ../montar.ts && node --test pagina/page.test.ts",
+    "page": "node ../montar.ts"
+  }
+}

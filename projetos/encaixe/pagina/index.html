@@ -1,0 +1,1026 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Encaixe</title>
+    <meta
+      name="claude:search"
+      content="Encaixe, quebra-cabeça diário em português. Quem joga cuida da agenda de uma barbearia, um dentista ou um pet shop e dá um horário a cada pedido, sem deixar espaço vazio. Um jogo por dia, com uma solução só, dicas que explicam o raciocínio e treino por nível. Azulejos azuis e brancos que viram um painel quando a agenda fecha."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Gabarito:wght@400;500;600;800&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --wall: light-dark(#e3e6ea, #0e1530);
+        --panel: light-dark(#ffffff, #18213f);
+        --ink: light-dark(#131b33, #eef2fd);
+        --soft: light-dark(#4a5369, #aab5d2);
+        --line: light-dark(#c2cad8, #32406e);
+        --empty: light-dark(#fbfcff, #1a2449);
+        --joint: light-dark(#eaeef6, #202b55);
+        --busy: light-dark(#b7bbc1, #394154);
+        --busy-ink: light-dark(#343a44, #c5ccdc);
+        --cobalt: light-dark(#1c46b8, #2b53cf);
+        --cobalt-form: light-dark(#2d59d2, #3760dc);
+        --action: light-dark(#1c46b8, #8eb0ff);
+        --grout: rgb(255 255 255 / 0.13);
+        --glaze: light-dark(#fbfcff, #e6edfb);
+        --sky: light-dark(#9fc0ee, #8db4f0);
+        --ipe: #ffc31f;
+        --ipe-form: #ffd257;
+        --ipe-ink: #2b1d00;
+        --earth: light-dark(#a93717, #b8431f);
+        --earth-form: light-dark(#b8441f, #c04c28);
+        --earth-ink: light-dark(#9a2f10, #ffa284);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+        -webkit-tap-highlight-color: transparent;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        background: var(--wall);
+        color: var(--ink);
+        font:
+          400 17px/1.45 Gabarito,
+          "Trebuchet MS",
+          sans-serif;
+        overflow-x: clip;
+      }
+      .page {
+        max-width: 1180px;
+        margin-inline: auto;
+        padding: clamp(14px, 2.4vw, 32px) max(3vw, 16px) 72px;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      ul {
+        margin: 0;
+        padding: 0;
+      }
+      ul {
+        list-style: none;
+      }
+      h1 {
+        display: flex;
+        align-items: center;
+        gap: 0.3em;
+        font-size: clamp(28px, 3.6vw, 44px);
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: -0.02em;
+      }
+      h1 svg {
+        width: 0.92em;
+        height: 0.92em;
+        flex: none;
+      }
+      h2 {
+        font-size: clamp(24px, 2.6vw, 32px);
+        font-weight: 800;
+        line-height: 1.1;
+        letter-spacing: -0.015em;
+      }
+      p {
+        max-width: 62ch;
+        text-wrap: pretty;
+      }
+      .soft {
+        color: var(--soft);
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      button,
+      summary {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      .button {
+        min-height: 46px;
+        padding: 0 18px;
+        border: 1.5px solid var(--action);
+        border-radius: 3px;
+        background: none;
+        color: var(--action);
+        font-weight: 600;
+        touch-action: manipulation;
+      }
+      .button.main {
+        border-color: var(--cobalt);
+        background: var(--cobalt);
+        color: #fff;
+      }
+      .button[aria-disabled="true"] {
+        border-color: var(--line);
+        color: var(--soft);
+        cursor: default;
+      }
+      .link {
+        min-height: 44px;
+        padding: 0;
+        border: 0;
+        background: none;
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        text-decoration-thickness: 1px;
+      }
+      :is(button, summary, .cell):focus-visible {
+        outline: 3px solid var(--action);
+        outline-offset: 2px;
+      }
+
+      /* ─── O alto da página ─── */
+      .top {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 4px 20px;
+      }
+      .top nav {
+        display: flex;
+        gap: 20px;
+      }
+      .today {
+        margin-top: 6px;
+      }
+      .today b {
+        font-weight: 600;
+      }
+      .today .link {
+        margin-left: 6px;
+      }
+      details {
+        margin-top: 8px;
+        padding: 16px 18px 18px;
+        border-radius: 3px;
+        background: var(--panel);
+      }
+      details:not([open]) {
+        display: none;
+      }
+      summary {
+        font-weight: 600;
+        list-style: none;
+      }
+      summary::-webkit-details-marker {
+        display: none;
+      }
+      details div {
+        display: grid;
+        gap: 8px clamp(28px, 4vw, 60px);
+        margin-top: 8px;
+      }
+      details .button {
+        margin-top: 14px;
+      }
+
+      /* ─── O jogo ─── */
+      .game {
+        --hour: 46px;
+        --head: 30px;
+        /* A altura da agenda com a frase embaixo. */
+        --desk: calc(8px + var(--head) + var(--slots) * var(--tile) + 46px);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 12px;
+        margin-top: 10px;
+        scroll-margin-top: 12px;
+      }
+      .desk {
+        padding-top: 8px;
+        background: var(--wall);
+      }
+      .board {
+        position: relative;
+        user-select: none;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: var(--hour) repeat(var(--columns), minmax(0, 1fr));
+      }
+      .row > [role="columnheader"] {
+        height: var(--head);
+        overflow: hidden;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .hour {
+        align-self: center;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+      .hour.half {
+        color: var(--soft);
+        font-size: 13px;
+      }
+      .cell {
+        height: var(--tile);
+        border: solid var(--wall);
+        border-width: 1px;
+        /* A parede ainda sem azulejo: só o risco de onde cada um vai. */
+        background: repeating-linear-gradient(
+            90deg,
+            transparent 0 calc(var(--tile) - 1px),
+            var(--joint) calc(var(--tile) - 1px) var(--tile)
+          )
+          var(--empty);
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      .cell.busy {
+        display: flex;
+        align-items: center;
+        padding-left: 8px;
+        border-block-color: var(--busy);
+        background: var(--busy);
+        color: var(--busy-ink);
+        font-size: 14px;
+        cursor: default;
+      }
+      .cell:focus-visible {
+        position: relative;
+        z-index: 3;
+        outline-offset: -2px;
+      }
+      .pieces {
+        position: absolute;
+        inset: var(--head) 0 0 var(--hour);
+        pointer-events: none;
+      }
+      .piece,
+      .shadow {
+        position: absolute;
+        left: calc(var(--column) * 100% / var(--columns));
+        top: calc(var(--slot) * var(--tile));
+        width: calc(100% / var(--columns));
+        height: calc(var(--size) * var(--tile));
+      }
+      .piece {
+        padding: 1px;
+        animation: land 0.16s ease-out;
+      }
+      .piece .art,
+      .piece svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      /* O rejunte: não vira junto com os azulejos. */
+      .piece::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background:
+          repeating-linear-gradient(90deg, var(--grout) 0 1px, transparent 1px var(--tile)),
+          repeating-linear-gradient(var(--grout) 0 1px, transparent 1px var(--tile));
+      }
+      .piece b {
+        position: absolute;
+        inset: 0 auto auto 0;
+        max-width: 100%;
+        padding-inline: 9px;
+        overflow: hidden;
+        color: #fff;
+        font-size: clamp(14px, calc(var(--tile) * 0.44), 18px);
+        font-weight: 600;
+        line-height: var(--tile);
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .shadow {
+        border: 3px dashed var(--ipe);
+        background: color-mix(in srgb, var(--ipe) 26%, transparent);
+      }
+      .ground {
+        fill: var(--cobalt);
+      }
+      .form {
+        fill: var(--cobalt-form);
+      }
+      :is(.is-upset, .card.is-upset) .ground {
+        fill: var(--earth);
+      }
+      :is(.is-upset, .card.is-upset) .form {
+        fill: var(--earth-form);
+      }
+      :is(.is-held, .card[aria-pressed="true"]) .ground {
+        fill: var(--ipe);
+      }
+      :is(.is-held, .card[aria-pressed="true"]) .form {
+        fill: var(--ipe-form);
+      }
+      .piece.is-held b {
+        color: var(--ipe-ink);
+      }
+      /* Quem foi contrariado não depende só da cor. */
+      .piece.is-upset::after {
+        content: "!";
+        position: absolute;
+        right: 5px;
+        bottom: calc((var(--tile) - 20px) / 2);
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        background: #fff;
+        color: #8a2a0d;
+        font-size: 15px;
+        font-weight: 800;
+        line-height: 20px;
+        text-align: center;
+      }
+      .piece.is-upset.is-short b {
+        max-width: calc(100% - 20px);
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        min-height: 46px;
+        padding-left: var(--hour);
+      }
+      .status p {
+        flex: 1;
+        line-height: 1.25;
+      }
+
+      /* ─── Os pedidos ─── */
+      .cards {
+        display: grid;
+        gap: 8px;
+        align-content: start;
+      }
+      .card {
+        display: grid;
+        grid-template-columns: 45px minmax(0, 1fr);
+        gap: 0 14px;
+        align-content: start;
+        width: 100%;
+        height: 100%;
+        min-height: 72px;
+        padding: 10px 14px 11px 11px;
+        border: 2px solid transparent;
+        border-radius: 3px;
+        background: var(--panel);
+        line-height: 1.35;
+        text-align: left;
+        touch-action: manipulation;
+      }
+      .sample {
+        grid-row: span 4;
+        color: var(--soft);
+        font-size: 14px;
+        white-space: nowrap;
+      }
+      .sample svg {
+        display: block;
+        width: 45px;
+        height: calc(var(--size) * 15px);
+        margin-block: 3px 4px;
+      }
+      .who {
+        color: var(--soft);
+        font-size: 15px;
+      }
+      .who b {
+        margin-right: 4px;
+        color: var(--ink);
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .where,
+      .upset {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .where {
+        color: var(--action);
+      }
+      .upset {
+        color: var(--earth-ink);
+      }
+      :is(.where, .upset):empty {
+        display: none;
+      }
+      .card[aria-pressed="true"] {
+        border-color: var(--ipe);
+      }
+      .card.is-hinted {
+        border-color: var(--action);
+      }
+      .card.is-placed {
+        background: none;
+        border-color: var(--line);
+      }
+      .card.is-placed[aria-pressed="true"] {
+        border-color: var(--ipe);
+      }
+      .card.is-placed .sample svg {
+        opacity: 0.4;
+      }
+
+      /* ─── Os botões e a dica ─── */
+      .bar {
+        padding-block: 8px 10px;
+        background: var(--wall);
+      }
+      .tools {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 8px;
+      }
+      .tools .button {
+        padding-inline: 6px;
+        background: var(--wall);
+      }
+      .hint {
+        max-height: 40vh;
+        margin-bottom: 8px;
+        padding: 14px 16px 16px;
+        overflow-y: auto;
+        border-radius: 3px;
+        background: var(--panel);
+      }
+      .hint > p {
+        font-weight: 600;
+        line-height: 1.35;
+      }
+      .hint li {
+        margin-top: 6px;
+        font-size: 16px;
+        line-height: 1.35;
+      }
+      .hint div {
+        display: flex;
+        gap: 18px;
+        margin-top: 12px;
+      }
+
+      /* ─── A agenda fechada ─── */
+      .is-over .piece {
+        --grout: color-mix(in srgb, var(--wall) 72%, transparent);
+        padding: 0;
+        animation: none;
+      }
+      .is-over .cell {
+        border-color: var(--busy);
+        cursor: default;
+      }
+      .is-over:not(.with-names) .cell span {
+        opacity: 0;
+      }
+      .is-over .piece b {
+        opacity: 0;
+        transition: opacity 0.2s;
+      }
+      :is(.is-over, .day) .glaze-cobalt {
+        --under: var(--cobalt);
+        --over: var(--glaze);
+      }
+      :is(.is-over, .day) .glaze-white {
+        --under: var(--glaze);
+        --over: var(--cobalt);
+      }
+      :is(.is-over, .day) .glaze-sky {
+        --under: var(--sky);
+        --over: var(--cobalt);
+      }
+      :is(.is-over .piece, .day) .ground {
+        fill: var(--under);
+      }
+      :is(.is-over .piece, .day) .form {
+        fill: var(--over);
+      }
+      .is-over:not(.is-still) .piece .tile {
+        --wait: calc(0.15s + (var(--from) + var(--step)) * 45ms);
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: turn 0.42s ease-in-out var(--wait) both;
+      }
+      .is-over:not(.is-still) .piece .ground {
+        animation: under 0.42s step-end var(--wait) both;
+      }
+      .is-over:not(.is-still) .piece .form {
+        animation: over 0.42s step-end var(--wait) both;
+      }
+      @keyframes turn {
+        50% {
+          transform: scaleX(0);
+        }
+      }
+      @keyframes under {
+        0% {
+          fill: var(--cobalt);
+        }
+        50%,
+        100% {
+          fill: var(--under);
+        }
+      }
+      @keyframes over {
+        0% {
+          fill: var(--cobalt-form);
+        }
+        50%,
+        100% {
+          fill: var(--over);
+        }
+      }
+      @keyframes land {
+        from {
+          transform: scale(1.06);
+        }
+      }
+      .is-over .desk {
+        position: static !important;
+      }
+      .is-over :is(.cards, .bar) {
+        display: none;
+      }
+      /* Quem ouve a página fica sabendo por aqui que a agenda fechou. */
+      .is-over .status {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        min-height: 0;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      #result-title:focus {
+        outline: none;
+      }
+      .with-names .cards {
+        display: grid;
+      }
+      .is-over.with-names .piece b {
+        margin: calc((var(--tile) - 26px) / 2) 0 0 6px;
+        max-width: calc(100% - 12px);
+        padding-inline: 7px;
+        background: var(--ink);
+        color: var(--wall);
+        line-height: 26px;
+        opacity: 1;
+      }
+      .result {
+        display: grid;
+        gap: 10px;
+        justify-items: start;
+        padding-block: 8px;
+      }
+      .result h2 {
+        font-size: clamp(30px, 4vw, 46px);
+      }
+      .marks {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+      .mark {
+        width: 22px;
+        height: 22px;
+        background: var(--cobalt);
+      }
+      .mark.later {
+        background: var(--panel);
+        box-shadow: inset 0 0 0 1.5px var(--soft);
+      }
+      .mark.hint {
+        all: unset;
+        width: 22px;
+        height: 22px;
+        background: var(--ipe);
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 8px;
+      }
+      .result p:empty {
+        display: none;
+      }
+      textarea {
+        width: min(100%, 420px);
+        height: 92px;
+        padding: 10px;
+        border: 1.5px solid var(--line);
+        border-radius: 3px;
+        background: var(--panel);
+        color: var(--ink);
+        font: inherit;
+        font-size: 16px;
+      }
+      .ghost {
+        position: fixed;
+        inset: 0 auto auto 0;
+        z-index: 9;
+        padding-inline: 9px;
+        background: var(--ipe);
+        color: var(--ipe-ink);
+        font-weight: 600;
+        line-height: 38px;
+        opacity: 0.92;
+        pointer-events: none;
+      }
+
+      /* ─── Outros dias e treino ─── */
+      .more {
+        display: grid;
+        gap: 48px clamp(36px, 6vw, 88px);
+        margin-top: clamp(44px, 6vw, 80px);
+      }
+      .more h2 + p {
+        margin-top: 10px;
+      }
+      .month {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        margin-top: 14px;
+        min-height: 44px;
+      }
+      .month h3 {
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .week,
+      .wall {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(0, 1fr));
+        gap: 4px;
+        max-width: 440px;
+      }
+      .week {
+        margin-bottom: 4px;
+        color: var(--soft);
+        font-size: 14px;
+      }
+      .day {
+        position: relative;
+        aspect-ratio: 1;
+        padding: 0;
+        border: 0;
+        background: var(--panel);
+        text-align: left;
+        touch-action: manipulation;
+      }
+      .day svg {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .day span {
+        position: absolute;
+        left: 7px;
+        top: 3px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+      }
+      .day.is-done span {
+        left: 0;
+        top: 0;
+        min-width: 24px;
+        padding: 1px 5px 2px;
+        background: var(--ink);
+        color: var(--wall);
+        font-size: 15px;
+        line-height: 20px;
+        text-align: center;
+      }
+      .day:disabled {
+        background: none;
+        box-shadow: inset 0 0 0 1px var(--line);
+        color: var(--soft);
+        cursor: default;
+      }
+      .day.is-today {
+        box-shadow: 0 0 0 3px var(--ipe);
+        z-index: 1;
+      }
+      .day.is-open::after {
+        content: "";
+        position: absolute;
+        right: 6px;
+        bottom: 6px;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--action);
+      }
+      .day.is-done.is-open::after {
+        background: var(--ink);
+        box-shadow: 0 0 0 2px var(--wall);
+      }
+      .levels {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+        gap: 8px;
+        margin-top: 16px;
+      }
+      .levels button {
+        min-height: 60px;
+        padding: 8px 14px;
+        border: 0;
+        border-radius: 3px;
+        background: var(--panel);
+        color: var(--soft);
+        font-size: 15px;
+        line-height: 1.3;
+        text-align: left;
+        touch-action: manipulation;
+      }
+      .levels b {
+        display: block;
+        color: var(--ink);
+        font-size: 18px;
+        font-weight: 600;
+      }
+      #training[aria-busy="true"] .levels {
+        opacity: 0.5;
+      }
+      .foot {
+        margin-top: 56px;
+        color: var(--soft);
+        font-size: 15px;
+      }
+
+      @media (hover: none) {
+        .with-mouse {
+          display: none;
+        }
+      }
+      @media (max-width: 639px) {
+        /* Quem já tem horário vai para o fim da lista: sobra menos para rolar. */
+        .cards li:has(.is-placed) {
+          order: 1;
+        }
+      }
+      /* A agenda e os botões ficam à vista enquanto os pedidos rolam, se sobrar tela para eles. */
+      @media (max-width: 639px) and (min-height: 520px) {
+        .desk,
+        .bar {
+          position: sticky;
+          z-index: 2;
+        }
+        .desk {
+          top: 0;
+        }
+        .bar {
+          bottom: 0;
+        }
+        /* Quem anda pelo teclado não para em um pedido escondido atrás deles. */
+        .card {
+          scroll-margin-block: calc(var(--desk) + 8px) 76px;
+        }
+      }
+      @media (max-width: 359px) {
+        .tools .button {
+          padding-inline: 2px;
+          font-size: 15px;
+        }
+      }
+      @media (hover: hover) {
+        .card:hover,
+        .levels button:hover,
+        .day:not(:disabled):hover {
+          background: color-mix(in srgb, var(--panel) 82%, var(--action));
+        }
+        .card.is-placed:hover {
+          background: color-mix(in srgb, var(--panel) 40%, transparent);
+        }
+      }
+      @media (min-width: 640px) {
+        .game {
+          --hour: 58px;
+          --head: 34px;
+          grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+          gap: 0 clamp(24px, 4vw, 60px);
+          margin-top: 18px;
+        }
+        /* A agenda e os botões dividem a mesma coluna, e os botões começam onde ela acaba. */
+        .desk,
+        .bar {
+          grid-area: 1 / 1;
+          align-self: start;
+        }
+        .cards {
+          grid-area: 1 / 2;
+          padding-top: calc(var(--head) + 8px);
+        }
+        .bar {
+          display: flex;
+          flex-direction: column-reverse;
+          justify-content: flex-end;
+          gap: 10px;
+          margin-top: var(--desk);
+          padding-left: var(--hour);
+        }
+        .hint {
+          max-height: none;
+          margin-bottom: 0;
+        }
+        .hour {
+          font-size: 15px;
+        }
+        .hour.half {
+          font-size: 14px;
+        }
+        .result {
+          grid-column: 2;
+          grid-row: 1;
+          align-content: center;
+        }
+        .is-over.with-names .cards {
+          grid-row: 2;
+          padding-top: 24px;
+          grid-column: 1 / -1;
+        }
+        .more,
+        details div {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
+        .with-mouse {
+          grid-column: 1 / -1;
+          max-width: none;
+        }
+      }
+      @media (min-width: 640px) and (min-height: 640px) {
+        .desk,
+        .bar {
+          position: sticky;
+          top: 0;
+        }
+        .bar {
+          top: var(--desk);
+        }
+      }
+      @media (min-width: 1080px) {
+        .cards {
+          grid-template-columns: 1fr 1fr;
+        }
+        .is-over.with-names .cards {
+          grid-template-columns: 1fr 1fr 1fr;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="top">
+        <h1>
+          <svg viewBox="0 0 2 2" aria-hidden="true">
+            <path fill="var(--cobalt)" d="M0 0H2V2H0Z" />
+            <path
+              fill="var(--glaze)"
+              d="M1 0A1 1 0 0 1 0 1V0ZM2 1A1 1 0 0 1 1 0H2ZM1 2A1 1 0 0 1 2 1V2ZM0 1A1 1 0 0 1 1 2H0Z"
+            />
+          </svg>
+          Encaixe
+        </h1>
+        <nav aria-label="Partes da página">
+          <button type="button" class="link" id="open-help">Como se joga</button>
+          <button type="button" class="link" id="open-days">Outros dias</button>
+        </nav>
+      </header>
+      <p class="today">
+        <b id="day"></b> <span class="soft" id="about"></span>
+        <button type="button" class="link" id="back">Ir para o de hoje</button>
+      </p>
+
+      <details id="help">
+        <summary>Como se joga</summary>
+        <div>
+          <p>
+            Dê um horário a cada pedido. Toque no pedido e depois na meia hora em que ele começa.
+            Cabem todos, sem sobrar espaço vazio.
+          </p>
+          <p>
+            Cada pedido diz o que aceita, e quem for contrariado avisa. Só existe um jeito de fechar
+            a agenda, e dá para achar pensando, sem chutar.
+          </p>
+          <p class="soft with-mouse">
+            No computador também dá para arrastar, ou jogar pelo teclado: Enter pega e encaixa, as
+            setas andam pela agenda, Delete tira e Esc solta.
+          </p>
+        </div>
+        <button type="button" class="button main" id="help-close">Jogar</button>
+      </details>
+
+      <section class="game" id="game" aria-label="Jogo">
+        <div class="desk">
+          <div class="board" id="board">
+            <div id="grid" role="grid" aria-label="Agenda" aria-describedby="keys"></div>
+            <div class="pieces" id="pieces" aria-hidden="true"></div>
+          </div>
+          <div class="status">
+            <p id="status" role="status"></p>
+            <button type="button" class="button" id="take" hidden>Tirar</button>
+          </div>
+          <p class="sr" id="keys">
+            As setas andam pela agenda. Enter encaixa ou pega um pedido. Delete tira. Esc solta.
+          </p>
+        </div>
+        <ul class="cards" id="cards" aria-label="Pedidos"></ul>
+        <div class="bar">
+          <div class="hint" id="hint" role="region" aria-label="Dica" aria-live="polite" hidden>
+            <p id="hint-text"></p>
+            <ul id="hint-reasons"></ul>
+            <div>
+              <button type="button" class="button main" id="hint-follow"></button>
+              <button type="button" class="link" id="hint-close">Fechar</button>
+            </div>
+          </div>
+          <div class="tools">
+            <button type="button" class="button" id="undo">Desfazer</button>
+            <button type="button" class="button" id="ask">Dica</button>
+            <button type="button" class="button" id="restart">Recomeçar</button>
+          </div>
+        </div>
+        <section class="result" id="result" aria-label="Resultado" hidden>
+          <h2 id="result-title" tabindex="-1">Agenda fechada</h2>
+          <p id="result-time"></p>
+          <ul class="marks" id="result-marks" aria-label="Como cada pedido foi encaixado"></ul>
+          <p class="soft" id="result-right"></p>
+          <p id="result-streak"></p>
+          <p class="soft" id="next"></p>
+          <div class="actions">
+            <button type="button" class="button main" id="copy">Copiar o resultado</button>
+            <button type="button" class="button" id="names" aria-pressed="false">
+              Ver os nomes
+            </button>
+            <button type="button" class="button" id="again"></button>
+          </div>
+          <p id="copied" role="status"></p>
+          <textarea id="copy-text" aria-label="Resultado para copiar" readonly hidden></textarea>
+        </section>
+      </section>
+
+      <div class="more">
+        <section id="days">
+          <h2>Outros dias</h2>
+          <p>
+            Cada dia fechado vira um azulejo. Segunda é o mais fácil, sábado é o mais difícil e
+            domingo tem a maior agenda.
+          </p>
+          <div class="month">
+            <h3 id="month"></h3>
+            <button type="button" class="link" id="month-before"></button>
+            <button type="button" class="link" id="month-after"></button>
+          </div>
+          <div class="week" aria-hidden="true">
+            <span>dom</span><span>seg</span><span>ter</span><span>qua</span><span>qui</span
+            ><span>sex</span><span>sáb</span>
+          </div>
+          <div class="wall" id="wall"></div>
+        </section>
+        <section id="training">
+          <h2>Treino</h2>
+          <p>Um jogo sorteado na hora, no nível que você escolher.</p>
+          <p id="training-status" role="status"></p>
+          <div class="levels" id="levels"></div>
+        </section>
+      </div>
+      <p class="foot">
+        Um programa sorteia cada jogo e confere que ele tem uma solução só e que dá para chegar a
+        ela sem chutar. O que você já fechou fica guardado só neste aparelho.
+      </p>
+    </main>
+    <script>
+      /* página */
+    </script>
+  </body>
+</html>
