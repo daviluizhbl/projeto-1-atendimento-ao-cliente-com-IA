@@ -140,6 +140,66 @@ describe("o sim é a outra pergunta", () => {
   });
 });
 
+describe("o sim veio antes de dar tempo de ler a pergunta", () => {
+  /** Dois lembretes na tela, e o "sim" dela ao segundo: a resposta já pergunta do primeiro. */
+  async function confirmsOneOfTwo() {
+    const { business, tenantId, chat, remind, statuses } = await beforeReminder();
+    await bookFor(business, { startsAt: at("10:30") });
+    await remind();
+    chat.wait(30);
+    await processEvents(tenantId, chat.now());
+    expect(await chat.say("sim")).toContain("Podemos contar com você?");
+    expect(await statuses()).toEqual(["pending_confirmation", "confirmed"]);
+    return { chat, statuses };
+  }
+
+  it.each(["sim", "Sim, confirmo", "vou sim"])(
+    "repetiu o sim (%s): não confirma o outro horário, perguntado no meio",
+    async (again) => {
+      const { chat, statuses } = await confirmsOneOfTwo();
+      expect(await chat.blurt(again)).toBe(ASKED_AGAIN);
+      expect(await statuses()).toEqual(["pending_confirmation", "confirmed"]);
+      expect(await chat.say("sim")).toContain("Presença confirmada");
+      expect(await statuses()).toEqual(["confirmed", "confirmed"]);
+    },
+  );
+
+  it("citou a pergunta: por mais depressa que seja, é a ela que responde", async () => {
+    const { chat, statuses } = await confirmsOneOfTwo();
+    const questionId = (await chat.stored()).messages.at(-1)?.externalId ?? null;
+    expect(await chat.blurt("sim", questionId)).toContain("Presença confirmada");
+    expect(await statuses()).toEqual(["confirmed", "confirmed"]);
+  });
+
+  it("repetiu o sim ao lembrete: não marca o que ele tinha interrompido", async () => {
+    const { chat, remind, statuses } = await beforeReminder();
+    expect(await chat.say("agendar", "dia 10/03 às 11h")).toContain("Posso marcar?");
+    await remind();
+    expect(await chat.say("sim")).toContain("Posso marcar?");
+
+    const reply = await chat.blurt("sim");
+    expect(reply).toContain("Só para eu não errar:\n\nCorte com Rita, quarta-feira, 10/03");
+    expect(await statuses()).toEqual(["confirmed"]);
+    expect(await chat.say("sim")).toContain("Marcado: Corte com Rita, quarta-feira, 10/03");
+    expect(await statuses()).toEqual(["confirmed", "confirmed"]);
+  });
+
+  it("o lembrete chegou enquanto ela respondia ao resumo: pergunta, em vez de adivinhar", async () => {
+    const { chat, remind, statuses } = await beforeReminder();
+    expect(await chat.say("agendar", "dia 10/03 às 11h")).toContain("Posso marcar?");
+    await remind();
+    expect(await chat.blurt("sim")).toBe(ASKED_AGAIN);
+    expect(await statuses()).toEqual(["pending_confirmation"]);
+  });
+
+  it("escolheu e já respondeu: quem espera pelo resumo não precisa de tempo", async () => {
+    const { chat, statuses } = await beforeReminder();
+    expect(await chat.say("agendar", "dia 10/03 às 11h")).toContain("Posso marcar?");
+    expect(await chat.blurt("sim")).toContain("Marcado: Corte com Rita");
+    expect(await statuses()).toEqual(["confirmed", "confirmed"]);
+  });
+});
+
 describe("a equipe mexeu na conversa com a pergunta do lembrete no ar", () => {
   type Target = Parameters<typeof closeConversation>[0];
 

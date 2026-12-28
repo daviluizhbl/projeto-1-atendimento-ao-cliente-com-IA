@@ -1,3 +1,4 @@
+import { subSeconds } from "date-fns";
 import type { ConversationCategory } from "@/generated/prisma/enums";
 import type { Interpret } from "@/server/modules/ai/interpreter";
 import { optIn, optOut } from "@/server/modules/customers/opt-out";
@@ -24,6 +25,7 @@ import { advance, isRefusal, menu, type Desk, type Reply } from "./flow";
 import type { Handoff } from "./handoff";
 import {
   guessTopic,
+  isAnswer,
   isMenuWord,
   isNoThanks,
   readAnswers,
@@ -39,6 +41,8 @@ import { categoryOf, judge, meaningOf, readLine, type Meaning, type Setting } fr
 const MAX_MISSES = 2;
 /** Dois robôs respondendo um ao outro não param nunca. Uma pessoa não chega perto disto. */
 const MAX_REPLIES_PER_HOUR = 30;
+/** Em menos que isto ninguém lê uma pergunta que não esperava e responde a ela. */
+const READING_SECONDS = 5;
 
 /** O que fazer com o que o cliente escreveu. */
 export interface Outcome {
@@ -181,12 +185,20 @@ const answerTo = ({ spoken }: Turn, kind: Pending["kind"]): "yes" | "no" | null 
     kind,
   );
 
-/** Tudo o que ela escreveu responde a esta pergunta, que já tinha chegado. */
-const isAnswering = ({ spoken }: Turn, { messageId }: Pending): boolean =>
-  spoken.every(
-    ({ answering, writtenAt }) =>
-      answering?.id === messageId && answering.sentAt !== null && answering.sentAt < writtenAt,
-  );
+/**
+ * Tudo o que ela escreveu responde a esta pergunta, que já tinha chegado. A que ela não esperava
+ * precisa também de tempo para ser lida: um aviso, ou o que o robô perguntou no meio de dois
+ * "sim" seguidos. O resumo do que ela acabou de escolher não precisa.
+ */
+const isAnswering = ({ spoken, justSaid }: Turn, pending: Pending): boolean => {
+  const isUnexpected = isNotice(pending) || isAnswer(justSaid);
+  return spoken.every(({ answering, writtenAt, isQuoting }) => {
+    if (answering?.id !== pending.messageId || answering.sentAt === null) return false;
+    const { sentAt } = answering;
+    const needsTime = isUnexpected && !isQuoting;
+    return needsTime ? sentAt <= subSeconds(writtenAt, READING_SECONDS) : sentAt < writtenAt;
+  });
+};
 
 /**
  * Um "sim" ou "não" que não responde à última pergunta da conversa pode ser a um aviso que
@@ -222,7 +234,11 @@ async function answerQuestion(turn: Turn, save: Save): Promise<Outcome | null> {
     if (isNotice(pending)) {
       return turn.pending ? await resume(turn, TO_BE_SURE) : null;
     }
-    return introduce("Nada mudou ainda. Confira e responda de novo:", await advance(desk, plan));
+    // Quem já tinha respondido antes desta pode ter mudado alguma coisa.
+    const intro = isAnswer(turn.justSaid)
+      ? TO_BE_SURE
+      : "Nada mudou ainda. Confira e responda de novo:";
+    return introduce(intro, await advance(desk, plan));
   } catch (error) {
     if (!isRefusal(error)) throw error;
     // O que ela confirmou deixou de valer: mostrar como ficou, e perguntar outra vez.

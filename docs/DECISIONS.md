@@ -594,3 +594,11 @@ A cada volta na fila ele toca um arquivo, e a checagem do contêiner falha se pa
 **Por quê:** ele não atende pela rede. Um processo de pé com a varredura parada pareceria saudável.
 **O Docker não reinicia quem está assim,** só mostra. Quem avisa uma pessoa é o monitoramento do `/health`, que acusa o primeiro envio com mais de um minuto de atraso.
 **Descartado:** abrir uma porta HTTP só para isso.
+
+### 81. Pergunta inesperada só aceita o "sim" depois de cinco segundos
+
+Vale para o lembrete, a vaga e o que o robô pergunta na mesma mensagem em que responde a outro "sim": um segundo lembrete, ou o resumo que o primeiro tinha interrompido. Antes disso, ele pergunta de novo. Quem cita a mensagem não espera.
+
+**Por quê:** muita gente manda "sim" duas vezes seguidas, e o segundo respondia à pergunta que tinha acabado de sair, sem que ninguém a lesse. O simulador de clientes (`projetos/mes-cheio`) achou presença confirmada assim, e um horário podia ser marcado do mesmo jeito, contra a decisão 42.
+**Só no inesperado:** o resumo do que a pessoa acabou de escolher vale na hora. Ela já sabe o que vem, e exigir tempo repetiria a pergunta a quem é rápido.
+**Custo aceito:** quem lê e responde a um lembrete em menos de cinco segundos é perguntado outra vez.

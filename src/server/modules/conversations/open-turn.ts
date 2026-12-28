@@ -15,6 +15,8 @@ export interface Line {
   writtenAt: Date;
   /** O que ela responde: a mensagem citada ou, sem citar nenhuma, a última que tinha chegado. */
   answering: { id: string; sentAt: Date | null } | null;
+  /** Se ela citou a mensagem que responde: aí não há dúvida de que a leu. */
+  isQuoting: boolean;
 }
 
 const preferenceIn = ({ text }: Line) =>
@@ -51,6 +53,12 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
         orderBy: { sentAt: "desc" },
         select: { id: true, sentAt: true, body: true },
       }),
+      /** A mensagem dela antes destas. */
+      previous: await db.message.findFirst({
+        where: { ...mine, direction: "inbound", handledAt: { not: null } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { body: true },
+      }),
       quoted: await db.message.findMany({
         where: { tenantId, externalId: { in: unread.flatMap(({ quotedId }) => quotedId ?? []) } },
         select: { id: true, sentAt: true, externalId: true },
@@ -67,7 +75,7 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
   });
   if (!found) return null;
 
-  const { conversation, unread, last, lastRead, quoted, readyAnswers } = found;
+  const { conversation, unread, last, lastRead, previous, quoted, readyAnswers } = found;
   const catalog = await describeCatalog(tenantId);
   const desk: Desk = {
     tenantId,
@@ -75,10 +83,11 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     catalog,
     now,
   };
-  const written = unread.flatMap(({ body, createdAt, quotedId }) => {
+  const written = unread.flatMap(({ body, createdAt, quotedId }): Line[] => {
     const cited = quoted.find(({ externalId }) => externalId === quotedId) ?? null;
-    const answering = quotedId === null ? lastRead : cited;
-    return linesOf(body).map((text): Line => ({ text, writtenAt: createdAt, answering }));
+    const isQuoting = quotedId !== null;
+    const answering = isQuoting ? cited : lastRead;
+    return linesOf(body).map((text) => ({ text, writtenAt: createdAt, answering, isQuoting }));
   });
   const lines = written.filter((line) => !preferenceIn(line));
   const writtenAt = last.createdAt;
@@ -98,6 +107,8 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     lines,
     /** Sem os cumprimentos e agradecimentos. */
     spoken: lines.filter(({ text }) => readCourtesy(text) === null),
+    /** O que ela tinha dito na mensagem anterior. */
+    justSaid: linesOf(previous?.body ?? null),
     writtenAt,
     /** O que ela acabou de ler. Quem volta em outra hora não está insistindo. */
     justRead: (!isStale && lastRead?.body) || "",

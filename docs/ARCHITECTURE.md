@@ -254,6 +254,7 @@ Não bastou? O robô pede para repetir e mostra o que estava em aberto. Na segun
 
 - **Tudo o que a pessoa escreveu diz "sim".** Quem lê é código, nunca a IA. "Ok", "beleza" e 👍 não contam: o robô pergunta de novo.
 - **O "sim" é àquela pergunta:** a mensagem que a pessoa citou ou, sem citar nenhuma, a última que já tinha chegado a ela.
+- **Deu tempo de ler, se ela não esperava a pergunta.** Um lembrete, uma vaga ou o que o robô pergunta logo depois de outro "sim" só aceita a resposta escrita pelo menos cinco segundos depois: quem manda "sim" duas vezes seguidas não respondeu às duas.
 - **A pergunta está no prazo:** duas horas para um resumo, até o horário para um lembrete, até o vencimento para uma vaga.
 
 Vale o que estava na pergunta: serviço, profissional, horário e preço. Quem grava é o mesmo código do painel e da página pública, que confere tudo de novo. Se o horário foi ocupado ou o preço mudou, nada é gravado, e a pessoa recebe as alternativas ou o resumo novo.

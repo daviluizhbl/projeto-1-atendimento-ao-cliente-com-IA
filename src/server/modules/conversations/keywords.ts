@@ -73,6 +73,10 @@ export function readAnswers(lines: readonly string[], kind: Pending["kind"]): "y
   return others.length === 0 ? first : null;
 }
 
+/** Um "sim" ou um "não", seja qual for a pergunta. */
+export const isAnswer = (lines: readonly string[]): boolean =>
+  (Object.keys(YES_TO) as Pending["kind"][]).some((kind) => readAnswers(lines, kind) !== null);
+
 /** "Não, obrigado" encerra o assunto. "Não posso, obrigado" é outra coisa. */
 export const isNoThanks = (text: string): boolean =>
   matches(answer(NO), text) && matches(/\b(?:obrigad[oa]|obg|valeu)\b/, text);

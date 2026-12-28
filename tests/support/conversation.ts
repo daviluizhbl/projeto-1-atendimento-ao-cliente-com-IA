@@ -35,8 +35,8 @@ export function startChat(
     );
   };
 
-  const send = async (text: string, quotedId: string | null = null): Promise<void> => {
-    now = addSeconds(now, 5);
+  const send = async (text: string, quotedId: string | null = null, after = 5): Promise<void> => {
+    now = addSeconds(now, after);
     const from = { phone, whatsappUserId: null };
     const externalId = `wamid.${randomUUID()}`;
     const message = { externalId, from, profileName: "Bia", sentAt: now, quotedId, text };
@@ -62,6 +62,11 @@ export function startChat(
     /** O mesmo, citando uma mensagem, como quem a arrasta para o lado no WhatsApp. */
     async replyTo(quotedId: string | null, text: string): Promise<string> {
       await send(text, quotedId);
+      return (await receive()).join("\n---\n");
+    },
+    /** O mesmo, um segundo depois do que acabou de chegar: não deu tempo de ler. */
+    async blurt(text: string, quotedId: string | null = null): Promise<string> {
+      await send(text, quotedId, 1);
       return (await receive()).join("\n---\n");
     },
     /** A conversa mais recente desta pessoa, como está no banco. */
