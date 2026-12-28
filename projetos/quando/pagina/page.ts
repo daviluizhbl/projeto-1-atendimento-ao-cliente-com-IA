@@ -242,7 +242,10 @@ const MOST_DAYS = 3;
 const MOST_TIMES = 6;
 
 function offered(reading: Reading, slots: readonly Slot[], today: string): string {
-  const days = Map.groupBy(slotsThatFit(reading, slots), (slot) => slot.date);
+  const days = new Map<string, Slot[]>();
+  for (const slot of slotsThatFit(reading, slots)) {
+    days.set(slot.date, [...(days.get(slot.date) ?? []), slot]);
+  }
   return [...days]
     .slice(0, MOST_DAYS)
     .map(([on, free], index) => {
