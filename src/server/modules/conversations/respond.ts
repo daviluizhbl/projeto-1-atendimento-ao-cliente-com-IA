@@ -332,7 +332,13 @@ const missWith = (turn: Turn, outcome: Outcome, insight?: Partial<Handoff>): Out
     : { ...outcome, missed: true };
 
 const handOff = (turn: Turn, handoff: Handoff): Outcome => ({
-  text: `${messageOf(turn, "handoffMessage")}\n\nPara voltar ao atendimento automático, responda MENU.`,
+  text: [
+    messageOf(turn, "handoffMessage"),
+    // Quem passou do limite também não teria resposta ao MENU.
+    !isOverLimit(turn) && "Para voltar ao atendimento automático, responda MENU.",
+  ]
+    .filter(Boolean)
+    .join("\n\n"),
   next: {},
   handoff,
 });

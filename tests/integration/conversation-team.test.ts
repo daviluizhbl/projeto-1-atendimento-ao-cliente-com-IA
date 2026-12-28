@@ -149,7 +149,8 @@ describe("passar para a equipe", () => {
         createdAt: chat.now(),
       })),
     });
-    expect(await chat.say("agendar")).toContain(CALLING_TEAM);
+    // Sem oferecer o MENU: por uma hora, ele também não teria resposta.
+    expect(await chat.say("agendar")).toBe(CALLING_TEAM);
     expect(await chat.say("agendar")).toBe("");
     expect(await auditOf(tenantId, "handed_over")).toMatchObject([
       { after: { reason: "too_many_replies" } },
