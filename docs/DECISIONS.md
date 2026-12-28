@@ -602,3 +602,11 @@ Vale para o lembrete, a vaga e o que o robô pergunta na mesma mensagem em que r
 **Por quê:** muita gente manda "sim" duas vezes seguidas, e o segundo respondia à pergunta que tinha acabado de sair, sem que ninguém a lesse. O simulador de clientes (`projetos/mes-cheio`) achou presença confirmada assim, e um horário podia ser marcado do mesmo jeito, contra a decisão 42.
 **Só no inesperado:** o resumo do que a pessoa acabou de escolher vale na hora. Ela já sabe o que vem, e exigir tempo repetiria a pergunta a quem é rápido.
 **Custo aceito:** quem lê e responde a um lembrete em menos de cinco segundos é perguntado outra vez.
+
+### 82. Um número escolhe da lista que a pessoa viu
+
+"1", escrito antes de a última pergunta do robô chegar, não responde a ela. Ele mostra a pergunta de novo, e isso não conta como não ter entendido. Vale também para quem cita uma lista antiga.
+
+**Por quê:** o aviso da Meta às vezes atrasa minutos. No simulador de clientes (`projetos/mes-cheio`), o "1" de "Agendar", entregue vinte minutos depois, escolheu acupuntura para quem queria pilates. Só restava à pessoa perceber no resumo.
+**Como se sabe a hora da pergunta:** ela e o prazo da etapa são gravados juntos, e um dá o outro. Guardar o ID da mensagem seria mais direto, mas um campo novo na etapa faria a versão anterior recomeçar as conversas em curso, se alguém voltasse atrás (decisão 78).
+**Custo aceito:** quem toca duas vezes no mesmo número vê a pergunta repetida. E, como no "sim", a comparação depende do relógio do servidor (decisão 42).

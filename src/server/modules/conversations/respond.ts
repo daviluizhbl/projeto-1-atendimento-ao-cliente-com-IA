@@ -30,6 +30,7 @@ import {
   isNoThanks,
   readAnswers,
   readCourtesy,
+  readNumber,
   readSensitive,
 } from "./keywords";
 import { readNotice } from "./notices";
@@ -349,7 +350,9 @@ function readLines({ spoken, facts, ...turn }: Turn) {
   const asked: Fact[] = [];
   /** As que dizem mais do que se reconhece. */
   const unclear: string[] = [];
-  for (const { text } of spoken) {
+  // "2", escrito antes de a última lista chegar, é da anterior, que já foi respondida.
+  const readable = spoken.filter((line) => line.sawQuestion || readNumber(line.text) === null);
+  for (const { text } of readable) {
     const meaning = readLine(setting, text);
     const cited = meaning ? [] : readFacts(facts, text);
     if (meaning) meanings.push(meaning);
@@ -357,7 +360,7 @@ function readLines({ spoken, facts, ...turn }: Turn) {
     if (!meaning && cited.length === 0) unclear.push(text);
     asked.push(...cited);
   }
-  return { meanings, asked, unclear };
+  return { meanings, asked, unclear, isLost: readable.length === 0 };
 }
 
 /** O que ela quer: pelas palavras-chave e, se elas não bastarem, pela IA. */
@@ -366,7 +369,8 @@ async function followMessage(
   said: string,
   interpret: Interpret | null,
 ): Promise<Outcome> {
-  const { meanings, asked, unclear } = readLines(turn);
+  const { meanings, asked, unclear, isLost } = readLines(turn);
+  if (isLost) return resume(turn, TO_BE_SURE);
   const wantsPerson = meanings.find(({ kind }) => kind === "human");
   if (wantsPerson) return act(turn, wantsPerson);
   const asksTeam = asked.length > 0 || unclear.some((line) => asksBeside(turn.facts, line));

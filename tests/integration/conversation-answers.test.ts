@@ -1,5 +1,7 @@
-import { addSeconds } from "date-fns";
+import { randomUUID } from "node:crypto";
+import { addSeconds, subSeconds } from "date-fns";
 import { describe, expect, it } from "vitest";
+import { receiveMessage } from "@/server/modules/conversations/receive";
 import {
   closeConversation,
   releaseConversation,
@@ -197,6 +199,87 @@ describe("o sim veio antes de dar tempo de ler a pergunta", () => {
     expect(await chat.say("agendar", "dia 10/03 às 11h")).toContain("Posso marcar?");
     expect(await chat.blurt("sim")).toContain("Marcado: Corte com Rita");
     expect(await statuses()).toEqual(["confirmed", "confirmed"]);
+  });
+});
+
+describe("o número é da lista que a pessoa viu", () => {
+  const SERVICES =
+    "Qual serviço você quer?\n\n1. Barba: R$ 30,00, 15 min\n2. Corte: R$ 50,00, 30 min";
+  const TO_BE_SURE = "Só para eu não errar:\n\n";
+
+  /** Alguém com a lista de serviços na tela, que veio logo depois do menu. */
+  async function atTheServices() {
+    const business = await createOpenBusiness();
+    const { tenantId } = business;
+    const beard = await adminDb.service.create({
+      data: { tenantId, name: "Barba", durationMinutes: 15, priceCents: 30_00 },
+    });
+    await adminDb.professionalService.create({
+      data: { tenantId, serviceId: beard.id, professionalId: business.professional.id },
+    });
+    const chat = startChat(business);
+    await chat.say("oi");
+    const menuId = (await chat.stored()).messages.at(-1)?.externalId ?? null;
+    expect(await chat.say("agendar")).toBe(SERVICES);
+    const listSentAt = (await chat.stored()).messages.at(-1)?.sentAt ?? chat.now();
+    /** Uma mensagem dela que ficou presa no caminho e só chegou agora. */
+    const deliverLate = (text: string, sentAt: Date) =>
+      receiveMessage(
+        business.channel,
+        {
+          externalId: `wamid.${randomUUID()}`,
+          from: { phone: chat.phone, whatsappUserId: null },
+          profileName: "Bia",
+          sentAt,
+          quotedId: null,
+          text,
+        },
+        chat.now(),
+      );
+    return { ...business, beard, chat, menuId, listSentAt, deliverLate };
+  }
+
+  it("escrito para o menu e entregue depois da lista de serviços: pergunta de novo", async () => {
+    const { chat, listSentAt, deliverLate } = await atTheServices();
+    chat.wait(10);
+    await deliverLate("1", subSeconds(listSentAt, 3));
+    expect(await chat.receive()).toEqual([`${TO_BE_SURE}${SERVICES}`]);
+    // Perguntar outra vez não é ter entendido errado, e nada foi escolhido por ela.
+    expect(await chat.stored()).toMatchObject({
+      consecutiveMisses: 0,
+      state: { plan: { goal: "book" } },
+    });
+    expect(await chat.say("2")).toContain("Para que dia?");
+  });
+
+  it("só o número se perde: o que ela disse por escrito continua valendo", async () => {
+    const { chat, listSentAt, deliverLate } = await atTheServices();
+    await deliverLate("1", subSeconds(listSentAt, 3));
+    expect(await chat.say("corte, quinta às 15h")).toContain("Corte com Rita, quinta-feira");
+  });
+
+  it("citou uma lista antiga: o número não é da nova", async () => {
+    const { chat, menuId } = await atTheServices();
+    expect(await chat.replyTo(menuId, "1")).toBe(`${TO_BE_SURE}${SERVICES}`);
+  });
+
+  it("citou a lista que está na tela, ou respondeu na mesma hora: escolhe dela", async () => {
+    const { chat } = await atTheServices();
+    const listId = (await chat.stored()).messages.at(-1)?.externalId ?? null;
+    expect(await chat.replyTo(listId, "2")).toContain("Para que dia?");
+    expect(await chat.blurt("4")).toContain("Horários livres em quinta-feira, 04/03:");
+  });
+
+  it("um aviso no meio não troca a lista: o número continua sendo dela", async () => {
+    const { chat, remind } = await beforeReminder();
+    expect(await chat.say("agendar")).toContain("Para que dia?");
+    await remind();
+    expect(await chat.say("4")).toContain("Horários livres em");
+  });
+
+  it("escrito antes de qualquer pergunta: o robô se apresenta, como sempre", async () => {
+    const chat = startChat(await createOpenBusiness());
+    expect(await chat.say("1")).toContain("Como posso ajudar?");
   });
 });
 

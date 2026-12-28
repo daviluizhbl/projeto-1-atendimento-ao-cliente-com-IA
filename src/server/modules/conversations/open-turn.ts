@@ -3,7 +3,7 @@ import { localDate } from "@/lib/time";
 import { describeCatalog } from "@/server/modules/catalog/public-catalog";
 import { withTenant } from "@/server/platform/db";
 import { factsOf } from "./facts";
-import type { Desk } from "./flow";
+import { ANSWER_HOURS, type Desk } from "./flow";
 import { isCommand, readCourtesy } from "./keywords";
 import { findConversation } from "./open-conversation";
 import { readState } from "./state";
@@ -17,6 +17,8 @@ export interface Line {
   answering: { id: string; sentAt: Date | null } | null;
   /** Se ela citou a mensagem que responde: aí não há dúvida de que a leu. */
   isQuoting: boolean;
+  /** Se a última pergunta do robô já tinha chegado: antes disso, um número é de outra lista. */
+  sawQuestion: boolean;
 }
 
 const preferenceIn = ({ text }: Line) =>
@@ -51,7 +53,7 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
           sentAt: { lt: last.createdAt },
         },
         orderBy: { sentAt: "desc" },
-        select: { id: true, sentAt: true, body: true },
+        select: { id: true, sentAt: true, createdAt: true, body: true },
       }),
       /** A mensagem dela antes destas. */
       previous: await db.message.findFirst({
@@ -61,7 +63,7 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
       }),
       quoted: await db.message.findMany({
         where: { tenantId, externalId: { in: unread.flatMap(({ quotedId }) => quotedId ?? []) } },
-        select: { id: true, sentAt: true, externalId: true },
+        select: { id: true, sentAt: true, createdAt: true, externalId: true },
       }),
       recentReplies: await db.message.count({
         where: { ...sent, authorType: "system", createdAt: { gt: subHours(now, 1) } },
@@ -87,17 +89,21 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     catalog,
     now,
   };
-  const written = unread.flatMap(({ body, createdAt, quotedId }): Line[] => {
+  const { stateExpiresAt } = conversation;
+  // A pergunta e o prazo dela são gravados com a mesma hora.
+  const askedAt = stateExpiresAt && subHours(stateExpiresAt, ANSWER_HOURS);
+  const written = unread.flatMap(({ body, createdAt: writtenAt, quotedId }): Line[] => {
     const cited = quoted.find(({ externalId }) => externalId === quotedId) ?? null;
     const isQuoting = quotedId !== null;
     const answering = isQuoting ? cited : lastRead;
-    return linesOf(body).map((text) => ({ text, writtenAt: createdAt, answering, isQuoting }));
+    const hasArrived = !!answering?.sentAt && (isQuoting || answering.sentAt < writtenAt);
+    const sawQuestion = !askedAt || (hasArrived && answering.createdAt >= askedAt);
+    return linesOf(body).map((text) => ({ text, writtenAt, answering, isQuoting, sawQuestion }));
   });
   const lines = written.filter((line) => !preferenceIn(line));
   const writtenAt = last.createdAt;
   const state = readState(conversation.state);
   // Quem some por horas e volta recomeça. A pergunta tem o prazo dela, que pode ser outro.
-  const { stateExpiresAt } = conversation;
   const isStale = stateExpiresAt !== null && stateExpiresAt <= writtenAt;
   const isPending = state.pending && writtenAt < state.pending.expiresAt;
   return {
