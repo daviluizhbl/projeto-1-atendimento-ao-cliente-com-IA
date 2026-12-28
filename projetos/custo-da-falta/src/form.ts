@@ -1,17 +1,9 @@
+import { numberFrom } from "../../comum/numero.ts";
 import type { Business } from "./model.ts";
 
 // Do que a pessoa digitou para os números da conta, em português: "1.200", "59,90", "R$ 60".
 
 export type Fields = Record<keyof Business, string>;
-
-/** O número digitado, ou nulo se não der para entender. */
-export function numberFrom(typed: string): number | null {
-  const text = typed.replace(/r\$|%|\s/gi, "");
-  // Ponto seguido de três algarismos separa milhar; sozinho com um ou dois, é decimal.
-  const thousands = /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(text);
-  const plain = thousands ? text.replaceAll(".", "") : text;
-  return /^\d+([.,]\d+)?$/.test(plain) ? Number(plain.replace(",", ".")) : null;
-}
 
 const LARGEST = { booked: 50_000, price: 100_000 };
 

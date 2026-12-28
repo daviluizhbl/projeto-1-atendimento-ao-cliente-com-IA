@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { numberFrom, problemOf, readForm, type Fields } from "../src/form.ts";
+import { numberFrom } from "../../comum/numero.ts";
+import { problemOf, readForm, type Fields } from "../src/form.ts";
 
 const GOOD: Fields = { booked: "240", missed: "10", filled: "1", price: "60", saved: "40" };
 

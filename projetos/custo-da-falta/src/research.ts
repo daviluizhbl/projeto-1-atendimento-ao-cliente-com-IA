@@ -59,9 +59,9 @@ export const RATES: MeasuredRate[] = [
     rate: at(25.6),
     source: {
       name: "da Costa e outros, 2010",
-      url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC3188816/",
+      url: "https://doi.org/10.1016/j.ijmedinf.2009.09.001",
     },
-    note: "Entre quem não recebeu lembrete, em 2007 e 2008.",
+    note: "Entre quem não recebeu lembrete, em 2007 e 2008. Os números vieram da tabela de Hasvold e Wootton, que resume o estudo.",
   },
 ];
 
@@ -112,7 +112,7 @@ export const CUTS: MeasuredCut[] = [
     margin: null,
     source: {
       name: "da Costa e outros, 2010",
-      url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC3188816/",
+      url: "https://doi.org/10.1016/j.ijmedinf.2009.09.001",
     },
     note: "29 mil consultas. Só recebeu quem aceitou receber, então parte da diferença pode ser das pessoas, e não do lembrete.",
   },
@@ -122,5 +122,8 @@ export const CUTS: MeasuredCut[] = [
 export const REMINDER_CUT: Range = { low: 0.18, high: 0.32 };
 export const REMINDER_CUT_MIDDLE = 0.25;
 
-/** Um lembrete pelo WhatsApp no Brasil: US$ 0,0068, a R$ 5,65 (dezembro de 2026), para cima. */
+/**
+ * Um lembrete pelo WhatsApp no Brasil, em dezembro de 2026: US$ 0,0068, a R$ 5,70, arredondado para
+ * cima. As fontes do preço e do dólar estão em `projetos/preco-certo/src/research.ts`.
+ */
 export const REMINDER_PRICE = 0.04;

@@ -82,7 +82,7 @@ export function missedRange(business: Business, coverage = 0.8): Range {
 /** A mesma faixa em dinheiro, se a mesma parte das faltas for preenchida. */
 export function lossRange(business: Business, coverage = 0.8): Range {
   const { low, high } = missedRange(business, coverage);
-  const each = business.missed > 0 ? lossOf(business) / business.missed : marginOf(business);
+  const each = marginOf(business) * emptyShare(business);
   return { low: low * each, high: high * each };
 }
 
@@ -94,9 +94,14 @@ export function recovered(business: Business, cut: Range): Range {
   return { low: loss * cut.low, high: loss * cut.high };
 }
 
+/** A parte das faltas que vira cadeira vazia. Sem falta nenhuma, supõe que nenhuma se preenche. */
+const emptyShare = (business: Business): number =>
+  business.missed > 0 ? emptyOf(business) / business.missed : 1;
+
 /** De cada quantos marcados precisa faltar um para o lembrete se pagar. Nulo se nunca se paga. */
 export function worthwhileFrom(business: Business, cut: number, reminder: number): number | null {
-  const gain = marginOf(business) * cut;
+  // Evitar uma falta que seria preenchida não devolve nada.
+  const gain = marginOf(business) * emptyShare(business) * cut;
   return gain > 0 && reminder < gain ? gain / reminder : null;
 }
 

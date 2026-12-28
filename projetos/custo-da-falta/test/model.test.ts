@@ -45,10 +45,30 @@ void test("o lembrete devolve a parte que a pesquisa diz, e nada se ninguém fal
 });
 
 void test("o lembrete se paga a partir de uma falta a cada tantos marcados", () => {
-  // Cada falta evitada vale 36 reais. Com um lembrete a 4 centavos e 25% de queda, uma em 225.
-  near(worthwhileFrom(SALON, 0.25, 0.04) ?? 0, 225, 1e-9, "um em");
+  // Cada cadeira vazia leva 36 reais, e 1 em cada 10 faltas é preenchida: evitar uma vale 32,40.
+  // Com um lembrete a 4 centavos e 25% de queda, uma falta em 202,5.
+  near(worthwhileFrom(SALON, 0.25, 0.04) ?? 0, 202.5, 1e-9, "um em");
+  near(worthwhileFrom({ ...SALON, filled: 0 }, 0.25, 0.04) ?? 0, 225, 1e-9, "sem preencher");
+  assert.equal(worthwhileFrom({ ...SALON, filled: 10 }, 0.25, 0.04), null);
   assert.equal(worthwhileFrom({ ...SALON, price: 0 }, 0.25, 0.04), null);
   assert.equal(worthwhileFrom({ ...SALON, price: 0.1 }, 0.25, 0.04), null);
+});
+
+void test("se paga a partir da taxa que a página diz, e só dela", () => {
+  const random = randomFrom(7);
+  const between = (low: number, high: number) => low + Math.floor(random() * (high - low + 1));
+  for (let round = 0; round < 3_000; round += 1) {
+    const booked = between(1, 2_000);
+    const missed = between(0, Math.min(booked, 60));
+    const business = {
+      ...{ booked, missed, filled: between(0, missed) },
+      ...{ price: between(1, 300), saved: between(0, 100) / 100 },
+    };
+    const { low } = recovered(business, { low: 0.25, high: 0.25 });
+    const from = worthwhileFrom(business, 0.25, 0.04);
+    const isWorthIt = from !== null && missed > 0 && booked / missed < from;
+    assert.equal(low - booked * 0.04 > 1e-9, isWorthIt, JSON.stringify(business));
+  }
 });
 
 void test("logaritmo da gama confere com o fatorial e com a raiz de pi", () => {
@@ -189,5 +209,14 @@ void test("todo número da pesquisa tem fonte, faixa coerente e ressalva", () =>
     assert.ok(cut > 0 && cut < 1, what);
     if (margin) assert.ok(margin.low < cut && cut < margin.high, what);
     assert.ok(source.url.startsWith("https://") && source.name !== "" && note !== "", what);
+  }
+});
+
+void test("cada endereço leva a um estudo só, e cada estudo tem um endereço só", () => {
+  const sources = [...RATES, ...CUTS].map(({ source }) => source);
+  for (const { name, url } of sources) {
+    const names = new Set(sources.filter((other) => other.url === url).map((other) => other.name));
+    const urls = new Set(sources.filter((other) => other.name === name).map((other) => other.url));
+    assert.deepEqual([[...names], [...urls]], [[name], [url]]);
   }
 });

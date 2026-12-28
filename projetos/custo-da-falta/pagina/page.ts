@@ -9,127 +9,15 @@ import {
   MONTH,
   periodsToNotice,
   recovered,
-  worthwhileFrom,
   YEAR,
   type Business,
 } from "../src/model.ts";
+import { count, exact, money, percent, short, whole } from "../../comum/numero.ts";
+import { escaped, find, line, link, listen, say } from "../../comum/pagina.ts";
+import { setSpots, svg, table, text } from "../../comum/pagina.ts";
 import { problemOf, readForm, type Fields } from "../src/form.ts";
 import { CUTS, RATES, REMINDER_CUT, REMINDER_CUT_MIDDLE, REMINDER_PRICE } from "../src/research.ts";
-
-// ─── Texto e números ────────────────────────────────────────────────────────
-
-const whole = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 0 });
-const short = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
-const cents = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
-const reais = new Intl.NumberFormat("pt-BR", {
-  style: "currency",
-  currency: "BRL",
-  maximumFractionDigits: 0,
-});
-
-const money = (value: number): string =>
-  Math.abs(value) < 10 && Math.round(value * 100) % 100 !== 0
-    ? cents.format(value)
-    : reais.format(value);
-/** O valor de um atendimento, com os centavos quando há. */
-const exact = (value: number): string =>
-  Math.round(value * 100) % 100 === 0 ? reais.format(value) : cents.format(value);
-const moneyBetween = (low: number, high: number): string =>
-  money(low) === money(high) ? money(high) : `${money(low)} a ${money(high)}`;
-const percent = (share: number): string => `${short.format(share * 100)}%`;
-const count = (n: number, one: string, many: string): string =>
-  `${whole.format(n)} ${n === 1 ? one : many}`;
-
-const escaped = (text: string): string =>
-  text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
-
-function find<T extends Element>(id: string): T {
-  const element = document.querySelector<T>(`#${id}`);
-  if (!element) throw new Error(`Falta #${id} na página.`);
-  return element;
-}
-
-const say = (id: string, text: string): void => {
-  find(id).textContent = text;
-};
-
-// ─── Desenho ────────────────────────────────────────────────────────────────
-
-const svg = (id: string, width: number, height: number, label: string, body: string): void => {
-  const element = find<SVGSVGElement>(id);
-  element.setAttribute("viewBox", `0 0 ${width} ${height}`);
-  element.style.height = `${height}px`;
-  element.setAttribute("aria-label", label);
-  element.innerHTML = body;
-};
-
-const line = (x1: number, y1: number, x2: number, y2: number, more = ""): string =>
-  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--line)" ${more}/>`;
-
-const text = (x: number, y: number, words: string, more = ""): string =>
-  `<text x="${x}" y="${y}" ${more}>${escaped(words)}</text>`;
-
-const table = (id: string, head: string[], rows: string[][]): void => {
-  find(id).innerHTML =
-    `<thead><tr>${head.map((cell) => `<th scope="col">${escaped(cell)}</th>`).join("")}</tr></thead>` +
-    `<tbody>${rows.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody>`;
-};
-
-const link = ({ name, url }: { name: string; url: string }): string =>
-  `<a href="${escaped(url)}">${escaped(name)}</a>`;
-
-interface Spot {
-  x: number;
-  y: number;
-  words: string;
-}
-
-/** O que o toque, o mouse e as setas do teclado mostram em cada gráfico. */
-const spots = new Map<string, Spot[]>();
-
-function showSpot(id: string, index: number | null): void {
-  const figure = find(id).parentElement;
-  const tip = figure?.querySelector<HTMLElement>(".tip");
-  const spot = index === null ? undefined : spots.get(id)?.[index];
-  if (!figure || !tip) return;
-  tip.style.opacity = spot ? "1" : "0";
-  // Escondida, volta para o canto: parada onde estava, alargaria a página ao virar o celular.
-  if (!spot) tip.style.transform = "none";
-  if (!spot) return;
-  tip.textContent = spot.words;
-  const x = Math.min(
-    Math.max(spot.x - tip.offsetWidth / 2, 0),
-    figure.clientWidth - tip.offsetWidth,
-  );
-  tip.style.transform = `translate(${x}px, ${Math.max(spot.y - tip.offsetHeight - 10, -20)}px)`;
-}
-
-function listen(id: string, by: "x" | "y"): void {
-  const element = find<SVGSVGElement>(id);
-  let current: number | null = null;
-  const show = (index: number | null) => showSpot(id, (current = index));
-  element.addEventListener("pointermove", (event) => {
-    const box = element.getBoundingClientRect();
-    const at = by === "x" ? event.clientX - box.left : event.clientY - box.top;
-    const all = spots.get(id) ?? [];
-    let best: number | null = null;
-    for (const [index, spot] of all.entries()) {
-      const before = best === null ? undefined : all[best];
-      if (!before || Math.abs(spot[by] - at) < Math.abs(before[by] - at)) best = index;
-    }
-    show(best);
-  });
-  element.addEventListener("pointerleave", () => show(null));
-  element.addEventListener("blur", () => show(null));
-  element.addEventListener("keydown", (event) => {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
-    const last = (spots.get(id)?.length ?? 0) - 1;
-    if (event.key === "Escape") show(null);
-    if (!step || last < 0) return;
-    event.preventDefault();
-    show(Math.min(Math.max((current ?? (step > 0 ? -1 : last + 1)) + step, 0), last));
-  });
-}
+import { moneyBetween, reminderWords } from "../src/words.ts";
 
 // ─── A agenda das quatro semanas ────────────────────────────────────────────
 
@@ -195,7 +83,8 @@ function drawAgenda(business: Business): void {
   const rows = Math.ceil(4 / columns);
   const came = booked - missed;
   const label = `${count(booked, "horário marcado", "horários marcados")} em quatro semanas: ${count(came, "cliente veio", "clientes vieram")}, ${count(emptyOf(business), "cadeira ficou vazia", "cadeiras ficaram vazias")} e ${count(filled, "falta foi preenchida", "faltas foram preenchidas")}.`;
-  svg("agenda", width, rows * (weekHeight + top) + (rows - 1) * 18, label, marks.join(""));
+  const height = rows * (weekHeight + top) + (rows - 1) * 18;
+  svg("agenda", { width, height }, label, marks.join(""));
 
   find("agenda-key").innerHTML = [
     ["rest", `${count(came, "veio", "vieram")}`],
@@ -237,11 +126,11 @@ function drawChance(business: Business): void {
     return (
       `<path d="${shape}" fill="var(--${usual ? "lost" : "rest"})"/>` +
       (missed % (every ?? 500) === 0
-        ? text(x + thick / 2, height - bottom + 20, whole.format(missed), 'text-anchor="middle"')
+        ? text(x + thick / 2, height - bottom + 20, whole(missed), 'text-anchor="middle"')
         : "")
     );
   });
-  spots.set(
+  setSpots(
     "chance",
     bars.map(({ chance, missed }, index) => ({
       x: (index + 0.5) * slot,
@@ -256,21 +145,20 @@ function drawChance(business: Business): void {
         text(
           now + (now > width - 150 ? -8 : 8),
           22,
-          `sua contagem: ${whole.format(business.missed)}`,
+          `sua contagem: ${whole(business.missed)}`,
           `class="strong" ${now > width - 150 ? 'text-anchor="end"' : ""}`,
         )
       : "";
   svg(
     "chance",
-    width,
-    height,
-    `Chance de cada número de faltas nas próximas quatro semanas. Em 8 de cada 10 períodos, de ${whole.format(low)} a ${whole.format(high)}.`,
+    { width, height },
+    `Chance de cada número de faltas nas próximas quatro semanas. Em 8 de cada 10 períodos, de ${whole(low)} a ${whole(high)}.`,
     marks.join("") + line(0, height - bottom, width, height - bottom) + mine,
   );
   table(
     "chance-table",
     ["Faltas em quatro semanas", "Chance"],
-    bars.map(({ chance, missed }) => [whole.format(missed), percent(chance)]),
+    bars.map(({ chance, missed }) => [whole(missed), percent(chance)]),
   );
 
   const loss = lossRange(business);
@@ -278,7 +166,7 @@ function drawChance(business: Business): void {
     "chance-title",
     low === high
       ? `Sem nada mudar, espere ${count(low, "falta", "faltas")} nas próximas quatro semanas`
-      : `Sem nada mudar, as próximas quatro semanas podem ter ${low === 0 ? "até" : `de ${whole.format(low)} a`} ${count(high, "falta", "faltas")}`,
+      : `Sem nada mudar, as próximas quatro semanas podem ter ${low === 0 ? "até" : `de ${whole(low)} a`} ${count(high, "falta", "faltas")}`,
   );
   say(
     "chance-say",
@@ -327,8 +215,8 @@ function drawRows(id: string, rows: Row[], ticks: number[], label: string): void
         : `<circle cx="${at(value)}" cy="${y + 36}" r="${mine ? 7 : 6}" fill="${color}" stroke="var(--bg)" stroke-width="2"/>`)
     );
   });
-  svg(id, width, height, label, grid.join("") + marks.join(""));
-  spots.set(
+  svg(id, { width, height }, label, grid.join("") + marks.join(""));
+  setSpots(
     id,
     rows.map(({ low, value, high, words }, index) => ({
       x: at(value ?? (low + high) / 2),
@@ -346,7 +234,7 @@ function drawResearch(business: Business): void {
       low: (margin?.low ?? cut) * 100,
       value: cut * 100,
       high: (margin?.high ?? cut) * 100,
-      words: `${whole.format(cut * 100)}% menos faltas. ${note}`,
+      words: `${whole(cut * 100)}% menos faltas. ${note}`,
     })),
     [0, 10, 20, 30, 40, 50],
     "Queda das faltas em cada estudo de lembrete, em porcentagem.",
@@ -356,7 +244,7 @@ function drawResearch(business: Business): void {
     ["Lembrete", "Queda", "Fonte", "O que saber"],
     CUTS.map(({ what, cut, margin, source, note }) => [
       escaped(what),
-      `${whole.format(cut * 100)}%${margin ? ` (${whole.format(margin.low * 100)}% a ${whole.format(margin.high * 100)}%)` : ""}`,
+      `${whole(cut * 100)}%${margin ? ` (${whole(margin.low * 100)}% a ${whole(margin.high * 100)}%)` : ""}`,
       link(source),
       escaped(note),
     ]),
@@ -370,7 +258,7 @@ function drawResearch(business: Business): void {
     "rates",
     [
       {
-        name: `Você: ${short.format(mine)}%`,
+        name: `Você: ${short(mine)}%`,
         ...{ low: mine, value: mine, high: mine, mine: true },
         words: `${count(missed, "falta", "faltas")} em ${count(booked, "horário marcado", "horários marcados")}.`,
       },
@@ -379,7 +267,7 @@ function drawResearch(business: Business): void {
         low: rate.low,
         value: rate.low === rate.high ? rate.low : null,
         high: rate.high,
-        words: `${rate.low === rate.high ? short.format(rate.low) : `${short.format(rate.low)}% a ${short.format(rate.high)}`}%. ${note}`,
+        words: `${rate.low === rate.high ? short(rate.low) : `${short(rate.low)}% a ${short(rate.high)}`}%. ${note}`,
       })),
     ],
     Array.from({ length: Math.floor(farthest / step) + 1 }, (_, index) => index * step),
@@ -390,9 +278,7 @@ function drawResearch(business: Business): void {
     ["Quem", "Faltas a cada 100", "Fonte", "O que saber"],
     RATES.map(({ who, rate, source, note }) => [
       escaped(who),
-      rate.low === rate.high
-        ? short.format(rate.low)
-        : `${short.format(rate.low)} a ${short.format(rate.high)}`,
+      rate.low === rate.high ? short(rate.low) : `${short(rate.low)} a ${short(rate.high)}`,
       link(source),
       escaped(note),
     ]),
@@ -402,27 +288,9 @@ function drawResearch(business: Business): void {
 // ─── O lembrete ─────────────────────────────────────────────────────────────
 
 function drawReminder(business: Business): void {
-  const back = recovered(business, REMINDER_CUT);
-  const cost = business.booked * REMINDER_PRICE * MONTH;
-  const [low, high] = [back.low * MONTH - cost, back.high * MONTH - cost];
-  const from = worthwhileFrom(business, REMINDER_CUT_MIDDLE, REMINDER_PRICE);
-  say(
-    "reminder-title",
-    high <= 0
-      ? "Com estes números, um lembrete automático não se paga"
-      : low <= 0
-        ? `Um lembrete automático pode empatar ou devolver até ${money(high)} por mês`
-        : `Um lembrete automático devolveria de ${moneyBetween(low, high)} por mês`,
-  );
-  say(
-    "reminder-say",
-    `Uma mensagem de lembrete cortou as faltas em cerca de 25% nos estudos com pacientes, com margem de 18% a 32%. Os valores já descontam o custo das mensagens.${from ? ` Aqui, o lembrete se paga se pelo menos 1 em cada ${whole.format(Math.floor(from))} marcados faltar.` : ""}`,
-  );
-  const figures: [string, string][] = [
-    [moneyBetween(back.low * MONTH, back.high * MONTH), "deixam de se perder por mês"],
-    [money(cost), "é o custo das mensagens no mês"],
-    [moneyBetween(low * 12, high * 12), "é o que sobra em um ano"],
-  ];
+  const { title, explained, figures } = reminderWords(business);
+  say("reminder-title", title);
+  say("reminder-say", explained);
   find("reminder-figures").innerHTML = figures
     .map(([value, label]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`)
     .join("");
@@ -456,11 +324,10 @@ function drawNotice(business: Business): void {
   const clear = months !== null && months <= last;
   svg(
     "notice",
-    width,
-    height,
+    { width, height },
     months === null
       ? "Sem faltas, não há queda para notar."
-      : `A chance de notar a diferença sobe com o tempo e chega a 80% em ${short.format(months)} meses de cada lado.`,
+      : `A chance de notar a diferença sobe com o tempo e chega a 80% em ${short(months)} meses de cada lado.`,
     [0, 0.5, 1]
       .map((c) => line(left, up(c), width, up(c)) + text(0, up(c) + 5, percent(c)))
       .join("") +
@@ -477,7 +344,7 @@ function drawNotice(business: Business): void {
       text(left, height - 12, "meses"),
   );
   const marks = Array.from({ length: last }, (_, index) => index + 1);
-  spots.set(
+  setSpots(
     "notice",
     marks.map((month) => ({
       x: at(month),
@@ -567,13 +434,12 @@ function headline(now: Business): void {
   const each = marginOf(now);
   say(
     "deck",
-    `${empty === 1 ? "Foi 1 cadeira vazia" : `Foram ${whole.format(empty)} cadeiras vazias`} em ${count(booked, "horário marcado", "horários marcados")}. Cada uma leva ${exact(each)}${each < price ? `, o que sobraria do atendimento, e não os ${exact(price)} do preço` : ""}. Em um ano, são ${money(loss * YEAR)}.`,
+    `${empty === 1 ? "Foi 1 cadeira vazia" : `Foram ${whole(empty)} cadeiras vazias`} em ${count(booked, "horário marcado", "horários marcados")}. Cada uma leva ${exact(each)}${each < price ? `, o que sobraria do atendimento, e não os ${exact(price)} do preço` : ""}. Em um ano, são ${money(loss * YEAR)}.`,
   );
 }
 
 function draw(): void {
   if (!business) return;
-  for (const id of spots.keys()) showSpot(id, null);
   headline(business);
   drawAgenda(business);
   drawChance(business);
@@ -638,7 +504,7 @@ function summary(now: Business): string {
   return [
     `Em quatro semanas: ${count(now.booked, "horário marcado", "horários marcados")}, ${count(now.missed, "falta", "faltas")}, ${count(now.filled, "preenchida", "preenchidas")}.`,
     `As faltas levam ${money(lossOf(now) * MONTH)} por mês, ou ${money(lossOf(now) * YEAR)} por ano.`,
-    `Só pelo acaso, as próximas quatro semanas podem ter ${range.low === 0 ? "até" : `de ${whole.format(range.low)} a`} ${count(range.high, "falta", "faltas")}.`,
+    `Só pelo acaso, as próximas quatro semanas podem ter ${range.low === 0 ? "até" : `de ${whole(range.low)} a`} ${count(range.high, "falta", "faltas")}.`,
     `Um lembrete automático evitaria perder de ${moneyBetween(back.low * MONTH, back.high * MONTH)} por mês, se cortar as faltas como nos estudos em saúde (18% a 32%). As mensagens custam ${money(now.booked * REMINDER_PRICE * MONTH)}.`,
   ].join("\n");
 }
