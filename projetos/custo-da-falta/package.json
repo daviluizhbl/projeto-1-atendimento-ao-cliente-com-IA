@@ -1,0 +1,14 @@
+{
+  "name": "custo-da-falta",
+  "version": "0.1.0",
+  "description": "Quanto custa o cliente que não aparece, e quanto um lembrete devolve, com pesquisa e margem de erro.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "page": "node ../montar.ts"
+  }
+}

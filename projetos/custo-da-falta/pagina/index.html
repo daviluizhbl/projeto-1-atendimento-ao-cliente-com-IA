@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quanto custa a falta</title>
+    <meta
+      name="claude:search"
+      content="Calculadora do prejuízo de quem marca horário e não aparece (no-show), para salão, barbearia, clínica e estúdio. A pessoa informa marcados, faltas e preço e vê a manchete, a agenda de quatro semanas com as cadeiras vazias, a faixa que o acaso dá, quanto um lembrete devolve segundo os estudos e em quanto tempo dá para notar. Visual de página de jornal, em rosa-claro, vinho e azul."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Libre+Franklin:wght@400;600;800&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#ffe3dc, #1c1512);
+        --deep: light-dark(#fbd3c8, #271d19);
+        --ink: light-dark(#1a1817, #f8ece7);
+        --soft: light-dark(#5d4a44, #c4aea6);
+        --rest: light-dark(#e3aa9b, #5c463e);
+        --line: light-dark(#e8bfb4, #44342e);
+        --lost: light-dark(#990f3d, #e0557c);
+        --kept: light-dark(#0081a0, #129fae);
+        --field: light-dark(#fff6f3, #120d0b);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          400 17px/1.55 "Libre Franklin",
+          "Franklin Gothic Medium",
+          "Helvetica Neue",
+          Arial,
+          sans-serif;
+        overflow-x: clip;
+      }
+      .band {
+        padding-block: clamp(28px, 4vw, 60px);
+        padding-inline: max(5vw, 16px);
+      }
+      .band.deep {
+        background: var(--deep);
+      }
+      .page {
+        max-width: 1160px;
+        margin-inline: auto;
+      }
+      h1,
+      h2,
+      h3 {
+        font-weight: 800;
+        text-wrap: balance;
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(34px, 5.4vw, 58px);
+        line-height: 1.04;
+        letter-spacing: -0.022em;
+        max-width: 17em;
+      }
+      h2 {
+        font-size: clamp(24px, 3vw, 34px);
+        line-height: 1.12;
+        letter-spacing: -0.014em;
+      }
+      h3 {
+        font-size: 18px;
+        line-height: 1.3;
+      }
+      p {
+        margin: 0;
+        max-width: 66ch;
+        text-wrap: pretty;
+      }
+      .name {
+        font-weight: 600;
+        color: var(--soft);
+        margin-bottom: 14px;
+      }
+      .deck {
+        font-size: clamp(17px, 1.6vw, 20px);
+        margin-top: 16px;
+      }
+      .quiet {
+        color: var(--soft);
+        font-size: 15px;
+      }
+      .desk {
+        display: grid;
+        grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+        gap: clamp(24px, 4vw, 56px);
+        margin-top: 30px;
+        align-items: start;
+      }
+      form {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px 12px;
+        margin: 0;
+      }
+      .field {
+        display: grid;
+        grid-template-rows: 1fr auto;
+        gap: 6px;
+        align-content: end;
+      }
+      .field label {
+        font-size: 14px;
+        line-height: 1.3;
+        font-weight: 600;
+        align-self: end;
+      }
+      .field div {
+        display: flex;
+        align-items: center;
+        background: var(--field);
+        border: 1px solid var(--soft);
+        border-radius: 3px;
+        padding-inline: 12px;
+        color: var(--soft);
+      }
+      .field div:focus-within {
+        outline: 3px solid var(--kept);
+        outline-offset: 1px;
+      }
+      .field div:has([aria-invalid="true"]) {
+        border: 2px solid var(--lost);
+      }
+      input {
+        flex: 1;
+        width: 100%;
+        height: 46px;
+        border: 0;
+        outline: 0;
+        background: none;
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+        font-size: 20px;
+        font-variant-numeric: tabular-nums;
+        padding: 0 4px;
+      }
+      .wide {
+        grid-column: 1 / -1;
+      }
+      #problem {
+        min-height: 0;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      #problem:empty {
+        display: none;
+      }
+      .sum {
+        background: var(--ink);
+        color: var(--bg);
+        border-radius: 3px;
+        padding: 9px 12px 8px;
+        display: grid;
+        align-content: center;
+      }
+      .sum span {
+        font-size: 14px;
+      }
+      .sum output {
+        font-weight: 800;
+        font-size: 24px;
+        line-height: 1.15;
+      }
+      .examples span {
+        flex: 0 0 100%;
+      }
+      .examples {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        align-items: center;
+        font-size: 15px;
+      }
+      button {
+        font: inherit;
+        font-weight: 600;
+        font-size: 15px;
+        line-height: 1.2;
+        color: var(--ink);
+        background: none;
+        border: 1px solid var(--soft);
+        border-radius: 3px;
+        min-height: 44px;
+        padding: 0 14px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--deep);
+      }
+      button[aria-pressed="true"] {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--bg);
+      }
+      :is(button, a, summary, svg):focus-visible {
+        outline: 3px solid var(--kept);
+        outline-offset: 2px;
+      }
+      figure {
+        margin: 0;
+        position: relative;
+      }
+      figcaption {
+        color: var(--soft);
+        font-size: 14px;
+        margin-top: 10px;
+        max-width: 66ch;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        overflow: visible;
+      }
+      svg text {
+        font:
+          400 14px "Libre Franklin",
+          Arial,
+          sans-serif;
+        fill: var(--soft);
+        font-variant-numeric: tabular-nums;
+      }
+      svg text.strong {
+        font-weight: 600;
+        fill: var(--ink);
+      }
+      .key {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 20px;
+        list-style: none;
+        padding: 0;
+        margin: 0 0 12px;
+        font-size: 15px;
+      }
+      .key li {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .key i {
+        width: 13px;
+        height: 13px;
+        border-radius: 2px;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: clamp(36px, 5vw, 72px);
+      }
+      .chart {
+        margin-top: 22px;
+      }
+      .say {
+        margin-top: 12px;
+      }
+      .figures {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 20px clamp(20px, 4vw, 48px);
+        margin: 24px 0 0;
+      }
+      .figures div {
+        display: grid;
+        align-content: start;
+      }
+      .figures dt {
+        font-size: 15px;
+        color: var(--soft);
+        order: 2;
+      }
+      .figures dd {
+        margin: 0;
+        font-weight: 800;
+        font-size: clamp(24px, 3vw, 36px);
+        text-wrap: balance;
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+      }
+      .tip {
+        position: absolute;
+        pointer-events: none;
+        background: var(--ink);
+        color: var(--bg);
+        font-size: 14px;
+        line-height: 1.35;
+        padding: 6px 10px;
+        border-radius: 3px;
+        max-width: 220px;
+        opacity: 0;
+        left: 0;
+        top: 0;
+        z-index: 2;
+      }
+      details {
+        margin-top: 12px;
+        font-size: 15px;
+      }
+      summary {
+        cursor: pointer;
+        min-height: 44px;
+        display: inline-flex;
+        align-items: center;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px 14px 8px 0;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      th {
+        font-weight: 600;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 3px;
+      }
+      .ways {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 28px clamp(24px, 4vw, 48px);
+        margin-top: 24px;
+      }
+      .ways p {
+        margin-top: 8px;
+      }
+      ul.limits {
+        margin: 14px 0 0;
+        padding-left: 20px;
+        max-width: 70ch;
+      }
+      ul.limits li {
+        margin-top: 8px;
+      }
+      @media (max-width: 860px) {
+        .desk,
+        .two {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .ways {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 560px) {
+        .figures {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="band">
+        <div class="page">
+          <p class="name">Quanto custa a falta</p>
+          <h1 id="finding">As faltas levam R$ 352 por mês daqui</h1>
+          <p class="deck" id="deck"></p>
+          <div class="desk">
+            <form id="form" autocomplete="off">
+              <p class="wide quiet" id="intro"></p>
+              <div class="field">
+                <label for="booked">Horários marcados em quatro semanas</label>
+                <div><input id="booked" inputmode="numeric" value="240" /></div>
+              </div>
+              <div class="field">
+                <label for="missed">Faltaram sem avisar</label>
+                <div><input id="missed" inputmode="numeric" value="10" /></div>
+              </div>
+              <div class="field">
+                <label for="filled">Faltas em que entrou outro cliente</label>
+                <div><input id="filled" inputmode="numeric" value="1" /></div>
+              </div>
+              <div class="field">
+                <label for="price">Preço médio do atendimento</label>
+                <div>R$<input id="price" inputmode="decimal" value="60" /></div>
+              </div>
+              <div class="field">
+                <label for="saved">Parte do preço que não se gasta na falta</label>
+                <div><input id="saved" inputmode="numeric" value="40" />%</div>
+              </div>
+              <div class="sum">
+                <span>Perda por mês</span>
+                <output id="sum" for="booked missed filled price saved"></output>
+              </div>
+              <p class="wide" id="problem" role="alert"></p>
+              <p class="wide quiet">
+                Na falta não se paga a comissão nem se usa o produto. Se tudo o que você recebe é
+                seu, ponha 0.
+              </p>
+              <div class="wide examples" id="examples">
+                <span>Exemplos:</span>
+              </div>
+            </form>
+            <figure>
+              <ul class="key" id="agenda-key"></ul>
+              <svg id="agenda" role="img"></svg>
+              <figcaption id="agenda-note"></figcaption>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="band deep">
+        <div class="page">
+          <h2 id="chance-title"></h2>
+          <p class="say" id="chance-say"></p>
+          <figure class="chart">
+            <svg id="chance" role="img" tabindex="0"></svg>
+            <div class="tip"></div>
+            <figcaption>
+              Chance de cada número de faltas nas próximas quatro semanas. No trecho em destaque
+              ficam 8 de cada 10 períodos.
+            </figcaption>
+          </figure>
+          <details>
+            <summary>Ver em tabela</summary>
+            <div class="scroll"><table id="chance-table"></table></div>
+          </details>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="page">
+          <h2 id="reminder-title"></h2>
+          <p class="say" id="reminder-say"></p>
+          <dl class="figures" id="reminder-figures"></dl>
+          <div class="two" style="margin-top: clamp(32px, 4vw, 52px)">
+            <div>
+              <h3>Quanto as faltas caíram nos estudos com lembrete</h3>
+              <figure class="chart">
+                <svg id="cuts" role="img" tabindex="0"></svg>
+                <div class="tip"></div>
+                <figcaption>
+                  O traço é a margem de 95%, quando o estudo dá. Todos foram feitos em saúde: não
+                  achei nenhum em salão ou barbearia.
+                </figcaption>
+              </figure>
+              <details>
+                <summary>Ver em tabela, com as fontes</summary>
+                <div class="scroll"><table id="cuts-table"></table></div>
+              </details>
+            </div>
+            <div>
+              <h3 id="rates-title">A sua taxa perto das que já foram medidas</h3>
+              <figure class="chart">
+                <svg id="rates" role="img" tabindex="0"></svg>
+                <div class="tip"></div>
+                <figcaption>
+                  Faltas a cada 100 horários marcados. Há
+                  <a href="https://simplybook.me/en/blog/cost-of-no-shows">site de agenda</a> que
+                  fala em 15% a 25% nos salões, sem dizer de onde tirou.
+                </figcaption>
+              </figure>
+              <details>
+                <summary>Ver em tabela, com as fontes</summary>
+                <div class="scroll"><table id="rates-table"></table></div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band deep">
+        <div class="page">
+          <h2 id="notice-title"></h2>
+          <p class="say" id="notice-say"></p>
+          <figure class="chart">
+            <svg id="notice" role="img" tabindex="0"></svg>
+            <div class="tip"></div>
+            <figcaption>
+              Chance de a diferença ficar clara, se o lembrete cortar 25% das faltas e você comparar
+              o mesmo tempo antes e depois.
+            </figcaption>
+          </figure>
+          <details>
+            <summary>Ver em tabela</summary>
+            <div class="scroll"><table id="notice-table"></table></div>
+          </details>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="page">
+          <h2>O que mais diminui a perda</h2>
+          <div class="ways">
+            <div>
+              <h3>Preencher a vaga</h3>
+              <p>
+                <span id="fill-say"></span> Para isso é preciso ter quem chamar. Em
+                <a href="https://www.jmir.org/2020/6/e16451">uma rede de clínicas dos EUA</a>, 8 de
+                cada 100 avisos de vaga mais cedo foram aceitos. Nos
+                <a href="https://www.jmir.org/2026/1/e90091">sistemas com melhor resultado</a>, 39
+                de cada 100 vagas oferecidas foram preenchidas.
+              </p>
+            </div>
+            <div>
+              <h3>Cobrar um sinal</h3>
+              <p>
+                Não achei estudo que meça quanto as faltas caem com sinal, só promessas de quem
+                vende sistema de agenda. Pode funcionar, e pode espantar quem marcaria: teste com
+                parte dos clientes antes de valer para todos.
+              </p>
+            </div>
+            <div>
+              <h3>Facilitar o aviso</h3>
+              <p>
+                Em
+                <a href="https://doi.org/10.1186/1471-2296-6-47">um estudo com pacientes ingleses</a
+                >, 44 de 89 que faltaram disseram que esqueceram, e 24 de 81, que tentaram muito
+                desmarcar. Quem desmarca com um toque devolve o horário a tempo.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band deep">
+        <div class="page">
+          <h2>O que esta conta não sabe</h2>
+          <ul class="limits">
+            <li>
+              Se quem faltou volta outro dia, parte do dinheiro só atrasa. A conta trata como perda,
+              e por isso pode exagerar.
+            </li>
+            <li>
+              Se quem faltou some de vez, a perda é maior que um atendimento. Isso também não entra.
+            </li>
+            <li>
+              Se a equipe aproveita o buraco para outra coisa, ou se sobra horário na semana, a
+              cadeira vazia custa menos.
+            </li>
+            <li>
+              A queda de 25% vem de clínicas e hospitais. No seu negócio pode ser outra: o que vale
+              é a sua contagem.
+            </li>
+            <li>
+              O lembrete foi contado a 4 centavos, o preço de uma mensagem de aviso no WhatsApp para
+              o Brasil em dezembro de 2026, arredondado para cima.
+            </li>
+          </ul>
+          <p style="margin-top: 26px">
+            <button type="button" id="copy">Copiar o resumo</button>
+            <span id="copied" role="status" class="quiet" style="margin-left: 10px"></span>
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      /* página */
+    </script>
+    <script type="module">
+      const h = self.claude?.hot,
+        $ = (i) => document.getElementById(i),
+        v = (e) => (/checkbox|radio/.test(e.type) ? e.checked : e.value),
+        was = {},
+        t = {},
+        L = new Promise((r) => addEventListener("DOMContentLoaded", r)).then(() =>
+          document.querySelectorAll("input,textarea,select").forEach((e) => {
+            if (
+              /^[cr]|-o/.test(e.type) ||
+              !/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(
+                [
+                  "",
+                  e.type,
+                  e.id,
+                  e.name,
+                  e.autocomplete,
+                  e.ariaLabel,
+                  e.placeholder,
+                  e.labels?.[0]?.textContent,
+                  "",
+                ]
+                  .join()
+                  .replace(/[A-Z]+/g, (c) => " " + c),
+              )
+            )
+              was[e.id] = v(e);
+          }),
+        );
+      let n = 0;
+      for (const x of ["keydown", "pointerdown"])
+        addEventListener(x, (e) => e.isTrusted && (n = 0), true);
+      addEventListener(
+        "input",
+        (e) => {
+          t[e.target.id] = 1;
+          h?.snapshot(() => ({
+            _: Object.keys(t)
+              .filter((i) => i in was && $(i))
+              .map((i) => [i, was[i], v($(i))]),
+            n: n + 1,
+          }));
+        },
+        true,
+      );
+      h?.ready(async (d) => {
+        await L;
+        if ((n = d.n | 0) < 9)
+          d._?.forEach(([i, a, b]) => {
+            const e = $(i),
+              c = e && v(e);
+            if (e && was[i] === a && c !== b)
+              if (b === !!b) e.click();
+              else if (((e.value = b), e.value !== b)) e.value = c;
+              else
+                for (const x of ["input", "change"])
+                  e.dispatchEvent(new Event(x, { bubbles: true }));
+          });
+      });
+    </script>
+  </body>
+</html>

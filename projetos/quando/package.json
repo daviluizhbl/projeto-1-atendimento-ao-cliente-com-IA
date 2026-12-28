@@ -11,6 +11,6 @@
   "scripts": {
     "test": "node --test \"test/*.test.ts\"",
     "bench": "tsx bench/compare.ts",
-    "page": "node pagina/build.ts"
+    "page": "node ../montar.ts"
   }
 }
