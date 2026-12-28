@@ -1,4 +1,4 @@
-import { pick, randomFrom, shuffled } from "./random.ts";
+import { pick, randomFrom, shuffled } from "../../comum/sorteio.ts";
 
 // Os azulejos. Cada um é um quadrado de lado 1 com uma forma clara sobre o fundo; girar e repetir
 // faz o desenho, como nos ladrilhos que Sébastien Truchet estudou em 1704.

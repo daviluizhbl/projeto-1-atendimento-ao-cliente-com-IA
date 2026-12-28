@@ -1,5 +1,5 @@
 import { holds, isAbout, type Clue, type Person, type Place, type Puzzle } from "./puzzle.ts";
-import { between, pick, shuffled, type Random } from "./random.ts";
+import { between, pick, shuffled, type Random } from "../../comum/sorteio.ts";
 import { hasOneSolution, samePlaces, SearchTooLong, solutions } from "./search.ts";
 
 /** O tamanho de um quebra-cabeça. */

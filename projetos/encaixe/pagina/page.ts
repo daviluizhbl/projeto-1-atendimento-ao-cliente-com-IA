@@ -30,7 +30,7 @@ import {
   type Play,
 } from "../src/play.ts";
 import { broken, type Place } from "../src/puzzle.ts";
-import { randomFrom } from "../src/random.ts";
+import { randomFrom } from "../../comum/sorteio.ts";
 import { hintsUsed, shared, spent, streakOf, withDone } from "../src/record.ts";
 import { tilingsFor, type Tiling } from "../src/tiles.ts";
 import { capital, complaint, lasting, message, of, orderAt, placeName, the } from "../src/words.ts";

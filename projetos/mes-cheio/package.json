@@ -1,0 +1,14 @@
+{
+  "name": "mes-cheio",
+  "version": "0.1.0",
+  "description": "Um mês de clientes e equipe simulados contra o código de verdade do AgendaIA, com conferência independente.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "start": "tsx --tsconfig ../../tsconfig.json src/run.ts"
+  }
+}

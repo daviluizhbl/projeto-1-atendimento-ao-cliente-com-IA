@@ -4,7 +4,7 @@ import { CHOSEN } from "../src/chosen.ts";
 import { dateOf, draw, gameOf, levelOf, numberOf, tryDay, WEEK, type Game } from "../src/daily.ts";
 import { applied, hintFor } from "../src/hint.ts";
 import { type Places } from "../src/puzzle.ts";
-import { between, randomFrom } from "../src/random.ts";
+import { between, randomFrom } from "../../comum/sorteio.ts";
 import { rate } from "../src/reason.ts";
 import { hasOneSolution, samePlace, samePlaces } from "../src/search.ts";
 import { message } from "../src/words.ts";

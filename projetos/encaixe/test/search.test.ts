@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { CASTS } from "../src/casts.ts";
 import { generate } from "../src/generate.ts";
 import { broken, fits, isSolved, type Place, type Places, type Puzzle } from "../src/puzzle.ts";
-import { between, pick, randomFrom, type Random } from "../src/random.ts";
+import { between, pick, randomFrom, type Random } from "../../comum/sorteio.ts";
 import { hasOneSolution, samePlaces, solutions } from "../src/search.ts";
 
 /** Todas as soluções, sem esperteza: tenta cada pedido em cada lugar, até alguém ser contrariado. */

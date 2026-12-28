@@ -16,7 +16,7 @@ import {
   type Play,
 } from "../src/play.ts";
 import { fits, type Place, type Puzzle } from "../src/puzzle.ts";
-import { between, pick, randomFrom } from "../src/random.ts";
+import { between, pick, randomFrom } from "../../comum/sorteio.ts";
 import { samePlace, samePlaces } from "../src/search.ts";
 
 const at = (column: number, slot: number): Place => ({ column, slot });

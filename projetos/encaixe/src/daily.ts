@@ -1,7 +1,7 @@
 import { CASTS, type Theme } from "./casts.ts";
 import { generate, type Shape } from "./generate.ts";
 import type { Place, Puzzle } from "./puzzle.ts";
-import { randomFrom, type Random } from "./random.ts";
+import { randomFrom, type Random } from "../../comum/sorteio.ts";
 import { rate, type Rating } from "./reason.ts";
 
 export interface Game {
