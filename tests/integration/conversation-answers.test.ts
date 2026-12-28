@@ -73,6 +73,16 @@ describe("o sim é a outra pergunta", () => {
     ]);
   });
 
+  it("não ao lembrete, e não, obrigado às opções: encerra, sem perguntar outra vez", async () => {
+    const { chat, remind, statuses } = await beforeReminder();
+    await remind();
+    expect(await chat.say("não")).toContain("O que você prefere?");
+    expect(await chat.say("agora não, valeu")).toBe("Tudo bem. Quando quiser, é só escrever.");
+    expect(await statuses()).toEqual(["pending_confirmation"]);
+    // Mudou de ideia: o lembrete ainda vale.
+    expect(await chat.say("sim")).toBe(ASKED_AGAIN);
+  });
+
   it("citar o próprio resumo responde a ele", async () => {
     const { chat, statuses } = await beforeReminder();
     await chat.say("agendar", "dia 10/03 às 11h");

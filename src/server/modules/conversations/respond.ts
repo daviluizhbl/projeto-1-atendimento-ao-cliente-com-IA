@@ -140,7 +140,7 @@ async function converse(turn: Turn, interpret: Interpret | null, save: Save): Pr
   if (category) return handOff(turn, { reason: "sensitive", category, priority: "alta" });
   if (spoken.length === 0) return returnCourtesy(turn);
   return (
-    (await recallNotice(turn)) ??
+    (await recallNotice(turn, said)) ??
     (await answerQuestion(turn, save)) ??
     (await answerUnasked(turn, said)) ??
     (await followMessage(turn, said, interpret))
@@ -205,11 +205,13 @@ const isAnswering = ({ spoken, justSaid }: Turn, pending: Pending): boolean => {
  * Um "sim" ou "não" que não responde à última pergunta da conversa pode ser a um aviso que
  * ficou para trás: outra pergunta veio depois dele, ou a equipe mexeu na conversa.
  */
-async function recallNotice(turn: Turn): Promise<Outcome | null> {
-  const { state, spoken, desk } = turn;
+async function recallNotice(turn: Turn, said: string): Promise<Outcome | null> {
+  const { state, spoken, desk, options } = turn;
   const { pending } = state;
   const isAsked = spoken.some(({ answering }) => answering?.id === pending?.messageId);
   if (pending && (isNotice(pending) || isAsked)) return null;
+  // Dispensou as opções que acabou de receber. Pode ser que o aviso já tenha levado um "não".
+  if (options && isNoThanks(said)) return null;
   if (!answerTo(turn, "attendance") && !answerTo(turn, "offer")) return null;
   const notice = await findOpenNotice(desk);
   const open = notice && answerTo(turn, notice.kind) && (await reopen(turn, notice));
