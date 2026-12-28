@@ -135,6 +135,15 @@ export function isOneEditAway(typed: string, target: string): boolean {
   return left.length === 2 && right.length === 2 && left[0] === right[1] && left[1] === right[0];
 }
 
+const LONG_NUMBERS = [...NUMBERS.keys()].filter((name) => name.length >= 5);
+
+/** "Dia quinte" é quinze, e não quinta: depois de "dia" vem um número. */
+function numberAfterDay(pieces: readonly Piece[], index: number): string | undefined {
+  const typed = pieces[index]?.text ?? "";
+  if (pieces[index - 1]?.text !== "dia" || typed.length < 5 || WEEKDAYS.includes(typed)) return;
+  return NUMBERS.get(closest(typed, LONG_NUMBERS) ?? "")?.toString();
+}
+
 function corrected(typed: string): string | null {
   if (typed.length < 5 || REAL_WORDS.has(typed) || CORRECTABLE.includes(typed)) return null;
   return closest(typed, CORRECTABLE);
@@ -171,7 +180,9 @@ function weekdayFromShort(pieces: readonly Piece[], index: number): string | nul
   const isNearDay = (offset: number) =>
     SHORT_WEEKDAYS.includes(pieces[index + offset]?.text ?? "") &&
     [",", "/", "-", "a", "e", "ou", "ate"].includes(pieces[index + offset / 2]?.text ?? "");
-  const isInList = isNearDay(2) || isNearDay(-2);
+  const isShort = (offset: number) => SHORT_WEEKDAYS.includes(pieces[index + offset]?.text ?? "");
+  // "Seg, qua e sex", e também "seg qua sex".
+  const isInList = isNearDay(2) || isNearDay(-2) || isShort(1) || isShort(-1);
   const isRisky = weekday === 0 || weekday === 2;
   const isAlone = pieces.length <= MOST_ALONE && !pieces.some(isOtherWord(index));
   const fits = isRisky
@@ -261,6 +272,11 @@ const isVerbToBook = (pieces: readonly Piece[], index: number): boolean => {
 /** Sem o acento, "dá" é "de a", e "é" é "e". Com ele, só pode ser o verbo. */
 const VERBS = new Map(Object.entries({ dá: "daria", é: "eh" }));
 
+const PARTS_OF_DAY = new Set(["manha", "tarde", "noite"]);
+
+/** "Com o Domingos", "seu Domingos": no singular, é gente. */
+const BEFORE_NAME = new Set(["o", "do", "ao", "pelo", "seu", "sr", "senhor", "dr", "doutor"]);
+
 /** "Num vai dar" é "não vai dar"; "num sábado" é "em um sábado". */
 const AFTER_NOT = new Set(["vai", "da", "posso", "consigo", "quero", "vou", "rola", "tem", "deu"]);
 
@@ -269,6 +285,9 @@ function respelled(pieces: readonly Piece[], index: number): string {
   const next = pieces[index + 1]?.text;
   const verb = VERBS.get(raw);
   if (verb) return verb;
+  if (text === "domingos" && BEFORE_NAME.has(pieces[index - 1]?.text ?? "")) return "nome";
+  // "Amanhã d manhã".
+  if (text === "d" && PARTS_OF_DAY.has(next ?? "")) return "de";
   if (text === "num") return AFTER_NOT.has(next ?? "") ? "nao" : "em um";
   // "Dia um" e "um de maio". Nos outros lugares, "um" é artigo.
   const isFirst = next === "de" && isMonthName(pieces[index + 2]?.text);
@@ -284,6 +303,7 @@ function respelled(pieces: readonly Piece[], index: number): string {
     monthAfterNumber(pieces, index) ??
     ALIASES.get(text) ??
     NUMBERS.get(text)?.toString() ??
+    numberAfterDay(pieces, index) ??
     corrected(text) ??
     corrected((pieces[index] as Piece).typed) ??
     text
@@ -312,7 +332,8 @@ const wasSpelled = (piece: Piece | undefined): boolean =>
 function tens(pieces: readonly Piece[], index: number): string | null {
   const [first, and, unit] = [pieces[index], pieces[index + 1], pieces[index + 2]];
   if (!wasSpelled(first) || and?.text !== "e" || !wasSpelled(unit)) return null;
-  const isDate = pieces[index + 3]?.text === "de" && isMonthName(pieces[index + 4]?.text);
+  const isInMonth = pieces[index + 3]?.text === "de" && isMonthName(pieces[index + 4]?.text);
+  const isDate = isInMonth || pieces[index - 1]?.text === "dia";
   const ten = tenNamed(first?.text ?? "", isDate);
   const one = unitNamed(unit?.text ?? "");
   return ten >= 20 && one !== null ? String(ten + one) : null;

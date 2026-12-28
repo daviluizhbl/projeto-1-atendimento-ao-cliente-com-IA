@@ -10,7 +10,7 @@ Atualizado em 28/12/2026. Quem continuar começa por aqui.
 
 ## 1. Quando (`projetos/quando`): pronto
 
-Biblioteca, 76 testes, comparação com outras (`bench/RESULTADO.md`), página de demonstração (`npm run page`) e README.
+Biblioteca, 96 testes, comparação com outras (`bench/RESULTADO.md`), página de demonstração (`npm run page`) e README.
 
 Não testado: mensagem de cliente de verdade; celular de verdade (a página foi conferida no Chromium em 390, 720 e 1200 px, nos dois temas).
 

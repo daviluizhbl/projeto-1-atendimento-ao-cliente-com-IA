@@ -28,7 +28,7 @@ Os quatro dias não lidos são respostas como "sim" e "pode marcar", em que o di
 
 ## Depois dos ajustes
 
-Olhando os erros dessa rodada, três regras mudaram ("em vez das 16h", "qta", "atenderão"). Hoje o Quando acerta 39 de 43 dias e 22 de 25 horas, sem nenhum errado. **Este número não vale como medida independente,** porque as mensagens já tinham sido vistas.
+Olhando os erros dessa rodada, três regras mudaram ("em vez das 16h", "qta", "atenderão"). Hoje, depois também das correções da revisão independente, o Quando acerta 39 de 43 dias e 22 de 25 horas, sem nenhum errado. **Este número não vale como medida independente,** porque as mensagens já tinham sido vistas.
 
 ## O que esta comparação não diz
 

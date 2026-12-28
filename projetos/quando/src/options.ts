@@ -1,4 +1,4 @@
-import { LAST_MINUTE, type Minute } from "./calendar.ts";
+import { LAST_MINUTE, weekdayOf, type Minute } from "./calendar.ts";
 import type { Canon } from "./canon.ts";
 import {
   daysBefore,
@@ -42,6 +42,8 @@ interface Block {
   last: "day" | "hours";
   /** O que vier depois começa outro bloco. */
   isClosed?: boolean;
+  /** "Preciso estar pronta sábado às 18h": sem a hora, o sábado não é recusado. */
+  needsHours?: boolean;
 }
 
 /** Nenhum pedido tem tantos. Sem o limite, os pares de uma mensagem gigante prenderiam o processo. */
@@ -61,7 +63,8 @@ function linkBetween(tokens: readonly Token[], canon: Canon, from: Atom, to: Ato
   const cues = between.flatMap((token) => (isAtom(token) ? [] : [token.cue]));
   if (cues.some((cue) => cue === "stop" || cue === "question")) return "stop";
   const isRefusal = from.role === "unwanted";
-  if (isRefusal && cues.some((cue) => cue === "busy" || cue === "leaving")) return "apart";
+  if (isRefusal && cues.some((cue) => ["busy", "leaving", "deadline"].includes(cue)))
+    return "apart";
   if (cues.some((cue) => ["or", "and", "not", "no"].includes(cue))) return "or";
   if (cues.length > 0 || !JOINING.test(canon.slice(from.to, to.from))) return "loose";
   return "close";
@@ -85,9 +88,12 @@ function leavingFace(atom: HoursAtom): Face | null {
   }
 }
 
-function saidOf(atom: HoursAtom, isLeaving: boolean): HoursSaid | null {
-  const leaving = isLeaving ? leavingFace(atom) : null;
+function saidOf(atom: HoursAtom, refuses: Atom["refuses"]): HoursSaid | null {
+  const leaving = refuses === "before" ? leavingFace(atom) : null;
   if (leaving) return { until: { face: leaving, isInclusive: false, isLate: true } };
+  if (refuses === "after" && (atom.kind === "clock" || atom.kind === "until")) {
+    return { from: { face: atom.face, isLoose: false } };
+  }
   switch (atom.kind) {
     case "clock":
       return { clock: atom.face, isApproximate: atom.isApproximate };
@@ -182,17 +188,18 @@ function blocksOf(placed: readonly Placed[], canon: Canon, today: Today): Block[
     if (atom.value.type === "day") {
       if (atom.value.atom.kind !== "day") continue;
       const { said } = atom.value.atom;
-      if (atom.isLeaving) {
+      if (atom.refuses === "before") {
         const value = daysBefore(said, today);
         if (value) open({ days: [{ value, words: [words] }], last: type, isClosed: true });
         continue;
       }
       const item = { value: said, words: [words], isExcept: atom.isExcept };
       if (atom.isFix && block && block.days.length > 0) block.days.pop();
-      if (!block) open({ days: [item], last: type });
-      else if (!addDay(block, item, link, canon)) open({ days: [item], last: type });
+      const needsHours = atom.refuses === "after";
+      if (!block) open({ days: [item], last: type, needsHours });
+      else if (!addDay(block, item, link, canon)) open({ days: [item], last: type, needsHours });
     } else {
-      const value = saidOf(atom.value.atom, atom.isLeaving);
+      const value = saidOf(atom.value.atom, atom.refuses);
       if (!value) continue;
       const item = { value, words: [words] };
       if (atom.isFix && block && block.hours.length > 0) block.hours.pop();
@@ -207,7 +214,7 @@ function blocksOf(placed: readonly Placed[], canon: Canon, today: Today): Block[
       else addHours(block, item, link);
     }
   }
-  return blocks;
+  return blocks.filter(({ hours, needsHours }) => !needsHours || hours.length > 0);
 }
 
 /** Falso se o dia começa outro bloco. */
@@ -264,6 +271,10 @@ function shareBackwards(days: Item<Said>[], { month, year, span, instead, which 
 function inherited(previous: Item<Said>, value: Said, canon: Canon): Said {
   const { weekdays, dayOfMonth, month, year, span } = previous.value;
   if (value.span || value.month !== undefined || value.which) return value;
+  // "Toda segunda, quarta e sexta".
+  if (previous.value.which === "every" && weekdays?.length === 1 && value.weekdays) {
+    return { ...value, which: "every" };
+  }
   if (value.dayOfMonth !== undefined && dayOfMonth !== undefined && month !== undefined) {
     return { ...value, month, ...(year !== undefined && { year }) };
   }
@@ -416,14 +427,19 @@ export function rangeOf(options: readonly Choice[]): Span | null {
   );
 }
 
+const isWeekend = (span: Span | undefined): boolean =>
+  span !== undefined && span.to === span.from + 1 && weekdayOf(span.from) === 6;
+
 /**
  * "Semana que vem, menos sexta" recusa a sexta da semana que vem, e não a desta. "Qualquer dia,
  * menos segunda", todas; já em "não posso segunda, qualquer outro dia dá", é só a próxima.
  */
 function refusedDay({ value, isExcept }: Item<Said>, wanted: Span | null, today: Today): Said {
+  const span = isExcept ? (wanted ?? { from: today.day, to: null }) : wanted;
+  // "Menos fim de semana".
+  if (isExcept && span && isWeekend(value.span)) return { weekdays: [0, 6], span };
   const isBare = Object.keys(value).length === 1 && value.weekdays?.length === 1;
   if (!isBare) return value;
-  const span = isExcept ? (wanted ?? { from: today.day, to: null }) : wanted;
   return span && (isExcept || span.to !== null) ? { ...value, span } : value;
 }
 

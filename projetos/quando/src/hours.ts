@@ -46,7 +46,7 @@ const MIDNIGHT = rule(`meia noite(?: e ${SPOKEN})?`);
 const WITH_MINUTES = rule(
   `${HOUR} (?::|h|h :) (?<minute>\\d{2})(?: min)?${NOT_A_DAY}(?: h)?${SUFFIX}`,
 );
-const ON_THE_HOUR = rule(`${HOUR} (?:h|horas)(?: em ponto)?${SUFFIX}(?: em ponto)?`);
+const ON_THE_HOUR = rule(`${HOUR} (?:(?:h|horas)(?: em ponto)?|em ponto)${SUFFIX}(?: em ponto)?`);
 const MARKED = rule(`${HOUR} (?:h|horas) e ${SPOKEN}${SUFFIX}`);
 const AND_MINUTES = rule(`${HOUR} e ${SPOKEN}${SUFFIX}`);
 const DOTTED = rule(`${HOUR} \\. (?<minute>\\d{2})${SUFFIX}`);
@@ -207,13 +207,17 @@ function readPair(canon: Canon, index: number, link: RegExp): Found<HoursAtom> |
   return null;
 }
 
+/** "Sexta 13 às 13h" não é uma faixa. */
+const isSameHour = (atom: HoursAtom): boolean =>
+  atom.kind === "between" && String(atom.from) === String(atom.to);
+
 function readRange(canon: Canon, index: number, asked: Asked): Found<HoursAtom> | null {
   const between = canon.read(BETWEEN, index);
   if (between) return readPair(canon, between.next, AND);
   const start = canon.read(RANGE_START, index);
   const first = start?.next ?? index;
   const pair = readPair(canon, first, RANGE_TO);
-  if (!pair) return null;
+  if (!pair || isSameHour(pair.value)) return null;
   // Perguntaram o dia, e responderam "15 às 10h": o 15 é o dia.
   if (asked === "day" && !start && canon.word(index + 1) === "as") return null;
   // "De 10 a 12" pode ser dia, preço ou quantidade. Com "das", "às" ou "h", é hora.

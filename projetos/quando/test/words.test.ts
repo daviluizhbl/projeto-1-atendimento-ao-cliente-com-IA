@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readWhen } from "../src/index.ts";
 import { isOneEditAway, wordsOf } from "../src/words.ts";
 
 /** O que `wordsOf` entende de uma frase, em uma linha. */
@@ -7,6 +8,9 @@ const canonical = (text: string): string =>
   wordsOf(text)
     .map((word) => word.text)
     .join(" ");
+
+/** Sem acento e em minúsculas. */
+const plain = (text: string): string => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
 const SAME: [said: string, understood: string][] = [
   ["Amanhã às 15h", "amanha as 15 h"],
@@ -27,6 +31,9 @@ const SAME: [said: string, understood: string][] = [
   ["dia um", "dia 1"],
   ["25 dez", "25 dezembro"],
   ["dia 25 dez horas", "dia 25 10 horas"],
+  ["dia quinte", "dia 15"],
+  ["dia tinta e um", "dia 31"],
+  ["tinta e um corte", "tinta e um corte"],
 ];
 
 void test("abreviação, acento, erro de digitação e número por extenso viram a mesma palavra", () => {
@@ -34,11 +41,40 @@ void test("abreviação, acento, erro de digitação e número por extenso viram
 });
 
 void test("palavra de verdade não é corrigida para uma data", () => {
-  // Cada uma está a uma letra de "quinta", "segunda", "sexta", "manhã", "tarde" ou "março".
-  for (const text of ["pinta", "quanta", "senta", "testa", "manha", "farde", "marca", "barco"]) {
-    const [word] = wordsOf(text);
-    assert.ok(!["quinta", "sexta", "tarde", "marco"].includes(word?.text ?? ""), text);
+  // Cada uma está a uma letra de "quinta", "segunda", "sexta", "amanhã", "tarde", "março"…
+  const words = [
+    ...["pinta", "quanta", "senta", "testa", "manha", "farde", "marca", "barco", "seguida"],
+    ...["segundo", "quarto", "quinto", "sabão", "apanha", "aranha", "caqui", "maneiro", "gosto"],
+    ...["Amanda", "domínio", "aproxima", "madrugava"],
+  ];
+  for (const text of words) assert.equal(canonical(text), plain(text), text);
+});
+
+/** Os nomes mais comuns do Censo e os que já viraram data em uma versão anterior. */
+const NAMES = [
+  ...["Maria", "José", "Ana", "João", "Antônio", "Francisco", "Carlos", "Paulo", "Pedro", "Lucas"],
+  ...["Luiz", "Marcos", "Gabriel", "Rafael", "Daniel", "Marcelo", "Bruno", "Eduardo", "Felipe"],
+  ...["Raimundo", "Rodrigo", "Manoel", "Mateus", "André", "Fernando", "Fábio", "Leonardo"],
+  ...["Francisca", "Antônia", "Adriana", "Juliana", "Márcia", "Fernanda", "Patrícia", "Aline"],
+  ...["Sandra", "Camila", "Amanda", "Bruna", "Jéssica", "Letícia", "Júlia", "Luciana", "Vanessa"],
+  ...["Mariana", "Gabriela", "Vera", "Vitória", "Larissa", "Cláudia", "Beatriz", "Rita", "Luana"],
+  ...["Júlio", "Márcio", "Mário", "Matheus", "Augusto", "Abílio", "Marcondes", "Dora"],
+  ...["Silva", "Santos", "Oliveira", "Souza", "Lima", "Pereira", "Costa", "Reis", "Maia", "Matos"],
+];
+
+void test("nome de gente ao lado da hora não vira data nem muda a leitura", () => {
+  const now = { date: "2027-03-03", time: "09:00" };
+  const read = (text: string) => {
+    const { wanted, unwanted, current, doubts } = readWhen(text, { now });
+    return { wanted, unwanted, current, doubts };
+  };
+  for (const name of NAMES.flatMap((one) => [one, one.toLowerCase(), plain(one)])) {
+    assert.deepEqual(read(`sexta às 15h com a ${name}`), read("sexta às 15h"), name);
+    assert.deepEqual(read(`sexta às 10 ${name}`), read("sexta às 10"), name);
+    assert.deepEqual(read(`${name}, tem sexta às 15h30?`), read("tem sexta às 15h30?"), name);
+    assert.deepEqual(read(`dia 10 ${name}`), read("dia 10"), name);
   }
+  assert.deepEqual(read("sexta às 15h com o Domingos"), read("sexta às 15h"));
 });
 
 void test("cada palavra guarda onde está na mensagem", () => {

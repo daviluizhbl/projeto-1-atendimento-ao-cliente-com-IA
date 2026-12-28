@@ -1,7 +1,7 @@
 import type { Minute } from "./calendar.ts";
-import { rule, type Canon, type Found } from "./canon.ts";
+import { longest, rule, type Canon, type Found } from "./canon.ts";
 import { readCue, type Cue } from "./cues.ts";
-import { readDay, type DayAtom, type Today } from "./days.ts";
+import { readDay, readFromThat, type DayAtom, type Said, type Today } from "./days.ts";
 import { readGreeting } from "./greetings.ts";
 import { DAY_MINUTES, readHours, readWait, type Asked, type HoursAtom } from "./hours.ts";
 import { oneDay } from "./span.ts";
@@ -29,8 +29,8 @@ export interface Atom {
   from: number;
   to: number;
   role: Role;
-  /** "Saio às 18h": o que não serve é o que vem antes. */
-  isLeaving: boolean;
+  /** De que lado não serve: "saio às 18h", antes; "preciso sair às 16h", depois. */
+  refuses: "before" | "after" | null;
   /** "Quinta, quer dizer, sexta": este toma o lugar do anterior. */
   isFix: boolean;
   /** "Menos segunda", "que não seja segunda": vale para todas as segundas. */
@@ -72,8 +72,18 @@ export interface TokenContext {
   asked: Asked;
 }
 
-/** "Daqui a 2h" diz o dia e a hora de uma vez. */
+const LATER_TODAY = rule(
+  "(?:ainda )?hoje (?:ainda )?(?:(?:um pouco|bem|so) )?mais tarde|mais tarde (?:ainda )?hoje",
+);
+
+/** "Daqui a 2h" e "hoje mais tarde" dizem o dia e a hora de uma vez. */
 function readSoon(canon: Canon, index: number, { today, now }: TokenContext) {
+  const later = canon.read(LATER_TODAY, index);
+  if (later) {
+    const day: DayAtom = { kind: "day", said: { span: oneDay(today.day) } };
+    const hours: HoursAtom = { kind: "from", face: [now], isLoose: false };
+    return { day, hours, next: later.next };
+  }
   const wait = readWait(canon, index);
   if (!wait) return null;
   const minute = now + wait.value;
@@ -96,13 +106,17 @@ export function tokenize(canon: Canon, context: TokenContext): Token[] {
       continue;
     }
     const previous = lastOfList(tokens);
-    const day =
-      readSplitTomorrow(canon, index, today) ??
+    const that = lastDay(tokens);
+    const day = longest([
+      readSplitTomorrow(canon, index, today),
       readDay(canon, index, {
         today,
         isAsked: asked === "day",
+        isTimeAsked: asked === "time",
         followsNumber: previous?.kind === "number" || canon.read(LISTED_DAYS, index) !== null,
-      });
+      }),
+      that && readFromThat(canon, index, that, today),
+    ]);
     // Em "dia 10 ou 11 de manhã", e em "10 à tarde" para quem perguntou o dia, o número é dia.
     const isDayNumber =
       /^\d+$/.test(canon.word(index)) &&
@@ -117,7 +131,7 @@ export function tokenize(canon: Canon, context: TokenContext): Token[] {
     const soon = readSoon(canon, index, context);
     const base = {
       ...{ at: tokens.length, from: index, role: "wanted" as const },
-      ...{ isLeaving: false, isFix: false, isExcept: false },
+      ...{ refuses: null, isFix: false, isExcept: false },
     };
     if (soon && soon.next >= longestNext) {
       const { next: to } = soon;
@@ -143,20 +157,42 @@ export function tokenize(canon: Canon, context: TokenContext): Token[] {
 /** Entre dois itens cabem ", ou não": mais que isso, já não é a mesma lista. */
 const MOST_LINKS = 4;
 
+/** O último dia que a mensagem disse: "casamento dia 20, corto um dia antes". */
+function lastDay(tokens: readonly Token[]) {
+  const from = Math.max(0, tokens.length - REACH);
+  const recent = tokens.slice(from);
+  const at = recent.findLastIndex(
+    (token) => isAtom(token) && token.value.type === "day" && token.value.atom.kind === "day",
+  );
+  const token = recent[at];
+  if (!isAtom(token) || token.value.type !== "day" || token.value.atom.kind !== "day") return null;
+  const said: Said = token.value.atom.said;
+  const around = recent.slice(Math.max(0, at - 4), at + 3);
+  const isExplained =
+    around.some((other) => isCue(other, "reason", "busy", "maybe_busy")) &&
+    !around.some((other) => isCue(other, "mine", "change"));
+  return { said, isExplained, hasHours: recent.slice(at + 1).some(isAtom) };
+}
+
 interface Listed {
   kind: "number" | "clock";
   /** Por "ou" ou "e". Uma vírgula também separa o dia da hora: "dia 10, 11 da manhã". */
   isJoined: boolean;
 }
 
-/** O que veio antes, se só há "ou", "e" ou vírgula depois dele. */
+/** O que veio antes, se só há "ou", "e" ou vírgula depois dele, ou se é ele que se muda. */
 function lastOfList(tokens: readonly Token[]): Listed | null {
-  const isLink = (at: number) => isCue(tokens[at], "or", "and", "comma", "not");
+  // "Marquei às 14, mas preciso mudar para 16".
+  const isMove =
+    isCue(tokens.at(-1), "to") && tokens.slice(-REACH).some((token) => isCue(token, "change"));
+  const isLink = (at: number) =>
+    isMove ? at >= 0 && !isAtom(tokens[at]) : isCue(tokens[at], "or", "and", "comma", "not");
+  const most = isMove ? REACH : MOST_LINKS;
   let index = tokens.length - 1;
-  while (tokens.length - index <= MOST_LINKS && isLink(index)) index -= 1;
+  while (tokens.length - index <= most && isLink(index)) index -= 1;
   const token = tokens[index];
   if (index === tokens.length - 1 || !isAtom(token)) return null;
-  const isJoined = isCue(tokens.at(-1), "or", "and");
+  const isJoined = isCue(tokens.at(-1), "or", "and", "to");
   const { type, atom } = token.value;
   if (type === "hours") return atom.kind === "clock" ? { kind: "clock", isJoined } : null;
   const isNumber = atom.kind === "day" && atom.said.dayOfMonth !== undefined;
@@ -273,21 +309,34 @@ export interface Hints {
 export function assignRoles(tokens: Token[], canon: Canon): Hints {
   const hints: Hints = { prefers: null, keeps: { day: false, hours: false }, isChanging: false };
   let role: Role = "wanted";
-  let [isLeaving, isBusy, isBooking, isFix, isExcept] = [false, false, false, false, false];
+  let refuses: Atom["refuses"] = null;
+  let [isBusy, isBooking, isFix, isExcept] = [false, false, false, false];
   const become = (next: Role) => {
     role = next;
-    isLeaving = false;
+    refuses = null;
     isBusy = false;
     isExcept = false;
+  };
+
+  /** O horário de que se sai, em "DAS 13 pras 15" e "DE QUINTA pra sexta". */
+  const moveFrom = (token: Token | undefined) => {
+    if (!isAtom(token) || token.role !== "wanted") return;
+    const isFrom = [token.from, token.from - 1].some((at) => /^d[aeo]s?$/.test(canon.word(at)));
+    if (!isFrom) return;
+    token.role = "current";
+    hints.isChanging = true;
   };
 
   tokens.forEach((token, index) => {
     if (isAtom(token)) {
       // "Mudar das 15 PARA AS 16", "trocar as 15h PELAS 16h".
-      const isNew = /^(?:para|pelas?|pelos?)$/.test(canon.word(token.from));
-      if (isNew && role === "current" && isAtom(tokens[index - 1])) become("wanted");
+      const [word, previous] = [canon.word(token.from), tokens[index - 1]];
+      const isNew = word === "para" || (/^pel[ao]s?$/.test(word) && isAtom(previous));
+      if (isNew && role === "current") become("wanted");
+      // "Das 13 pras 15", sem dizer "mudar".
+      if (word === "para" && role === "wanted") moveFrom(previous);
       if (token.value.atom.kind === "past") become("past");
-      Object.assign(token, { role, isLeaving, isFix, isExcept });
+      Object.assign(token, { role, refuses, isFix, isExcept });
       isFix = false;
       return;
     }
@@ -322,10 +371,11 @@ export function assignRoles(tokens: Token[], canon: Canon): Hints {
         // manhã.
         const isOther = next?.value.type === previous?.value.type && hasYesLater(after);
         const isRefusal = previous !== undefined && (next === undefined || isOther);
+        const said = canon.slice(token.from, token.to);
         if (isPolite(tokens, index, canon)) become("wanted");
-        else if (isRefusal && canon.word(token.from) !== "nem") turnBefore("unwanted");
+        else if (isRefusal && said !== "nem") turnBefore("unwanted");
         else become("unwanted");
-        isExcept = EXCEPT.test(canon.slice(token.from, token.to));
+        isExcept = EXCEPT.test(said);
         break;
       }
       case "no": {
@@ -357,6 +407,7 @@ export function assignRoles(tokens: Token[], canon: Canon): Hints {
         break;
       case "to":
         if (role === "current") become("wanted");
+        else if (role === "wanted" && isAtom(tokens[index + 1])) moveFrom(tokens[index - 1]);
         break;
       case "maybe_busy":
         // "Tem aula amanhã?" quer a aula.
@@ -377,7 +428,12 @@ export function assignRoles(tokens: Token[], canon: Canon): Hints {
         break;
       case "leaving":
         become("unwanted");
-        isLeaving = true;
+        refuses = "before";
+        isBusy = true;
+        break;
+      case "deadline":
+        become("unwanted");
+        refuses = "after";
         isBusy = true;
         break;
       case "reason":

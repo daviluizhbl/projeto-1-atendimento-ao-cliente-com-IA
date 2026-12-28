@@ -31,6 +31,8 @@ export type Cue =
   | "maybe_busy"
   /** "Saio às 18h", "chego às 19h": antes disso não dá. */
   | "leaving"
+  /** "Preciso sair às 16h": dali em diante não dá. */
+  | "deadline"
   /** "Casamento", "viagem": explica o pedido, e não é o que se quer. */
   | "reason"
   /** "Fui aí quinta": já foi. */
@@ -54,7 +56,7 @@ const CANNOT = [
 const WOULD_NOT = [
   ...["da", "daria", "deu", "vai dar", "vai rolar", "rola", "rolaria", "serve", "bate", "seria"],
   ...["pode ser", "podia ser", "poderia ser", "pode", "tem como", "teria como", "tem jeito"],
-  ...["precisa ser", "funciona para mim", "me serve", "me atende"],
+  ...["funciona para mim", "me serve", "me atende"],
   ...["atendem?", "abrem?", "abriram", "funcionam?", "trabalham?"],
 ];
 
@@ -73,8 +75,9 @@ const WEEKDAY = "(?:domingo|segunda|terca|quarta|quinta|sexta|sabado)";
 const PASSED = `(?:pass(?:ar|a|e|em)(?= (?:(?:para|meu|minha|nosso|nossa|das|(?:o |a )?(?:horario|consulta|sessao)|(?:o |a )?d[aeo]s? (?:dia|${WEEKDAY}|\\d|amanha|hoje))(?: |$)))(?! para (?:fazer|cortar|buscar|pegar|ver|deixar|pagar|conhecer|tirar|marcar)))`;
 
 /** O que ocupa o dia de quem escreve, e que também pode ser o que o negócio vende. */
-const COMMITMENT =
-  "(?:um |uma )?(?:aulas?|reuniao|plantao|compromisso|medico|dentista|faculdade|curso|prova|escola|treino|academia|fisioterapia|terapia)";
+const COMMITMENT_NAME =
+  "(?:aulas?|reuniao|plantao|compromisso|medico|dentista|faculdade|curso|prova|escola|treino|academia|fisioterapia|terapia|expediente|turno)";
+const COMMITMENT = `(?:um |uma )?${COMMITMENT_NAME}`;
 
 const CUES: [cue: Cue, pattern: RegExp][] = [
   ["or", rule("ou(?: entao| ate)?|/")],
@@ -125,6 +128,16 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
       "nem|sem ser|exceto|tirando|fora|a nao ser|evitar|impossivel|(?:eh? |fica )?(?:ruim|dificil|complicado|pessimo)",
     ),
   ],
+  // "Sábado nem pensar" recusa o que veio antes.
+  [
+    "not",
+    rule(
+      "nem (?:pensar|a pau|morto|morta|ferrando)|de jeito (?:nenhum|algum)|sem (?:chance|condicoes)|fora de cogitacao",
+    ),
+  ],
+  // Quem não quer esperar até segunda quer antes dela. E "não precisa ser hoje" não recusa hoje.
+  ["reason", rule("nao (?:quero|posso|aguento|consigo|vou|da para) esperar(?: tanto| muito)?")],
+  ["reason", rule("nao precisa(?:va)? ser")],
   ["no", rule("nao")],
   [
     "yes",
@@ -176,7 +189,7 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
     ),
   ],
   // "Nos vemos sexta" fala do que já está marcado.
-  ["mine", rule("(?:nos vemos|te vejo|a gente se ve)(?: ai| la)?")],
+  ["mine", rule("(?:nos vemos|te vejo|a gente se ve)(?: ai| la)?|confirmad[oa] para(?: [oa])?")],
   ["instead", rule("(?:em vez|ao inves|inves|no lugar) d[eoa]s?")],
   [
     "to",
@@ -197,7 +210,20 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
       "(?:meu|minha) (?:horario d[eo] (?:trabalho|servico|aula|escola|estudo|expediente)|expediente|turno|escala|jornada)",
     ),
   ],
-  ["busy", rule(`(?:tenho|terei|vou ter|dou|dando|(?:estou|to) com) ${COMMITMENT}`)],
+  ["busy", rule(`(?:tenho|terei|vou ter|faco|dou|dando|(?:estou|to) com) ${COMMITMENT}`)],
+  ["busy", rule("(?:tenho que|tenho de|preciso|vou ter que|terei que|vou) (?:buscar|pegar)")],
+  [
+    "deadline",
+    rule(
+      "(?:tenho que|tenho de|preciso|vou ter que|terei que) (?:sair|ir embora|terminar|acabar|(?:estar|ficar) (?:pront[oa]s?|liberad[oa]s?|livres?)|estar (?:em|n[oa]|la))(?: (?:dai|daqui|de la|ai|la|casa))?",
+    ),
+  ],
+  [
+    "deadline",
+    rule(
+      "(?:entro|comeco a trabalhar|pego)(?: n[oa] (?:trabalho|servico|trampo|aula|escola|faculdade|plantao))?(?= (?:so )?(?:as|la pelas|umas) \\d)",
+    ),
+  ],
   ["maybe_busy", rule(`tem ${COMMITMENT}`)],
   [
     "leaving",
@@ -205,6 +231,12 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
       "(?:so )?(?:saio|largo|saindo|termino|acabo|libero)(?: d[aeo] (?:trabalho|servico|trampo|aula|escola|faculdade|curso|expediente|la))?(?: so)?(?! de (?:ferias|viagem))",
     ),
   ],
+  // "Minha aula acaba 11h30" e "o treino começa às 19h".
+  [
+    "leaving",
+    rule(`(?:minha |meu |a |o )?${COMMITMENT_NAME} (?:so )?(?:acaba|termina|encerra)(?: so)?`),
+  ],
+  ["deadline", rule(`(?:minha |meu |a |o )?${COMMITMENT_NAME} comeca`)],
   // "Chego aí às 15h" é o horário que a pessoa quer.
   [
     "leaving",
@@ -218,6 +250,13 @@ const CUES: [cue: Cue, pattern: RegExp][] = [
     "leaving",
     rule(
       "(?:so )?(?:estou|to|fico|estarei|vou estar) (?:livre|disponivel)(?= (?:so )?(?:as|la pelas|por volta das|depois das|a partir das) \\d)",
+    ),
+  ],
+  // "No dia do meu aniversário" é o dia que se quer.
+  [
+    "yes",
+    rule(
+      "n?o dia d[oae] (?:meu |minha |nosso |nossa )?(?:casamento|festa|formatura|viagem|aniversario|evento|ensaio|show|baile)",
     ),
   ],
   [

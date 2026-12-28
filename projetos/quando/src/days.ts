@@ -12,7 +12,7 @@ import {
   type Weekday,
 } from "./calendar.ts";
 import { longest, rule, type Canon, type Found, type Groups } from "./canon.ts";
-import { readHoliday } from "./holidays.ts";
+import { nationalHolidaysBetween, readHoliday } from "./holidays.ts";
 import { isOneDay, oneDay, overlap, type Days, type Span } from "./span.ts";
 import { MONTHS, SOME_MONTH } from "./words.ts";
 
@@ -162,7 +162,7 @@ const LOOSE_DAYS: Reader[] = [
     (groups, today) => said(fromNow(groups, today)),
   ),
   reading(
-    "(?:em )?qualquer (?:um )?(?:dia|data)|(?:o )?dia tanto faz|tanto faz (?:o )?dia|todos os dias|todo dia",
+    "(?:em )?qualquer (?:um )?(?:dia|data)|(?:o )?dia tanto faz|tanto faz (?:o )?dia|todos os dias|todo dia(?! \\d)",
     (_, { day }) => said({ span: { from: day, to: null } }),
   ),
   reading("(?:n?os )?proximo dias|(?:por|n)(?: )?(?:esse|este)s dias", inDays(0, 7)),
@@ -202,6 +202,10 @@ function weekend({ next, after }: Groups, { day }: Today): DayAtom {
   return said({ span: coming, instead: { span: following, doubt: "which_week" } });
 }
 
+/** "Mês que vem, mais para o fim": a parte dita depois. */
+const PART_AFTER =
+  "(?:, )?(?:(?:bem|mais|la) )?(?:n?o|para o) (?<part>comeco|meio|fim)(?! d(?:[aeo]|ess[ae]|est[ae]) )";
+
 const NEXT_WEEK =
   "(?:semana (?:que vem|seguinte|proxima)|(?:proxima|outra) semana(?: que vem| agora)?)";
 
@@ -220,6 +224,11 @@ const WEEKS: Reader[] = [
     ({ part, end, next, other }, today) =>
       partOfWeek({ part: part ?? end, next: next ?? other }, today),
   ),
+  reading(`(?<next>${NEXT_WEEK}) ${PART_AFTER}`, partOfWeek),
+  reading(`${NEXT_WEEK} (?:, )?(?:n?o |mais para o )?fim de semana`, (_, { day }) => {
+    const saturday = mondayOf(day) + 12;
+    return said({ span: { from: saturday, to: saturday + 1 } });
+  }),
   reading(
     "(?:(?:(?:n|d)?(?:ess|est)e|(?<next>proximo)|(?<after>outro)|um) )?fim de semana(?:(?<later> que vem| proximo)| agora| todo| inteiro)?",
     ({ next, later, after }, today) => weekend({ next: next ?? later, after }, today),
@@ -228,14 +237,18 @@ const WEEKS: Reader[] = [
     "(?:tod[ao]s? (?:os )?|a?os |qualquer )?(?:fins de semana|finais de semana)|(?:todo|qualquer) fim de semana",
     () => said({ weekdays: [0, 6], which: "every" }),
   ),
-  reading(
-    "(?:durante a|em) semana|dias? (?:de|da) semana|dias? ute(?:l|is)|dia util|dias uteis",
-    () => said({ weekdays: [1, 2, 3, 4, 5], which: "every" }),
-  ),
+  // "Dia 20 cai em que dia da semana?" pergunta, e não escolhe.
+  (canon, index, today) =>
+    /^(?:que|qual|quais)$/.test(canon.word(index - 1)) ? null : WORKDAYS(canon, index, today),
 ];
 
+const WORKDAYS = reading(
+  "(?:durante a|em) semana|dias? (?:de|da) semana|dias? ute(?:l|is)|dia util|dias uteis",
+  () => said({ weekdays: [1, 2, 3, 4, 5], which: "every" }),
+);
+
 /** "Semana do dia 10", "semana do Natal". */
-const WEEK_OF = rule("semana (?:d[eoa]|que tem)(?: o)?");
+const WEEK_OF = rule("(?<weekend>fim de )?semana (?:d[eoa]|que tem)(?: o)?");
 
 // ─── Meses ──────────────────────────────────────────────────────────────────
 
@@ -244,6 +257,9 @@ const PARTS_OF_MONTH: Record<string, [from: number, to: number]> = {
   meio: [11, 20],
   fim: [21, 31],
 };
+
+const partOfMonth = (groups: Groups, today: Today): DayAtom =>
+  withinMonth(groups, today, () => PARTS_OF_MONTH[groups["part"] ?? ""] ?? [1, 31]);
 
 const ORDINALS = ["1", "segund", "terceir", "quart", "quint"];
 
@@ -300,9 +316,8 @@ const MONTH_PARTS: Reader[] = [
   ),
   reading("ano que vem|proximo ano", (_, { year }) => said({ year: year + 1 })),
   reading("(?:ainda )?(?:n|d)?(?:ess|est)e ano(?: ainda)?", (_, { year }) => said({ year })),
-  reading(`(?<part>comeco|meio|fim) d(?:o|e|esse|este) ${OF_MONTH}`, (groups, today) =>
-    withinMonth(groups, today, () => PARTS_OF_MONTH[groups["part"] ?? ""] ?? [1, 31]),
-  ),
+  reading(`(?<part>comeco|meio|fim) d(?:o|e|esse|este) ${OF_MONTH}`, partOfMonth),
+  reading(`${OF_MONTH} ${PART_AFTER}`, partOfMonth),
   reading(`${NTH} quinzena(?: d(?:o|e|esse|este) ${OF_MONTH})?`, (groups, today) =>
     withinMonth(groups, today, () => (ordinalOf(groups["nth"]) === 1 ? [1, 15] : [16, 31])),
   ),
@@ -332,11 +347,11 @@ const weekdaysBetween = (from: Weekday, to: Weekday): Weekday[] => {
   return Array.from({ length: count + 1 }, (_, index) => ((from + index) % 7) as Weekday);
 };
 
-/** O que vem depois do dia quando se fala da hora. */
-const THEN_HOURS =
-  "(?= (?:as|a partir|depois|antes|entre|la pelas|cedo|(?:de|pela|a) (?:manha|tarde|noite)|\\d{1,2} (?:h|:))(?: |$))";
+/** Em "sexta 12h", "sexta 12 e meia", "sexta 12 da tarde" e "sexta 10 para as 6", é a hora. */
+const NOT_AN_HOUR =
+  "(?! (?:h|horas|:|min|/|-|\\.|e (?:meia|[0-5][05]|5)|da (?:manha|tarde|noite|madrugada)|para (?:as|\\d{1,2}(?! (?:pessoas?|vagas?|horarios?|dias?)(?: |$))|meio dia|meia noite))(?: |$))";
 const WITH_NUMBER = rule(
-  `(?:n[ao] )?(?<weekday>${WEEKDAY})(?: feira)? (?<day>\\d{1,2})${THEN_HOURS}`,
+  `(?:n[ao] )?(?<weekday>${WEEKDAY})(?: feira)? (?<day>\\d{1,2})${NOT_AN_HOUR}`,
 );
 
 /** "Segunda 15 às 14h": sem "dia", o 15 só é o do mês se ele cai em uma segunda. */
@@ -350,14 +365,13 @@ const readWeekdayAndNumber: Reader = (canon, index, today) => {
 };
 
 const WEEKDAY_NAMES: Reader[] = [
-  readWeekdayAndNumber,
   // Há quem escreva "qta" para quarta e quem escreva para quinta.
   reading("qta(?: feira)?", (_, { day }) => {
     const [wednesday, thursday] = [oneDay(nextWeekday(3, day)), oneDay(nextWeekday(4, day))];
     return said({ span: wednesday, instead: { span: thursday, doubt: "which_weekday" } });
   }),
   reading(
-    `(?:(?:(?<this>(?:ainda )?(?:n|d)?(?:ess|est)[ae](?: proxim[ao])?|agora(?: n[ao])?)|(?<next>proxim[ao])|(?<after>outr[ao])|(?<every>tod[ao]|cada|qualquer)) )?(?<weekday>${WEEKDAY})(?: feira)?${NOT_COUNTED}(?:(?<skips>(?: que vem)? sem ser (?:n?ess[ae]|(?:a |o )?proxim[ao]|agora)(?: agora)?(?:(?: ,)? (?:[ao]|n[ao]) (?:outr[ao]|seguinte))?)|(?<later> que vem| proxim[ao]| seguinte)|(?<now> agora))?`,
+    `(?:(?:(?<this>(?:ainda )?(?:n|d)?(?:ess|est)[ae](?: proxim[ao])?|agora(?: n[ao])?)|(?<next>proxim[ao])|(?<after>outr[ao])|(?<every>tod[ao]|cada|qualquer)) )?(?<weekday>${WEEKDAY})(?: feira)?${NOT_COUNTED}(?:(?<skips>(?: que vem)? (?:sem ser|que nao seja|menos) (?:n?ess[ae]|(?:a |o )?proxim[ao]|agora)(?: agora)?(?:(?: ,)? (?:[ao]|n[ao]) (?:outr[ao]|seguinte))?)|(?<later> que vem| proxim[ao]| seguinte)|(?<now> agora))?`,
     ({ weekday, this: isThis, now, next, later, after, skips, every }) => {
       const which =
         (every && "every") ??
@@ -366,6 +380,11 @@ const WEEKDAY_NAMES: Reader[] = [
         ((next ?? later) && "next");
       return said({ weekdays: [weekdayNamed(weekday)], ...(which && { which }) });
     },
+  ),
+  // "Quinta sim, quinta não" é toda quinta, uma vez a cada duas.
+  reading(
+    `(?<weekday>${WEEKDAY})(?: feira)? sim (?:, |e )?(?:a )?(?:outra |\\k<weekday> )?nao`,
+    ({ weekday }) => said({ weekdays: [weekdayNamed(weekday)], which: "every" }),
   ),
   reading(
     `(?:tod[ao]s? (?:[ao]s )?|[an]?[ao]s )?(?<weekday>${WEEKDAY}s)(?: feira)?`,
@@ -415,6 +434,9 @@ const DATES: Reader[] = [
     dateSaid,
   ),
   reading("(?<year>\\d{4}) - (?<month>\\d{2}) - (?<day>\\d{2})", dateSaid),
+  // "10-04": com o zero, é uma data. "Das 10-04", "9-12" e "10-14" são horas.
+  (canon, index, today) =>
+    /^(?:das|as|entre|\/|-)$/.test(canon.word(index - 1)) ? null : DASHED(canon, index, today),
   reading(
     `(?:dia )?(?<day>${DAY_NUMBER}) (?:de |do )?(?<name>${MONTH})(?: (?:de |do )?(?<year>20\\d{2}))?`,
     dateSaid,
@@ -429,6 +451,11 @@ const DATES: Reader[] = [
       ? null
       : NUMBERED(canon, index, today),
 ];
+
+const DASHED = reading(
+  "(?:dia )?(?<day>\\d{1,2}) - (?<month>0[1-9])(?! (?:h|horas|:|-|/|e|da)(?: |$))",
+  dateSaid,
+);
 
 const NUMBERED = reading(
   `dias? (?<day>${DAY_NUMBER})(?! (?:h|horas|: \\d{2})(?: |$))(?: agora| que vem| proximo)?`,
@@ -536,16 +563,19 @@ export interface DayContext {
   today: Today;
   /** Acabaram de perguntar o dia: um número sozinho é um. */
   isAsked: boolean;
+  /** Acabaram de perguntar a hora: em "quinta 11", o 11 é ela. */
+  isTimeAsked?: boolean;
   /** O trecho lido logo antes é um dia do mês, e só há "ou", "e" ou vírgula no meio. */
   followsNumber: boolean;
 }
 
 function readSimple(canon: Canon, index: number, context: DayContext): Found<DayAtom> | null {
-  const { today, isAsked, followsNumber } = context;
+  const { today, isAsked, isTimeAsked, followsNumber } = context;
   const holiday = readHoliday(canon, index, { today: today.day, year: today.year });
   return longest([
     holiday && { value: said({ span: holiday.value }), next: holiday.next },
     ...SIMPLE.map((read) => read(canon, index, today)),
+    isTimeAsked ? null : readWeekdayAndNumber(canon, index, today),
     isAsked || followsNumber ? BARE_NUMBER(canon, index, today) : null,
   ]);
 }
@@ -554,12 +584,36 @@ function readWeekOf(canon: Canon, index: number, context: DayContext): Found<Day
   const weekOf = canon.read(WEEK_OF, index);
   const day = weekOf && readSimple(canon, weekOf.next, { ...context, followsNumber: false });
   if (day?.value.kind !== "day" || day.value.said.weekdays) return null;
-  const { from } = firstOf(day.value.said, context.today);
-  return { value: said({ span: weekAround(from) }), next: day.next };
+  const { from, to } = firstOf(day.value.said, context.today);
+  const { next } = day;
+  if (!weekOf?.value["weekend"]) return { value: said({ span: weekAround(from) }), next };
+  // "Fim de semana do dia 20" é um só; "de abril", qualquer um do mês.
+  const isLong = to === null || to - from >= 7;
+  if (isLong) return { value: said({ span: { from, to }, weekdays: [0, 6] }), next };
+  const saturday = mondayOf(from) + 5;
+  return { value: said({ span: { from: saturday, to: saturday + 1 } }), next };
+}
+
+/** "Feriado de abril", "feriado da semana que vem". */
+const HOLIDAY_OF = rule("(?:proximo )?feriado d[eoa]s?");
+
+/** Sem um feriado nacional só, vale o período inteiro: o da cidade não está na lista. */
+function readHolidayOf(canon: Canon, index: number, context: DayContext): Found<DayAtom> | null {
+  const holiday = canon.read(HOLIDAY_OF, index);
+  const period = holiday && readSimple(canon, holiday.next, { ...context, followsNumber: false });
+  if (period?.value.kind !== "day") return null;
+  const { from, to } = firstOf(period.value.said, context.today);
+  const [day, another] = to === null ? [] : nationalHolidaysBetween(from, to);
+  if (day === undefined || another !== undefined) return period;
+  return { value: said({ span: oneDay(day) }), next: period.next };
 }
 
 const readPart = (canon: Canon, index: number, context: DayContext): Found<DayAtom> | null =>
-  longest([readSimple(canon, index, context), readWeekOf(canon, index, context)]);
+  longest([
+    readSimple(canon, index, context),
+    readWeekOf(canon, index, context),
+    readHolidayOf(canon, index, context),
+  ]);
 
 /** O que liga dois pedaços do mesmo dia: "quinta DA semana que vem", "sexta, dia 5". */
 const JOIN = rule("(?:(?:,|\\(|-) )?(?:que e |ou seja |la )?(?:d[aeo]|n[ao]|em)|,|\\(|-");
@@ -577,10 +631,109 @@ function readPhrase(canon: Canon, index: number, context: DayContext): Found<Day
       return merged && { value: said(merged), next: part.next };
     });
     const longer: Found<DayAtom> | null = longest(more);
-    if (!longer) return phrase;
+    if (!longer) return inPastWeek(canon, current, join) ?? phrase;
     phrase = longer;
   }
   return phrase;
+}
+
+/** "Terça da semana retrasada" já foi. */
+function inPastWeek(
+  canon: Canon,
+  phrase: Found<DayAtom>,
+  join: Found<Groups> | null,
+): Found<DayAtom> | null {
+  if (!join || !/^d[aeo]$/.test(canon.word(join.next - 1))) return null;
+  const past = PAST_WEEK(canon, join.next);
+  return past && past.next > phrase.next ? past : null;
+}
+
+const PAST_WEEK = (canon: Canon, index: number): Found<DayAtom> | null => {
+  const found = canon.read(LAST_WEEK, index);
+  return found && { value: { kind: "past" }, next: found.next };
+};
+const LAST_WEEK = rule("(?:semana|mes|ano) (?:passad|retrasad)[ao]");
+
+// ─── Ao lado de outro dia ───────────────────────────────────────────────────
+
+const BESIDE = `(?:n?[oa] )?(?:(?<eve>vespera)|(?:uns |umas )?${COUNT} dias? (?:(?<before>antes)|depois|apos)|dia (?:(?<previous>anterior)|seguinte))`;
+/** "Um dia antes do feriado", "véspera de feriado". */
+const BESIDE_THIS = rule(`${BESIDE} (?:d[eoa]s?|[ao]s?)`);
+/** "A segunda depois da Páscoa", "na semana antes do Natal". */
+const NEAREST_TO = rule(
+  `(?:n?[ao] )?(?:(?<weekday>${WEEKDAY})(?: feira)?|(?:uma )?semana) (?:(?<before>antes)|depois|apos) d[eoa]s?(?! (?:amanha|hoje)(?: |$))`,
+);
+/** "Um dia antes", "no dia seguinte": conta a partir do dia que já se disse. */
+const BESIDE_THAT = rule(`${BESIDE}(?! (?:d[eoa]s?|[ao]s?)(?: |$))`);
+
+function daysAway(groups: Groups, value: Said, today: Today): DayAtom {
+  const { from, to } = firstOf(value, today);
+  const count = groups["count"] === undefined ? 1 : countOf(groups);
+  const isBefore = groups["eve"] ?? groups["before"] ?? groups["previous"];
+  const day = isBefore ? from - count : (to ?? from) + count;
+  return day < today.day ? { kind: "past" } : said({ span: oneDay(day) });
+}
+
+function nearestTo({ weekday, before }: Groups, value: Said, today: Today): DayAtom {
+  const { from, to } = firstOf(value, today);
+  if (weekday === undefined)
+    return said({ span: weekAround(before ? from - 7 : (to ?? from) + 7) });
+  const day = nextWeekday(weekdayNamed(weekday), before ? from - 8 : (to ?? from));
+  return day < today.day ? { kind: "past" } : said({ span: oneDay(day) });
+}
+
+function readBesideThis(canon: Canon, index: number, context: DayContext): Found<DayAtom> | null {
+  return longest(
+    [[BESIDE_THIS, daysAway] as const, [NEAREST_TO, nearestTo] as const].map(([pattern, move]) => {
+      const beside = canon.read(pattern, index);
+      const target = beside && readPhrase(canon, beside.next, { ...context, isAsked: false });
+      if (target?.value.kind !== "day") return null;
+      return {
+        value: move(beside?.value ?? {}, target.value.said, context.today),
+        next: target.next,
+      };
+    }),
+  );
+}
+
+const BEFORE_THAT = rule(
+  "antes(?: disso| dess[ae] (?:dia|data))?(?! (?:d[aeo]s?|que|[ao]s?|\\d+|mesmo)(?: |$))",
+);
+const AFTER_THAT = rule("depois (?:disso|dess[ae] (?:dia|data))");
+const OTHER = rule(
+  "(?:so )?(?:n?[oa]|para [oa]) outr[oa](?= (?:,|\\.|!|\\?|\\)|\\n|as|ou|de|da|pode|poderia|serve|seria|a partir|depois|daria|sim|entao|mesmo)(?: |$)|$)",
+);
+
+/** O que se diz a partir de um dia que a mensagem já trouxe. */
+export function readFromThat(
+  canon: Canon,
+  index: number,
+  /** `isExplained`: o dia só explica o pedido, como em "viajo dia 10, tem antes?". */
+  that: { said: Said; isExplained: boolean; hasHours: boolean },
+  today: Today,
+): Found<DayAtom> | null {
+  const beside = canon.read(BESIDE_THAT, index);
+  if (beside) return { value: daysAway(beside.value, that.said, today), next: beside.next };
+  const { from, to } = firstOf(that.said, today);
+  const before = that.isExplained ? canon.read(BEFORE_THAT, index) : null;
+  if (before && from > today.day) {
+    return { value: said({ span: { from: today.day, to: from - 1 } }), next: before.next };
+  }
+  const after = canon.read(AFTER_THAT, index);
+  if (after)
+    return { value: said({ span: { from: (to ?? from) + 1, to: null } }), next: after.next };
+  // "Terça que vem não, a outra". Em "sábado, um às 14h e o outro às 15h", é o horário.
+  const other = that.hasHours ? null : canon.read(OTHER, index);
+  const { weekdays, which, span } = that.said;
+  if (other && weekdays?.length === 1 && which !== "every") {
+    return { value: said({ weekdays, which: "after" }), next: other.next };
+  }
+  // "Semana que vem ou na outra", "esse fim de semana não, no outro".
+  if (!other || weekdays || !span || span.to === null) return null;
+  const length = span.to - span.from;
+  if (weekdayOf(span.to) !== 0 || length > 6) return null;
+  const following = { from: span.to + (length === 1 ? 6 : 1), to: span.to + 7 };
+  return { value: said({ span: following }), next: other.next };
 }
 
 // ─── Limites ────────────────────────────────────────────────────────────────
@@ -663,6 +816,7 @@ export function readDay(canon: Canon, index: number, context: DayContext): Found
       : null,
     readLimit(canon, index, context),
     readRange(canon, index, context),
+    readBesideThis(canon, index, context),
   ]);
 }
 

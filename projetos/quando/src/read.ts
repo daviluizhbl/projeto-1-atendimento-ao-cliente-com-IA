@@ -50,7 +50,13 @@ export function readWhen(text: string, { now, asked, open = USUAL_HOURS }: ReadO
   // Quem diz "não vou poder amanhã às 10h" também está falando do horário que tem.
   const { options: known } = current.options.length > 0 ? current : unwanted;
   const [had] = known;
-  if (had && known.length === 1 && (current.options.length > 0 || keeps.day || keeps.hours)) {
+  // "Amanhã às 9 não consigo mais, dá pra passar pras 11?".
+  const isMoved = isChanging && had !== undefined && had.hours !== null;
+  if (
+    had &&
+    known.length === 1 &&
+    (current.options.length > 0 || keeps.day || keeps.hours || isMoved)
+  ) {
     for (const option of wanted.options) {
       if (keeps.hours) option.hours ??= had.hours;
       // Em "mudar das 15 para as 16h", o dia continua o mesmo.
@@ -59,6 +65,15 @@ export function readWhen(text: string, { now, asked, open = USUAL_HOURS }: ReadO
       keeps.day ||= had.day !== null;
     }
   }
+
+  // "Sexta meu filho tem prova, pode ser sexta à tarde?" não recusa a sexta inteira.
+  const isTakenBack = ({ day, hours }: Choice) =>
+    !hours &&
+    day?.from === day?.to &&
+    wanted.options.some(
+      (option) => option.hours && option.day?.from === day?.from && option.day?.to === day?.to,
+    );
+  const refused = unwanted.options.filter((option) => !isTakenBack(option));
 
   const quote = (from: number, to: number): Omit<Mention, "role"> => {
     const [start, end] = [canon.words[from]?.start ?? 0, canon.words[to - 1]?.end ?? 0];
@@ -88,7 +103,7 @@ export function readWhen(text: string, { now, asked, open = USUAL_HOURS }: ReadO
 
   return {
     wanted: wanted.options.map(optionFrom),
-    unwanted: unwanted.options.map(optionFrom),
+    unwanted: refused.map(optionFrom),
     current: current.options.map(optionFrom),
     doubts: [...wanted.doubts.map(doubtOf("wanted")), ...current.doubts.map(doubtOf("current"))],
     mentions: tokens

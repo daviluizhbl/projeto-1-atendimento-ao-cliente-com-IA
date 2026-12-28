@@ -1,4 +1,5 @@
 import {
+  civilOf,
   dayFrom,
   easterOf,
   isoOf,
@@ -48,6 +49,14 @@ export const nationalHolidays = (year: number): { date: IsoDate; name: string }[
     a.date.localeCompare(b.date),
   );
 
+export function nationalHolidaysBetween(from: Day, to: Day): Day[] {
+  const [first, last] = [civilOf(from).year, civilOf(to).year];
+  const years = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  return years
+    .flatMap((year) => NATIONAL.map(([, on]) => on(year)))
+    .filter((day) => day >= from && day <= to);
+}
+
 const NAMED: [pattern: RegExp, from: OfYear, to?: OfYear][] = [
   [rule("vesperas? d[eo] natal|ceia de natal"), fixed(24, 12)],
   [rule("(?:(?:o|no|do|ao|pelo|dia de) )?natal"), fixed(25, 12)],
@@ -60,6 +69,7 @@ const NAMED: [pattern: RegExp, from: OfYear, to?: OfYear][] = [
   [rule("terca(?: feira)? de carnaval"), afterEaster(-47)],
   [rule("(?:quarta(?: feira)? de )?cinzas"), afterEaster(-46)],
   [rule("semana santa"), afterEaster(-6), afterEaster(0)],
+  [rule("quinta(?: feira)? santa"), afterEaster(-3)],
   [rule("sexta(?: feira)? santa|sexta(?: feira)? da paixao|paixao de cristo"), afterEaster(-2)],
   [rule("sabado de aleluia"), afterEaster(-1)],
   [rule("(?:domingo de )?pascoa"), afterEaster(0)],
