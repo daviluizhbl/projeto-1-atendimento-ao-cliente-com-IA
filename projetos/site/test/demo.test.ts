@@ -147,6 +147,64 @@ void test("responde o que o negócio cadastrou, sem marcar nada", async () => {
   assert.equal(demo.visitorAppointments().length, 0);
 });
 
+void test("entende o jeito comum de pedir, e não só o nome do serviço", async () => {
+  const services: [string, string][] = [
+    ["Quero cortar o cabelo", "Corte masculino"],
+    ["queria um corte", "Corte masculino"],
+    ["corte", "Corte masculino"],
+    ["Quero marcar corte de cabelo pro meu filho", "Corte infantil"],
+    ["quero cortar o cabelo da criança", "Corte infantil"],
+    ["quero fazer a barba", "Barba completa"],
+    ["cabelo e barba", "Corte + barba"],
+    ["Preciso fazer o cabelo", "Corte masculino"],
+    ["dá pra cortar amanhã?", "Corte masculino"],
+    ["Quero fazer a barba e cortar o cabelo", "Corte + barba"],
+    ["quero platinar o cabelo", "Platinado"],
+    ["quero descolorir", "Platinado"],
+    ["queria fazer as sobrancelhas", "Sobrancelha"],
+  ];
+  for (const [text, service] of services) {
+    const demo = open();
+    await demo.say(text);
+    assert.equal(demo.understood().service, service, text);
+    assert.equal(demo.understood().goal, "book", text);
+  }
+
+  // Tudo em uma frase chega direto à pergunta.
+  const demo = open();
+  const { date, time } = await demo.freeTime("Corte masculino");
+  const [, month, day] = date.split("-");
+  await demo.say(`Quero cortar o cabelo dia ${day}/${month} às ${time}, tanto faz com quem`);
+  assert.deepEqual(
+    { service: demo.asked()?.service, date: demo.asked()?.date },
+    { service: "Corte masculino", date },
+  );
+});
+
+void test("o apelido do serviço não atropela outro assunto", async () => {
+  // Preço de "corte" serve para três serviços: vem a tabela, não um palpite.
+  assert.match(await reply(open(), "Quanto custa o corte?"), /Corte infantil: .+[^]*Platinado: /);
+  assert.match(await reply(open(), "Vocês vendem pomada para cabelo?"), /não entendi/);
+  assert.match(await reply(open(), "Por favor"), /não entendi/);
+  const curious = open();
+  await curious.say("Quero saber se vocês fazem luzes no cabelo");
+  assert.equal(curious.understood().service, null);
+  const upset = open();
+  await upset.say("Meu corte ficou horrível");
+  assert.equal(upset.waiting()?.reason, "sensitive");
+
+  // Remarcar não troca o serviço de quem já marcou.
+  const demo = open();
+  await book(demo);
+  await demo.say("sim");
+  await demo.say("Quero remarcar o corte");
+  assert.equal(demo.understood().goal, "reschedule");
+  const another = await demo.freeTime("Corte + barba", { from: "2027-03-12" });
+  const [, month, day] = another.date.split("-");
+  await demo.say(`dia ${day}/${month} às ${another.time}`);
+  assert.equal(demo.asked()?.service, "Corte + barba");
+});
+
 void test("horário tomado não é oferecido: vêm os mais próximos", async () => {
   const demo = open();
   const date = "2027-03-10";

@@ -16,8 +16,8 @@ A página roda o código do AgendaIA, lido direto de `src/`: o robô, a busca de
 | No produto | Na página |
 | --- | --- |
 | Postgres, com Prisma | `demo/memory-db.ts`: tabelas em memória, com as chaves únicas, a trava contra dois atendimentos na mesma hora e transações que voltam atrás |
-| Modelo de IA | `demo/reader.ts`: regras que devolvem o mesmo formato, conferido pelo mesmo schema |
-| WhatsApp | Um provedor que só guarda a mensagem |
+| Modelo de IA | `demo/reader.ts`: regras que devolvem o mesmo formato, conferido pelo mesmo schema. Conhecem os jeitos comuns de pedir cada serviço desta barbearia |
+| WhatsApp | O canal simulado do próprio produto, que só guarda a mensagem |
 | Worker | `Demo.work()`: atende a fila até não sobrar nada vencido |
 
 Consulta que o produto passe a fazer e o banco de mentira não conheça vira erro no teste, não resposta errada na página. Um arquivo do produto que mude de lugar também.
