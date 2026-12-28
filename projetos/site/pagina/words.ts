@@ -53,8 +53,15 @@ const [RESCHEDULE, CANCEL, BOOK, PRICE, PARKING] = [
   same("Tem estacionamento?"),
 ];
 
+/** Não é mensagem: começa outra conversa. */
+export const RESTART: Suggestion = { label: "Recomeçar", text: "" };
+
+/** Trinta respostas em uma hora: o robô parou, e nem MENU o traz de volta antes de ela passar. */
+const isOverLimit = (waiting: Waiting | null): boolean => waiting?.reason === "too_many_replies";
+
 /** O que oferecer para quem não quer digitar. */
 export function suggestionsFor({ asked, waiting, booked, lastReply }: Moment): Suggestion[] {
+  if (isOverLimit(waiting)) return [RESTART];
   if (waiting) return [same("MENU")];
   if (asked) return ["Sim", "Não"].map(same);
   const options = optionsIn(lastReply);
@@ -64,6 +71,9 @@ export function suggestionsFor({ asked, waiting, booked, lastReply }: Moment): S
 
 /** O que a folha da agenda está mostrando. */
 export function captionOf({ asked, waiting, booked }: Moment): string {
+  if (isOverLimit(waiting)) {
+    return "Depois de 30 respostas em uma hora, o robô para e chama a equipe: pode ser outro robô do outro lado. Para continuar o teste, toque em Recomeçar.";
+  }
   if (waiting) return "A conversa está com a equipe. O robô só volta se você escrever MENU.";
   if (asked) {
     const when = `${weekdayName(asked.date)}, ${formatMinute(asked.startMinute)}`;

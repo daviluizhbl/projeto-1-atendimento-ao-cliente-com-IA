@@ -205,6 +205,29 @@ void test("o apelido do serviço não atropela outro assunto", async () => {
   assert.equal(demo.asked()?.service, "Corte + barba");
 });
 
+void test("quem diz ao lembrete, com as palavras dele, que não vem pode mudar ou cancelar", async () => {
+  const reminded = async (text: string) => {
+    const demo = open();
+    await book(demo);
+    await demo.say("sim");
+    await demo.skipToReminder();
+    return { demo, answer: await reply(demo, text) };
+  };
+  for (const text of ["Não. Pode ser sexta?", "não, posso ir sexta?", "nao consigo, sexta tem?"]) {
+    const { demo, answer } = await reminded(text);
+    assert.match(answer, /^Horários livres em sexta-feira/, text);
+    assert.equal(demo.understood().goal, "reschedule", text);
+  }
+  for (const text of ["Não vou conseguir ir.", "tive um imprevisto", "nao consigo ir amanha"]) {
+    const { demo } = await reminded(text);
+    assert.equal(demo.asked()?.kind, "cancel", text);
+  }
+  // Sem o lembrete, a mesma data é um pedido novo.
+  const demo = open();
+  await demo.say("sexta tem?");
+  assert.equal(demo.understood().goal, "book");
+});
+
 void test("horário tomado não é oferecido: vêm os mais próximos", async () => {
   const demo = open();
   const date = "2027-03-10";
@@ -243,6 +266,20 @@ void test("no feriado ninguém atende, e a sugestão pula para o próximo dia ab
   assert.ok(demo.sheet("2026-12-25").every(({ shift, visits }) => !shift && visits.length === 0));
   const { date } = await demo.freeTime("Corte + barba");
   assert.notEqual(date, "2026-12-25");
+});
+
+void test("duas conversas abertas não se misturam, nem ao mesmo tempo", async () => {
+  const [first, second] = [open(), open()];
+  await first.say("Quero marcar um corte");
+  assert.equal(first.lines().length, 2);
+  assert.equal(second.lines().length, 0);
+
+  await Promise.all([first.say("Rafael"), second.say("oi"), first.say("amanhã"), second.say("1")]);
+  const texts = (demo: DemoType) => demo.lines().map(({ from, text }) => `${from}: ${text}`);
+  const alone = open();
+  for (const text of ["Quero marcar um corte", "Rafael", "amanhã"]) await alone.say(text);
+  assert.deepEqual(texts(first), texts(alone));
+  assert.equal(second.lines().length, 4);
 });
 
 void test("o que a página troca existe no produto, e nenhum SDK vai junto", async () => {

@@ -61,6 +61,82 @@ void test("a página abre com a pergunta do primeiro horário livre, em qualquer
   }
 });
 
+void test("a leitura mostra só o que estava na frase", async () => {
+  const { demo, free, said } = await opened();
+  const first = { said, service: "Corte + barba", professional: "tanto faz" };
+  assert.deepEqual(demo.lastRequest(), { ...first, date: free.date, time: free.time });
+
+  // O serviço continua na conversa, mas não estava nesta frase.
+  await demo.say("Na verdade prefiro às 16h30 então");
+  const second = demo.lastRequest();
+  assert.equal(second?.said, "Na verdade prefiro às 16h30 então");
+  assert.deepEqual([second?.service, second?.date, second?.time], [null, null, "16:30"]);
+
+  // Estas não pedem horário, ou uma palavra-chave resolve: a última leitura fica.
+  for (const text of ["sim", "Vou chegar atrasado", "Quero remarcar", "menu"]) {
+    await demo.say(text);
+    assert.deepEqual(demo.lastRequest(), second, text);
+  }
+});
+
+void test("com respostas demais em uma hora, a página manda recomeçar, e não escrever MENU", async () => {
+  const { demo } = await opened();
+  for (let turn = 0; turn < 40 && !demo.waiting(); turn += 1) await demo.say("menu");
+  assert.equal(demo.waiting()?.reason, "too_many_replies");
+  await demo.say("MENU");
+  assert.ok(demo.waiting(), "MENU ainda não adianta");
+  const moment = momentOf(demo);
+  assert.deepEqual(page.suggestionsFor(moment), [page.RESTART]);
+  assert.match(page.captionOf(moment), /Recomeçar/);
+  assert.doesNotMatch(page.captionOf(moment), /MENU/);
+});
+
+void test("a sugestão da IA some quando a pessoa escreve de novo, como no painel", async () => {
+  const { demo } = await opened();
+  await demo.say("Cortaram torto, ficou horrível");
+  assert.equal(typeof demo.waiting()?.draft, "string");
+  await demo.say("Alguém aí?");
+  assert.equal(demo.waiting()?.draft, null);
+});
+
+void test("depois de PARAR o lembrete não sai, e a página diz por quê", async () => {
+  const { demo } = await opened();
+  await demo.say("sim");
+  assert.equal(demo.isOptedOut(), false);
+  await demo.say("PARAR");
+  const lines = demo.lines().length;
+  await demo.skipToReminder();
+  assert.equal(demo.lines().length, lines);
+  assert.equal(demo.isOptedOut(), true);
+  await demo.say("RECEBER");
+  assert.equal(demo.isOptedOut(), false);
+});
+
+void test("o que o sistema ainda não tem só aparece nos limites", () => {
+  const [before = "", limits = ""] = html.replace(/\s+/g, " ").split('id="limites"');
+  assert.doesNotMatch(before, /lista de espera|oferta|horário de silêncio/i);
+  assert.match(limits, /lista de espera/);
+  assert.match(limits, /Nunca rodou com WhatsApp nem com modelo de IA de verdade/);
+});
+
+void test("a conversa da véspera acontece como a página conta", async () => {
+  const [, question = "", answer = ""] =
+    /<time>terça, 17h<\/time>\s*<p>“(.+?)”<\/p>[\s\S]+?<p>“(.+?)”/.exec(html) ?? [];
+  const { demo, free } = await opened();
+  await demo.say("sim");
+  await demo.skipToReminder();
+  assert.ok(lastReply(demo).includes(question) && question !== "", question);
+
+  await demo.say(answer);
+  assert.match(lastReply(demo), /^Horários livres em sexta-feira/, answer);
+  await demo.say("1");
+  await demo.say("sim");
+  assert.equal(demo.visitorAppointments()[0]?.date, "2027-03-12", "a sexta-feira");
+  // A hora que ele tinha volta a ser a primeira livre.
+  const search = { from: free.date, earliest: "15:00" };
+  assert.deepEqual(await demo.freeTime("Corte + barba", search), free);
+});
+
 void test("ok, valeu e joinha recebem a pergunta de novo, e nada é marcado", async () => {
   for (const text of ["ok", "valeu", "👍", "Ok!", "blz"]) {
     const { demo } = await opened();

@@ -28,6 +28,21 @@ const ASKING_WORDS = new Set([
   ...["fazer", "preciso", "gostaria", "posso", "vim", "meu", "minha", "um", "uma", "com", "e"],
 ]);
 
+const REMINDER = "Podemos contar com você?";
+const ASKS_FOR_ANOTHER = /marcar|agendar|reservar/;
+/** Que a pessoa não vem, dito de outro jeito que não "não". */
+const CANNOT_COME = /\bnao (?:vou|vai|consigo|consegui\w*|posso|poderei|da)\b|\bimprevisto\b/;
+
+/** Outro dia ou outra hora é remarcar. Só dizer que não vem é cancelar, e ainda falta o "sim". */
+function answerToReminder(
+  typed: string,
+  { date, time }: { date: string | null; time: string | null },
+  reminded: string | null,
+): "reschedule" | "cancel" | null {
+  if (time !== null || (date !== null && date !== reminded)) return "reschedule";
+  return CANNOT_COME.test(typed) ? "cancel" : null;
+}
+
 /** Se a frase é só o pedido. "Vocês vendem pomada para cabelo?" fala de cabelo e não é. */
 function isOnlyTheRequest(typed: string): boolean {
   const said = typed.split(" ").filter((word) => !ASKING_WORDS.has(word));
@@ -52,7 +67,7 @@ export const reader: AiProvider = {
   async interpret(request, signal) {
     const raw = await fakeProvider.interpret(request, signal);
     const answer = JSON.parse(raw.text ?? "") as Interpretation;
-    const { now, messages, services, current_goal: goal } = request.context;
+    const { now, history, messages, services, current_goal: goal } = request.context;
     const text = messages.join(" ");
     const reading = readWhen(text, { now });
     // Com dúvida, melhor perguntar que chutar.
@@ -61,8 +76,15 @@ export const reader: AiProvider = {
     const time = isSure ? exactTime(reading) : null;
 
     const typed = plain(text);
-    if (answer.intent === "other" && (date ?? time ?? isOnlyTheRequest(typed))) {
-      Object.assign(answer, { intent: goal ?? "book", category: "agendamento", confidence: 0.95 });
+    const lastHeard = history.findLast(({ from }) => from === "business")?.text ?? "";
+    const isReminded = !goal && lastHeard.includes(REMINDER) && !ASKS_FOR_ANOTHER.test(typed);
+    const isRequest = date ?? time ?? isOnlyTheRequest(typed);
+    const meant = isReminded
+      ? answerToReminder(typed, { date, time }, exactDate(readWhen(lastHeard, { now })))
+      : isRequest && (goal ?? "book");
+    // Um dia na resposta ao lembrete parece um pedido novo, e é a mudança do que já existe.
+    if (meant && (answer.intent === "other" || (isReminded && answer.intent === "book"))) {
+      Object.assign(answer, { intent: meant, category: "agendamento", confidence: 0.95 });
     }
     // Só para marcar: quem pergunta o preço do corte precisa ver os três.
     const isBooking = answer.intent === "book" || answer.intent === "ask_availability";

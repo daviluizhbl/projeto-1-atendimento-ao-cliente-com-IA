@@ -24,8 +24,11 @@ const SAYINGS = [
 const STARTS = ["quero corte e barba", "quero marcar", "corte masculino amanhã", "quero remarcar"];
 const NUMBERS = ["1", "2", "3", "4"];
 
+/** Dizer que vem também é uma mudança: por isso a situação conta. */
 const visitsOf = (demo: DemoType) =>
-  demo.visitorAppointments().map(({ id, startsAt }) => `${id} ${startsAt.toISOString()}`);
+  demo
+    .visitorAppointments()
+    .map(({ id, startsAt, status }) => `${id} ${startsAt.toISOString()} ${status}`);
 
 async function converse(seed: number, turns: number): Promise<{ changes: number }> {
   const random = randomFrom(seed);

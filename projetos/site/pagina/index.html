@@ -485,7 +485,17 @@
         transition: translate 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
         translate: 0 calc(var(--shift, 0) * -1px);
       }
-      .window.whole .day {
+      /* Os nomes ficam no alto da janela enquanto a folha passa por baixo deles. */
+      .column h3,
+      .hours::before {
+        z-index: 2;
+        background: var(--paper);
+        transition: translate 0.5s cubic-bezier(0.2, 0.7, 0.2, 1);
+        translate: 0 calc(var(--shift, 0) * 1px);
+      }
+      .window.whole .day,
+      .window.whole .column h3,
+      .window.whole .hours::before {
         translate: none;
       }
       .hours,
@@ -496,6 +506,12 @@
       .hours {
         margin-top: 28px;
       }
+      .hours::before {
+        content: "";
+        position: absolute;
+        inset: -28px 0 auto;
+        height: 28px;
+      }
       .hours span {
         position: absolute;
         top: calc((var(--from) - var(--first)) * var(--minute) - 2px);
@@ -505,6 +521,7 @@
         font-variant-numeric: tabular-nums;
       }
       .column h3 {
+        position: relative;
         overflow: hidden;
         height: 28px;
         padding-left: 7px;
@@ -553,8 +570,13 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+      /* Não cabe na folha, mas o leitor de tela lê. */
       .visit.short:not(.yours, .ghost) b {
-        display: none;
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
       }
       .visit.yours {
         z-index: 1;
@@ -1118,7 +1140,9 @@
         .window {
           height: auto;
         }
-        .day {
+        .day,
+        .column h3,
+        .hours::before {
           translate: none;
         }
         #whole {
@@ -1236,7 +1260,9 @@
             <a class="button" href="#conversa" data-try>Testar a conversa</a>
             <a href="#painel">Ver o painel da equipe</a>
           </div>
-          <p class="status">Em teste. Nenhum negócio usa no dia a dia ainda.</p>
+          <p class="status">
+            Ainda em teste, com o WhatsApp e a IA simulados. Nenhum negócio usa no dia a dia.
+          </p>
         </div>
 
         <div>
@@ -1379,8 +1405,8 @@
           </div>
           <p class="fine">
             Aqui você é o cliente. A barbearia é inventada, e nada do que você escreve sai deste
-            aparelho. Quem responde e marca é o código do AgendaIA; só a leitura das frases é mais
-            simples que a do modelo de IA usado no sistema.
+            aparelho. Quem responde e marca é o código do AgendaIA. No lugar do modelo de IA, regras
+            mais simples leem as frases.
           </p>
         </div>
       </div>
@@ -1604,8 +1630,8 @@
             <li>
               <h3>“Ok” não marca nada</h3>
               <p>
-                Só um “sim” à pergunta que está aberta muda a agenda. Quem responde “ok”, “valeu” ou
-                um joinha recebe a pergunta de novo.
+                Só um “sim” à pergunta que está aberta muda a agenda. Quem responde “ok” ou “valeu”
+                recebe a pergunta de novo.
               </p>
               <button type="button" id="try-ok">Responder só “ok”</button>
             </li>
@@ -1627,8 +1653,8 @@
               <h3>Sem IA, o atendimento segue por menu</h3>
               <p>
                 Se o modelo sair do ar, o cliente responde com números e marca do mesmo jeito. Se o
-                WhatsApp cair, o painel continua abrindo. O envio é tentado de novo por uma hora, e
-                o que não sair fica em “Envios que não chegaram”, para você decidir.
+                WhatsApp cair, a equipe continua marcando pelo painel. O envio é tentado de novo por
+                uma hora, e o que não sair fica em “Envios que não chegaram”, para você decidir.
               </p>
             </li>
           </ul>
@@ -1639,8 +1665,8 @@
         <div class="page">
           <h2>Na véspera, ele pergunta se a pessoa vem</h2>
           <p class="lead">
-            Quem responde “não” já pode remarcar ou cancelar ali mesmo. A hora que sobra é oferecida
-            a quem entrou na lista de espera, uma pessoa por vez.
+            Quem responde “não” já pode remarcar ou cancelar ali mesmo, e a hora que sobra volta
+            para a agenda no mesmo instante.
           </p>
         </div>
         <div class="strip">
@@ -1658,26 +1684,26 @@
           <ul class="page">
             <li class="high" style="--at: 3%">
               <time>terça, 17h</time>
-              <p>“Podemos contar com você amanhã, às 17h? Responda SIM ou NÃO.”</p>
+              <p>“Podemos contar com você? Responda SIM ou NÃO.”</p>
             </li>
             <li class="low dark" style="--at: 36%">
               <time>terça, 23h10</time>
-              <p>Outro cliente cancela a quinta-feira. De madrugada, ninguém recebe oferta.</p>
+              <p>“Não. Pode ser sexta?” O robô mostra na hora os horários de sexta e remarca.</p>
             </li>
             <li class="high" style="--at: 66%">
               <time>quarta, 8h</time>
-              <p>A vaga vai para o primeiro da lista, que tem 30 minutos para aceitar.</p>
+              <p>O horário antigo já aparece livre para quem pedir, na conversa e no link.</p>
             </li>
             <li class="low" style="--at: 82%">
               <time>quarta, 15h</time>
-              <p>Último lembrete, duas horas antes do atendimento.</p>
+              <p>Quem disse que vem recebe o último lembrete, duas horas antes.</p>
             </li>
           </ul>
         </div>
         <div class="page proof">
           <p>
-            Você escolhe quantos lembretes saem, com que antecedência e o horário de silêncio.
-            Lembrete por mensagem funciona: em
+            Você escolhe quantos lembretes saem e com que antecedência. Lembrete por mensagem
+            funciona: em
             <a
               href="https://pmc.ncbi.nlm.nih.gov/articles/PMC5093388/"
               target="_blank"
@@ -1699,8 +1725,12 @@
               <li>Conversar com o Google Agenda.</li>
               <li>Mandar promoção para a lista inteira de clientes.</li>
               <li>
-                Rodar no dia a dia de um negócio. Faltam a conta do WhatsApp na Meta, a chave do
-                modelo de IA e o primeiro cliente.
+                Pôr alguém na lista de espera. A parte que oferece a vaga está escrita; a tela para
+                entrar na lista, não.
+              </li>
+              <li>
+                Rodar no dia a dia de um negócio. Nunca rodou com WhatsApp nem com modelo de IA de
+                verdade. Faltam o servidor, a conta na Meta, o envio de e-mail e o primeiro cliente.
               </li>
             </ul>
           </div>
@@ -1711,8 +1741,8 @@
                 <summary>Serve para clínica, salão ou estúdio?</summary>
                 <p>
                   Serve para quem trabalha com hora marcada. Serviços, durações, preços, equipe,
-                  turnos, feriados e mensagens são os que você cadastrar. A barbearia daqui é só o
-                  exemplo.
+                  turnos, feriados e respostas prontas são os que você cadastrar. A barbearia daqui
+                  é só o exemplo.
                 </p>
               </details>
               <details>
@@ -1733,13 +1763,16 @@
               </details>
               <details>
                 <summary>O cliente precisa instalar alguma coisa?</summary>
-                <p>Não. Ele conversa pelo WhatsApp ou marca por um link, no navegador.</p>
+                <p>
+                  Só o WhatsApp, que quase sempre já está no celular. Quem prefere o link marca pelo
+                  navegador e confirma o número com um código que chega pelo WhatsApp.
+                </p>
               </details>
               <details>
                 <summary>E quem não quiser receber lembrete?</summary>
                 <p>
-                  Responde PARAR e deixa de receber lembretes e ofertas de vaga. Continua podendo
-                  marcar, e RECEBER liga tudo de novo.
+                  Responde PARAR e deixa de receber lembretes. Continua podendo marcar, e RECEBER
+                  liga os lembretes de novo.
                 </p>
               </details>
               <details>
@@ -1794,66 +1827,6 @@
 
     <script>
       /* página */
-    </script>
-    <script type="module">
-      const h = self.claude?.hot,
-        $ = (i) => document.getElementById(i),
-        v = (e) => (/checkbox|radio/.test(e.type) ? e.checked : e.value),
-        was = {},
-        t = {},
-        L = new Promise((r) => addEventListener("DOMContentLoaded", r)).then(() =>
-          document.querySelectorAll("input,textarea,select").forEach((e) => {
-            if (
-              /^[cr]|-o/.test(e.type) ||
-              !/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(
-                [
-                  "",
-                  e.type,
-                  e.id,
-                  e.name,
-                  e.autocomplete,
-                  e.ariaLabel,
-                  e.placeholder,
-                  e.labels?.[0]?.textContent,
-                  "",
-                ]
-                  .join()
-                  .replace(/[A-Z]+/g, (c) => " " + c),
-              )
-            )
-              was[e.id] = v(e);
-          }),
-        );
-      let n = 0;
-      for (const x of ["keydown", "pointerdown"])
-        addEventListener(x, (e) => e.isTrusted && (n = 0), true);
-      addEventListener(
-        "input",
-        (e) => {
-          t[e.target.id] = 1;
-          h?.snapshot(() => ({
-            _: Object.keys(t)
-              .filter((i) => i in was && $(i))
-              .map((i) => [i, was[i], v($(i))]),
-            n: n + 1,
-          }));
-        },
-        true,
-      );
-      h?.ready(async (d) => {
-        await L;
-        if ((n = d.n | 0) < 9)
-          d._?.forEach(([i, a, b]) => {
-            const e = $(i),
-              c = e && v(e);
-            if (e && was[i] === a && c !== b)
-              if (b === !!b) e.click();
-              else if (((e.value = b), e.value !== b)) e.value = c;
-              else
-                for (const x of ["input", "change"])
-                  e.dispatchEvent(new Event(x, { bubbles: true }));
-          });
-      });
     </script>
   </body>
 </html>

@@ -26,9 +26,9 @@ Nada do que se escreve sai do aparelho: a página não chama servidor nenhum, s�
 
 ## O que os testes garantem
 
-- **Nenhuma mudança na agenda sem o "sim".** Quarenta conversas sorteadas, com quarenta mensagens cada: a agenda só muda depois do "sim" à pergunta aberta, e só no que ela dizia.
+- **Nenhuma mudança na agenda sem o "sim".** Quarenta conversas sorteadas, com quarenta mensagens cada: marcar, mudar, cancelar ou confirmar presença só acontece depois do "sim" à pergunta aberta, e só no que ela dizia.
 - **A abertura funciona em qualquer dia.** Cento e vinte datas e horas seguidas terminam na pergunta certa, com feriado, fim de semana e madrugada no meio.
-- **O texto não promete mais do que a conversa faz.** Cada frase da seção "Reclamação, cobrança e saúde vão para uma pessoa" é enviada, e o teste confere quem respondeu. O mesmo vale para "ok" e joinha, para pedido de desconto e para o "não" ao lembrete.
+- **O texto não promete mais do que a conversa faz.** Cada frase da seção "Reclamação, cobrança e saúde vão para uma pessoa" é enviada, e o teste confere quem respondeu. O mesmo vale para "ok" e "valeu", para pedido de desconto e para a conversa da véspera. O que o sistema ainda não tem, como a tela da lista de espera, só pode aparecer nos limites.
 
 ## Antes de pôr no ar
 
@@ -40,6 +40,6 @@ A página está pronta, mas ainda não foi hospedada. Falta decidir:
 
 ## Limites
 
-- A leitura das frases é mais simples que a do modelo de IA, e a página avisa. Uma frase que o modelo entenderia pode voltar como "não entendi".
-- As fotos são telas do sistema com a barbearia de exemplo. Mudou a tela, a foto fica velha.
+- A leitura das frases é feita por regras, e a página avisa. Uma frase que um modelo de IA entenderia pode voltar como "não entendi". O próprio AgendaIA ainda não rodou com um modelo nem com o WhatsApp de verdade.
+- As fotos são telas do sistema com a barbearia de exemplo. A conversa da foto foi ajustada no banco: a do seed traz uma sugestão que o robô não daria, porque "reclamar" vai direto para a equipe. Mudou a tela, a foto fica velha.
 - Não testado: celular de verdade e leitor de tela de verdade. A página foi usada no Chromium, por toque, mouse e teclado, de 320 a 1440 px e nos dois temas. A auditoria automática de acessibilidade (axe) não achou problema.

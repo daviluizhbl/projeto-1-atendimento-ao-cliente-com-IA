@@ -111,6 +111,9 @@ const EXCLUSION_VIOLATION = "23P01";
 /** Os que ocupam horário, como na constraint appointments_no_double_booking. */
 const OCCUPYING = ["pending_confirmation", "confirmed", "completed"];
 
+/** Melhor falhar no teste que responder errado na página. */
+const unknown = (what: string): Error => new Error(`A demonstração não conhece ${what}.`);
+
 const isPlainObject = (value: unknown): value is Row =>
   typeof value === "object" && value !== null && Object.getPrototypeOf(value) === Object.prototype;
 
@@ -211,16 +214,18 @@ export class MemoryDb {
   private matches(table: TableName, row: Row, where: Where = {}): boolean {
     return Object.entries(where).every(([field, condition]) => {
       if (condition === undefined) return true;
-      if (field === "OR") {
-        return (condition as Where[]).some((option) => this.matches(table, row, option));
+      if (field === "OR" || field === "AND") {
+        const meets = (option: Where) => this.matches(table, row, option);
+        const options = [condition as Where | Where[]].flat();
+        return field === "OR" ? options.some(meets) : options.every(meets);
       }
       const relation = relationOf(table, field);
       if (relation) {
+        const inner = innerOf(relation, condition as Where);
         const others = this.related(table, row, field) ?? [];
-        const wanted = condition as Where;
-        const inner = relation.isMany ? (wanted.some as Where) : wanted;
         return others.some((other) => this.matches(relation.table, other, inner));
       }
+      if (field === "NOT") throw unknown('o filtro "NOT"');
       // `tenantId_id: { tenantId, id }`: o nome só junta os campos.
       if (field.includes("_")) return this.matches(table, row, condition as Where);
       return satisfies(row[field], condition);
@@ -248,8 +253,13 @@ export class MemoryDb {
       const [second = {}] = this.related(table, b, field) ?? [];
       return this.compare(relation.table, first, second, direction as Order);
     }
+    if (direction !== "asc" && direction !== "desc") {
+      throw unknown(`a ordem ${JSON.stringify(order)}`);
+    }
     const [x, y] = [comparable(a[field]), comparable(b[field])];
     if (x === y) return 0;
+    // Como no Postgres, nulo é o maior de todos.
+    if (x === null || y === null) return (x === null) === (direction === "asc") ? 1 : -1;
     const isBefore =
       typeof x === "string" && typeof y === "string"
         ? x.localeCompare(y, "pt-BR") < 0
@@ -264,7 +274,8 @@ export class MemoryDb {
       if (!value) continue;
       const relation = relationOf(table, field);
       if (!relation) {
-        picked[field] = row[field] ?? null;
+        if (value !== true || !(field in row)) throw unknown(`o campo "${field}" em ${table}`);
+        picked[field] = row[field];
         continue;
       }
       const query: Query = value === true ? {} : value;
@@ -341,7 +352,7 @@ export class MemoryDb {
     };
   }
 
-  /** As consultas que o produto escreve em SQL. Uma que não esteja aqui falha, em vez de mentir. */
+  /** As consultas que o produto escreve em SQL. */
   private query = async (parts: TemplateStringsArray): Promise<Row[]> => {
     const sql = parts.join("?");
     const [, table = ""] = /\bFROM (\w+)/.exec(sql) ?? [];
@@ -357,16 +368,24 @@ export class MemoryDb {
       case "waitlist_entries":
         return [];
       default:
-        throw new Error(`A demonstração não conhece esta consulta: ${sql}`);
+        throw unknown(`esta consulta: ${sql}`);
     }
+  };
+
+  /** Só travas, que aqui não têm o que segurar. */
+  private execute = async (parts: TemplateStringsArray): Promise<number> => {
+    const sql = parts.join("?");
+    if (!/\bFOR (?:UPDATE|KEY SHARE)\s*$|\block_agendas\(/.test(sql)) {
+      throw unknown(`esta gravação: ${sql}`);
+    }
+    return 0;
   };
 
   /** O que o código da conversa enxerga como `db`. */
   private readonly client = new Proxy(
     {
       $queryRaw: this.query,
-      // Só travas.
-      $executeRaw: async () => 0,
+      $executeRaw: this.execute,
     } as Record<string, unknown>,
     {
       get: (target, name) => {
@@ -387,10 +406,26 @@ interface BatchOf<T> {
 export const VISITOR_PHONE = "+5511900000099";
 const isVisitor = ({ phone }: Row): boolean => phone === VISITOR_PHONE;
 
+/** De uma relação com várias linhas, só se sabe perguntar se alguma serve. */
+function innerOf({ isMany }: Relation, wanted: Where): Where {
+  if (!isMany) return wanted;
+  const other = Object.keys(wanted).find((quantifier) => quantifier !== "some");
+  if (other || !wanted.some) throw unknown(`o filtro "${other ?? "vazio"}"`);
+  return wanted.some as Where;
+}
+
 const negative = (value: unknown): unknown => (typeof value === "number" ? -value : undefined);
 
 const withoutUndefined = (data: Row): Row =>
   Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
+
+type Comparison = (value: number, operand: number) => boolean;
+const COMPARISONS: Record<string, Comparison> = {
+  gt: (value, operand) => value > operand,
+  gte: (value, operand) => value >= operand,
+  lt: (value, operand) => value < operand,
+  lte: (value, operand) => value <= operand,
+};
 
 /** `{ gt: x }`, `{ in: [...] }`, `{ not: x }` ou o próprio valor. Nulo não passa em comparação. */
 function satisfies(stored: unknown, condition: unknown): boolean {
@@ -401,21 +436,12 @@ function satisfies(stored: unknown, condition: unknown): boolean {
     if (operator === "not") {
       return operand === null ? value !== null : value !== null && value !== comparable(operand);
     }
-    if (value === null) return false;
-    if (operator === "in") return (operand as unknown[]).map(comparable).includes(value);
-    if (operator === "notIn") return !(operand as unknown[]).map(comparable).includes(value);
-    const [left, right] = [value as number, comparable(operand) as number];
-    switch (operator) {
-      case "gt":
-        return left > right;
-      case "gte":
-        return left >= right;
-      case "lt":
-        return left < right;
-      case "lte":
-        return left <= right;
-      default:
-        throw new Error(`A demonstração não conhece o filtro "${operator}".`);
+    if (operator === "in" || operator === "notIn") {
+      const isListed = (operand as unknown[]).map(comparable).includes(value);
+      return value !== null && isListed === (operator === "in");
     }
+    const compare = COMPARISONS[operator];
+    if (!compare) throw unknown(`o filtro "${operator}"`);
+    return value !== null && compare(value as number, comparable(operand) as number);
   });
 }

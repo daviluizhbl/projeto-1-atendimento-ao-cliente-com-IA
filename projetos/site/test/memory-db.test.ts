@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TenantDb } from "@/server/platform/db";
 import { MemoryDb } from "./bundle.ts";
 import { MONDAY, stoppedAt } from "./clock.ts";
+
+const NULLS_LAST = { sort: "asc", nulls: "last" } as const;
 
 const at = (hour: number) => new Date(MONDAY.getTime() + hour * 3_600_000);
 
@@ -42,11 +45,12 @@ void test("filtra como o Prisma: nulo não passa em comparação, e undefined n�
     assert.deepEqual(await bodies({ sentAt: undefined }), ["a", "b", "c"]);
     assert.deepEqual(await bodies({ OR: [{ body: "a" }, { body: { in: ["c"] } }] }), ["a", "c"]);
     assert.equal(await tx.message.count({ where: { body: { notIn: ["a"] } } }), 2);
-    const last = await tx.message.findFirst({
-      orderBy: { sentAt: "desc" },
-      where: { NOT: undefined },
-    });
-    assert.equal(last?.body, "b");
+    assert.deepEqual(await bodies({ AND: [{ body: { not: "a" } }, { sentAt: null }] }), ["c"]);
+    // Como no Postgres, nulo é o maior: vem primeiro quando a ordem é decrescente.
+    const ordered = async (direction: "asc" | "desc") =>
+      (await tx.message.findMany({ orderBy: { sentAt: direction } })).map(({ body }) => body);
+    assert.deepEqual(await ordered("asc"), ["a", "b", "c"]);
+    assert.deepEqual(await ordered("desc"), ["c", "b", "a"]);
   });
 });
 
@@ -127,13 +131,35 @@ void test("a chave repetida é recusada, ou pulada quando se pede", async () => 
 });
 
 void test("consulta que o produto passe a fazer e a demonstração não conheça é erro", async () => {
-  const { db } = openDb();
-  await assert.rejects(
-    db.transaction((tx) => tx.$queryRaw`SELECT 1 FROM memberships`),
-    /não conhece esta consulta/,
-  );
-  await assert.rejects(
-    db.transaction((tx) => tx.professional.findMany({ where: { name: { contains: "A" } } })),
-    /não conhece o filtro "contains"/,
-  );
+  const { db, tenantId, ana } = openDb();
+  await db.transaction((tx) => tx.appointment.create({ data: visit(tenantId, ana, 1, 2) }));
+  const unknown: [RegExp, (tx: TenantDb) => Promise<unknown>][] = [
+    [/esta consulta/, (tx) => tx.$queryRaw`SELECT 1 FROM memberships`],
+    [/esta gravação/, (tx) => tx.$executeRaw`UPDATE customers SET name = NULL`],
+    [/"contains"/, (tx) => tx.professional.findMany({ where: { name: { contains: "A" } } })],
+    // Com o campo vazio também: antes, a resposta era só "não".
+    [/"contains"/, (tx) => tx.customer.findMany({ where: { name: { contains: "A" } } })],
+    [/"NOT"/, (tx) => tx.professional.findMany({ where: { NOT: { name: "Ana" } } })],
+    [/"none"/, (tx) => tx.service.findMany({ where: { professionals: { none: {} } } })],
+    [/"some"/, (tx) => tx.appointment.findMany({ where: { reminders: { some: {} } } })],
+    [/"reminders"/, (tx) => tx.appointment.findMany({ include: { reminders: true } })],
+    [/"nulls"/, (tx) => tx.message.findMany({ orderBy: { sentAt: NULLS_LAST } })],
+  ];
+  await db.transaction(async (tx) => {
+    await tx.customer.create({ data: { tenantId } });
+    const service = { tenantId, name: "Corte", durationMinutes: 30, priceCents: 1 };
+    await tx.service.create({ data: service });
+    const message = { tenantId, conversationId: "x", direction: "outbound" as const };
+    const sent = { ...message, status: "sent" as const, authorType: "system" as const };
+    await tx.message.createMany({ data: [sent, sent] });
+  });
+  for (const [reason, ask] of unknown) {
+    await assert.rejects(db.transaction(ask), (error: Error) => {
+      assert.match(error.message, /^A demonstração não conhece/);
+      assert.match(error.message, reason);
+      return true;
+    });
+  }
+  // As travas passam: aqui nada acontece ao mesmo tempo.
+  await db.transaction((tx) => tx.$executeRaw`SELECT 1 FROM customers FOR UPDATE`);
 });

@@ -26,8 +26,6 @@ const message = find<HTMLInputElement>("message");
 let demo = new Demo();
 /** O dia que a folha mostra. */
 let day = demo.today();
-/** O que a pessoa pediu com palavras, que a seção "A IA lê a frase" destrincha. */
-let said = "";
 const shown = new Set<string>();
 
 // ─── A conversa ───────────────────────────────────────────────────────────────
@@ -93,7 +91,6 @@ function momentOf(): Moment {
 const send = (text: string): Promise<void> =>
   inTurn(async () => {
     await demo.say(text);
-    if (/\s\S+\s/.test(text)) said = text;
     await revealLines();
     draw();
   });
@@ -183,8 +180,9 @@ function writeDown(block: HTMLElement | null): void {
 
 /** Os campos da última frase que pedia um horário. Ficam na página depois do "sim". */
 function drawReading(): void {
-  const { goal, service, professional, date, time } = demo.understood();
-  if (!goal || !said) return;
+  const request = demo.lastRequest();
+  if (!request) return;
+  const { said, service, professional, date, time } = request;
   find("said").textContent = said;
   const fields = {
     service,
@@ -193,7 +191,7 @@ function drawReading(): void {
     time,
   };
   for (const [name, value] of Object.entries(fields)) {
-    find(`field-${name}`).textContent = value ?? "Falta perguntar";
+    find(`field-${name}`).textContent = value ?? "A frase não diz";
   }
 }
 
@@ -231,12 +229,16 @@ const start = (): Promise<void> =>
     const today = demo.today();
     // Com mais de um dia pela frente, dá para ver o lembrete da véspera.
     const free = await demo.freeTime(SERVICE, { from: addDaysToDate(today, 2), earliest: "15:00" });
-    said = openingLine(free, today);
-    await demo.say(said);
+    await demo.say(openingLine(free, today));
     demo.lines().forEach(addLine);
     day = free.date;
     draw();
   });
+
+/** O botão some com a resposta: quem usa o teclado continua no campo ao lado. */
+function keepFocusFrom(button: HTMLElement): void {
+  if (document.activeElement === button && button.matches(":focus-visible")) message.focus();
+}
 
 find("compose").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -249,16 +251,21 @@ find("compose").addEventListener("submit", (event) => {
 find("chips").addEventListener("click", ({ target }) => {
   const button = (target as Element).closest<HTMLButtonElement>("button[data-text]");
   if (!button) return;
-  // Os botões mudam com a resposta: quem usa o teclado continua no campo ao lado.
-  if (document.activeElement === button && button.matches(":focus-visible")) message.focus();
-  void send(button.dataset.text ?? "");
+  keepFocusFrom(button);
+  const { text } = button.dataset;
+  void (text ? send(text) : start());
 });
 
 find("restart").addEventListener("click", () => void start());
-find("skip").addEventListener("click", () => {
+find("skip").addEventListener("click", ({ currentTarget }) => {
+  keepFocusFrom(currentTarget as HTMLElement);
   void inTurn(async () => {
+    const before = demo.lines().length;
     await demo.skipToReminder();
     await revealLines();
+    if (demo.isOptedOut() && demo.lines().length === before) {
+      addAside("O lembrete não saiu, porque você respondeu PARAR.");
+    }
     draw();
   });
 });
@@ -277,10 +284,10 @@ find("whole").addEventListener("click", ({ currentTarget }) => {
 
 const goToChat = (): void => find("conversa").scrollIntoView({ block: "start" });
 
-/** Quem está com a equipe volta ao robô com MENU, como um cliente faria. */
+/** Cada caso é um teste à parte: depois de um que parou na equipe, começa outra conversa. */
 async function tryOut(text: string): Promise<void> {
   goToChat();
-  if (demo.waiting()) await send("menu");
+  if (demo.waiting()) await start();
   await send(text);
 }
 find("cases").addEventListener("click", ({ target }) => {

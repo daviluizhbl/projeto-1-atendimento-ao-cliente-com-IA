@@ -24,7 +24,9 @@ Não testado: celular e leitor de tela de verdade. Não achado: taxa de faltas m
 
 ## 3. Site (`projetos/site`): pronto, sem hospedagem
 
-Página de apresentação com o código do AgendaIA rodando no navegador (`npm run page`), 36 testes e README.
+Página de apresentação com o código do AgendaIA rodando no navegador (`npm run page`), 46 testes e README.
+
+Passou por uma revisão independente, com 15 achados, todos corrigidos. O maior: a página falava da lista de espera como se já desse para usar, e ainda falta a tela dela.
 
 Falta o dono decidir: o contato (`CONTACT`, em `pagina/page.ts`), o endereço e o preço. Não testado: celular e leitor de tela de verdade.
 
