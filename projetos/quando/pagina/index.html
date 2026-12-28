@@ -1,0 +1,608 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Quando, leitor de datas</title>
+    <meta
+      name="claude:search"
+      content="Leitor de datas e horas em português do Brasil. A pessoa escreve uma mensagem como no WhatsApp e vê, em uma folhinha de parede vermelha e branca, os dias pedidos circulados a caneta, os recusados riscados e os horários livres que servem. Também mostra a pergunta a fazer quando há dúvida. Demonstração de biblioteca, parser de datas, date parser pt-BR."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Sofia+Sans:wght@400;500;700&family=Sofia+Sans+Extra+Condensed:wght@700;800&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --wall: light-dark(#c3121f, #3b0a10);
+        --on-wall: light-dark(#ffffff, #ffe9e6);
+        --paper: light-dark(#ffffff, #1b1615);
+        --ink: light-dark(#161313, #f6efec);
+        --soft: light-dark(#5e5552, #b7aaa5);
+        --line: light-dark(#e2dad6, #3a302d);
+        --red: light-dark(#c3121f, #ff7a76);
+        --pen: light-dark(#1b45c4, #8fb1ff);
+        --pen-soft: light-dark(#dfe7ff, #23315c);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--wall);
+        color: var(--ink);
+        font:
+          400 17px/1.5 "Sofia Sans",
+          "Segoe UI",
+          system-ui,
+          sans-serif;
+        overflow-x: clip;
+      }
+      h1,
+      h2,
+      h3,
+      .month strong,
+      td,
+      th,
+      .date {
+        font-family: "Sofia Sans Extra Condensed", "Arial Narrow", "Roboto Condensed", sans-serif;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      button,
+      input,
+      select,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      :focus-visible {
+        outline: 3px solid var(--pen);
+        outline-offset: 2px;
+      }
+      .wrap {
+        max-width: 1160px;
+        margin: auto;
+        padding: clamp(20px, 4vw, 44px) clamp(16px, 4vw, 40px);
+      }
+
+      header {
+        color: var(--on-wall);
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 4px 18px;
+        margin-bottom: 18px;
+      }
+      h1 {
+        font-size: clamp(44px, 8vw, 68px);
+        font-weight: 800;
+        line-height: 0.95;
+      }
+      header p {
+        font-size: 18px;
+        max-width: 34ch;
+      }
+
+      .sheet {
+        background: var(--paper);
+        border-radius: 4px;
+        box-shadow:
+          0 2px 0 rgb(0 0 0 / 0.18),
+          0 18px 40px rgb(0 0 0 / 0.22);
+      }
+      .write {
+        padding: clamp(16px, 3vw, 28px);
+      }
+      .write > label {
+        color: var(--soft);
+        font-size: 15px;
+      }
+      .field {
+        position: relative;
+        margin-top: 4px;
+      }
+      .field textarea,
+      .field .back {
+        display: block;
+        width: 100%;
+        margin: 0;
+        border: 0;
+        padding: 4px 0;
+        font:
+          500 clamp(22px, 3.6vw, 32px)/1.45 "Sofia Sans",
+          "Segoe UI",
+          system-ui,
+          sans-serif;
+        letter-spacing: 0;
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+      }
+      .field textarea {
+        position: relative;
+        background: none;
+        resize: none;
+        overflow: hidden;
+        min-height: 1.45em;
+      }
+      .field textarea:focus {
+        outline: none;
+      }
+      .field:focus-within {
+        box-shadow: 0 3px 0 var(--pen);
+      }
+      .field {
+        box-shadow: 0 2px 0 var(--line);
+      }
+      .field .back {
+        position: absolute;
+        inset: 0;
+        color: transparent;
+        pointer-events: none;
+      }
+      mark {
+        color: transparent;
+        border-radius: 3px;
+      }
+      mark[data-role="wanted"] {
+        background: linear-gradient(transparent 82%, var(--pen) 82%), var(--pen-soft);
+      }
+      mark[data-role="unwanted"] {
+        background: linear-gradient(transparent 46%, var(--pen) 46% 54%, transparent 54%);
+      }
+      mark[data-role="current"] {
+        background: none;
+        box-shadow: 0 0 0 2px var(--pen);
+      }
+      mark[data-role="past"],
+      mark[data-role="reason"] {
+        background: none;
+        border-bottom: 3px dotted var(--soft);
+      }
+
+      .chips {
+        display: flex;
+        gap: 8px;
+        overflow-x: auto;
+        margin: 16px calc(-1 * clamp(16px, 3vw, 28px)) 0;
+        padding: 2px clamp(16px, 3vw, 28px) 6px;
+        scrollbar-width: thin;
+      }
+      .chips button {
+        flex: none;
+        min-height: 44px;
+        padding: 8px 14px;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        background: none;
+        cursor: pointer;
+      }
+      .chips button:hover {
+        border-color: var(--pen);
+      }
+
+      .read {
+        display: grid;
+        gap: 10px;
+        padding: clamp(16px, 3vw, 28px);
+        border-top: 1px solid var(--line);
+      }
+      .read dl {
+        margin: 0;
+        display: grid;
+        grid-template-columns: minmax(7.5em, auto) minmax(0, 1fr);
+        gap: 6px 16px;
+      }
+      .read dt {
+        color: var(--soft);
+      }
+      .read dd {
+        margin: 0;
+        font-size: 20px;
+        line-height: 1.35;
+        font-weight: 500;
+      }
+      .read .none {
+        color: var(--soft);
+      }
+      .ask {
+        background: var(--pen);
+        color: light-dark(#fff, #0d1533);
+        padding: 14px 16px;
+        border-radius: 4px;
+        display: grid;
+        gap: 10px;
+      }
+      .ask p {
+        font-size: 20px;
+        font-weight: 500;
+        line-height: 1.3;
+      }
+      .ask div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .ask button {
+        min-height: 44px;
+        padding: 8px 16px;
+        border: 0;
+        border-radius: 4px;
+        background: light-dark(#fff, #0d1533);
+        color: light-dark(#1b45c4, #cfdcff);
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .ask button:focus-visible {
+        outline-color: var(--ink);
+      }
+
+      .board {
+        display: grid;
+        gap: clamp(16px, 2.4vw, 24px);
+        margin-top: clamp(16px, 2.4vw, 24px);
+        grid-template-columns: minmax(0, 1fr);
+      }
+      @media (min-width: 900px) {
+        .board {
+          grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+          align-items: stretch;
+        }
+      }
+
+      .calendar {
+        position: relative;
+        padding: 34px clamp(12px, 2.4vw, 24px) clamp(14px, 2.4vw, 22px);
+      }
+      .calendar::before {
+        content: "";
+        position: absolute;
+        left: 50%;
+        top: 12px;
+        width: 14px;
+        height: 14px;
+        margin-left: -7px;
+        border-radius: 50%;
+        background: var(--wall);
+        box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.4);
+      }
+      .months {
+        display: grid;
+        gap: 26px clamp(20px, 3vw, 34px);
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+      }
+      .month strong {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        font-size: 34px;
+        line-height: 1;
+        font-weight: 800;
+        border-bottom: 3px solid var(--ink);
+        padding-bottom: 6px;
+      }
+      .month strong span {
+        font-size: 22px;
+        color: var(--soft);
+      }
+      .month table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: fixed;
+        margin-top: 4px;
+      }
+      .month th {
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--soft);
+        padding: 4px 0;
+      }
+      .month td {
+        position: relative;
+        height: clamp(40px, 6vw, 48px);
+        padding: 0;
+        text-align: center;
+        font-size: 30px;
+        line-height: 1;
+        font-weight: 700;
+      }
+      .month .red {
+        color: var(--red);
+      }
+      .month td.gone {
+        opacity: 0.38;
+      }
+      .month td.today::after {
+        content: "hoje";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        font:
+          500 12px/1 "Sofia Sans",
+          sans-serif;
+        color: var(--soft);
+      }
+      .month svg {
+        position: absolute;
+        left: 1px;
+        top: 1px;
+        width: calc(100% - 2px);
+        height: calc(100% - 2px);
+        overflow: visible;
+        pointer-events: none;
+        fill: none;
+        stroke: var(--pen);
+        stroke-width: 2.6;
+        stroke-linecap: round;
+      }
+      .month svg path {
+        vector-effect: non-scaling-stroke;
+      }
+      .month ul {
+        list-style: none;
+        margin: 8px 0 0;
+        padding: 0;
+        font-size: 14px;
+        line-height: 1.4;
+        color: var(--red);
+        min-height: 1.4em;
+      }
+
+      .free {
+        padding: clamp(16px, 2.4vw, 24px);
+      }
+      .free h2 {
+        font-size: 30px;
+        line-height: 1;
+        font-weight: 800;
+      }
+      .free > p {
+        color: var(--soft);
+        font-size: 15px;
+        margin-top: 6px;
+      }
+      .free ol {
+        list-style: none;
+        margin: 14px 0 0;
+        padding: 0;
+        display: grid;
+        gap: 14px;
+      }
+      .free h3 {
+        font-size: 21px;
+        font-weight: 700;
+        line-height: 1.1;
+      }
+      .free li div {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 6px;
+      }
+      .free li span {
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 5px 10px;
+        font-variant-numeric: tabular-nums;
+      }
+      .free li span.first {
+        background: var(--pen);
+        border-color: var(--pen);
+        color: light-dark(#fff, #0d1533);
+        font-weight: 700;
+      }
+      .free li i {
+        font-style: normal;
+        color: var(--soft);
+        align-self: center;
+        font-size: 15px;
+      }
+
+      .settings {
+        display: grid;
+        gap: 14px;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+        padding: clamp(16px, 3vw, 28px);
+        margin-top: clamp(16px, 2.4vw, 24px);
+      }
+      .settings label {
+        display: grid;
+        gap: 4px;
+        font-size: 15px;
+        color: var(--soft);
+      }
+      .settings input,
+      .settings select {
+        min-height: 44px;
+        font-size: 17px;
+        color: var(--ink);
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 6px 10px;
+        width: 100%;
+      }
+      details {
+        margin-top: clamp(16px, 2.4vw, 24px);
+      }
+      summary {
+        padding: 14px clamp(16px, 3vw, 28px);
+        min-height: 44px;
+        cursor: pointer;
+        font-weight: 700;
+      }
+      pre {
+        margin: 0;
+        padding: 0 clamp(16px, 3vw, 28px) 20px;
+        overflow-x: auto;
+        font:
+          14px/1.5 ui-monospace,
+          "Cascadia Mono",
+          Menlo,
+          monospace;
+      }
+      footer {
+        color: var(--on-wall);
+        margin-top: 26px;
+        max-width: 68ch;
+        font-size: 16px;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+      }
+      @media (max-width: 480px) {
+        .read dl {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 0;
+        }
+        .read dd {
+          margin-bottom: 8px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <h1>Quando</h1>
+        <p>
+          Escreva como no WhatsApp. Ele circula o dia na folhinha e pergunta quando fica em dúvida.
+        </p>
+      </header>
+      <main>
+        <section class="sheet" aria-label="Mensagem">
+          <div class="write">
+            <label for="message">Mensagem do cliente</label>
+            <div class="field">
+              <div class="back" id="back" aria-hidden="true"></div>
+              <textarea id="message" rows="1" spellcheck="false" autocomplete="off">
+Não consigo ir quinta de manhã, pode ser sexta que vem depois das 15h?</textarea>
+            </div>
+            <div class="chips" id="chips" role="group" aria-label="Exemplos"></div>
+          </div>
+          <div class="read" id="read" aria-live="polite"></div>
+        </section>
+        <div class="board">
+          <section class="sheet calendar" aria-label="Folhinha">
+            <div class="months" id="months"></div>
+          </section>
+          <section class="sheet free" aria-labelledby="free-title">
+            <h2 id="free-title">Horários livres que servem</h2>
+            <p id="free-count"></p>
+            <ol id="free"></ol>
+          </section>
+        </div>
+        <section class="sheet settings" aria-label="Ajustes">
+          <label for="date">Hoje é <input type="date" id="date" required /></label>
+          <label for="time">Agora são <input type="time" id="time" required /></label>
+          <label for="opens"
+            >Atende das <input type="time" id="opens" value="08:00" step="1800" required
+          /></label>
+          <label for="closes"
+            >até as <input type="time" id="closes" value="20:00" step="1800" required
+          /></label>
+          <label for="asked"
+            >Acabaram de perguntar
+            <select id="asked">
+              <option value="">nada</option>
+              <option value="day">o dia</option>
+              <option value="time">a hora</option>
+            </select>
+          </label>
+        </section>
+        <details class="sheet">
+          <summary>A leitura, como o programa a recebe</summary>
+          <pre id="json" tabindex="0"></pre>
+        </details>
+      </main>
+      <footer>
+        <p>
+          A agenda é inventada, e nada do que você escreve sai desta página: quem lê é uma
+          biblioteca de regras, sem IA e sem internet.
+        </p>
+      </footer>
+    </div>
+    <script>
+      /* página */
+    </script>
+    <!-- Publicada como artifact, devolve o que estava digitado quando sai uma versão nova. -->
+    <script type="module">
+      const h = self.claude?.hot,
+        $ = (i) => document.getElementById(i),
+        v = (e) => (/checkbox|radio/.test(e.type) ? e.checked : e.value),
+        was = {},
+        t = {},
+        L = new Promise((r) => addEventListener("DOMContentLoaded", r)).then(() =>
+          document.querySelectorAll("input,textarea,select").forEach((e) => {
+            if (
+              /^[cr]|-o/.test(e.type) ||
+              !/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(
+                [
+                  "",
+                  e.type,
+                  e.id,
+                  e.name,
+                  e.autocomplete,
+                  e.ariaLabel,
+                  e.placeholder,
+                  e.labels?.[0]?.textContent,
+                  "",
+                ]
+                  .join()
+                  .replace(/[A-Z]+/g, (c) => " " + c),
+              )
+            )
+              was[e.id] = v(e);
+          }),
+        );
+      let n = 0;
+      for (const x of ["keydown", "pointerdown"])
+        addEventListener(x, (e) => e.isTrusted && (n = 0), true);
+      addEventListener(
+        "input",
+        (e) => {
+          t[e.target.id] = 1;
+          h?.snapshot(() => ({
+            _: Object.keys(t)
+              .filter((i) => i in was && $(i))
+              .map((i) => [i, was[i], v($(i))]),
+            n: n + 1,
+          }));
+        },
+        true,
+      );
+      h?.ready(async (d) => {
+        await L;
+        if ((n = d.n | 0) < 9)
+          d._?.forEach(([i, a, b]) => {
+            const e = $(i),
+              c = e && v(e);
+            if (e && was[i] === a && c !== b)
+              if (b === !!b) e.click();
+              else if (((e.value = b), e.value !== b)) e.value = c;
+              else
+                for (const x of ["input", "change"])
+                  e.dispatchEvent(new Event(x, { bubbles: true }));
+          });
+      });
+    </script>
+  </body>
+</html>

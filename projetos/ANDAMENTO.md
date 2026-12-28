@@ -8,11 +8,13 @@ Atualizado em 28/12/2026. Quem continuar começa por aqui.
 - O lint, a formatação e os tipos da raiz valem para eles: `npm run lint`, `npm run format:check` e `npm run typecheck`. Os testes rodam com `node --test`, na pasta de cada um.
 - O repositório é público: nada de dado pessoal nem de segredo.
 
-## 1. Quando (`projetos/quando`): em construção
+## 1. Quando (`projetos/quando`): pronto
 
-Feito: calendário, palavras, horas, dias, papéis (quer, não serve, já tem) e a bateria de frases rotuladas.
+Biblioteca, 72 testes, comparação com outras (`bench/RESULTADO.md`), página de demonstração (`npm run page`) e README.
 
-Falta: testes de propriedade, de velocidade e das funções soltas; comparação com outras bibliotecas; página de demonstração; README.
+Não testado: mensagem de cliente de verdade; celular de verdade (a página foi conferida no Chromium em 390, 720 e 1200 px, nos dois temas).
+
+Ideia que ficou: trocar o `when.ts` do AgendaIA por ele. É mudança no produto, então é decisão do dono, em uma fase própria.
 
 ## Próximos
 

@@ -1,4 +1,12 @@
-import { dayFrom, easterOf, mustExist, nextWeekday, type Day } from "./calendar.ts";
+import {
+  dayFrom,
+  easterOf,
+  isoOf,
+  mustExist,
+  nextWeekday,
+  type Day,
+  type IsoDate,
+} from "./calendar.ts";
 import { longest, rule, type Canon, type Found } from "./canon.ts";
 import type { Span } from "./span.ts";
 
@@ -18,13 +26,27 @@ const afterEaster =
   (year: number): Day =>
     easterOf(year) + days;
 
+type OfYear = (year: number) => Day;
+
 /** Os nove que a lei federal define (662/1949, 6.802/1980 e 14.759/2023) e a Sexta-feira Santa. */
-const NATIONAL = [
-  ...[fixed(1, 1), fixed(21, 4), fixed(1, 5), fixed(7, 9), fixed(12, 10), fixed(2, 11)],
-  ...[fixed(15, 11), fixed(20, 11), fixed(25, 12), afterEaster(-2)],
+const NATIONAL: [name: string, on: OfYear][] = [
+  ["Confraternização Universal", fixed(1, 1)],
+  ["Sexta-feira Santa", afterEaster(-2)],
+  ["Tiradentes", fixed(21, 4)],
+  ["Dia do Trabalho", fixed(1, 5)],
+  ["Independência do Brasil", fixed(7, 9)],
+  ["Nossa Senhora Aparecida", fixed(12, 10)],
+  ["Finados", fixed(2, 11)],
+  ["Proclamação da República", fixed(15, 11)],
+  ["Consciência Negra", fixed(20, 11)],
+  ["Natal", fixed(25, 12)],
 ];
 
-type OfYear = (year: number) => Day;
+/** Os feriados nacionais do ano, na ordem. Os do estado e os da cidade ficam de fora. */
+export const nationalHolidays = (year: number): { date: IsoDate; name: string }[] =>
+  NATIONAL.map(([name, on]) => ({ date: isoOf(on(year)), name })).sort((a, b) =>
+    a.date.localeCompare(b.date),
+  );
 
 const NAMED: [pattern: RegExp, from: OfYear, to?: OfYear][] = [
   [rule("vesperas? d[eo] natal|ceia de natal"), fixed(24, 12)],
@@ -79,7 +101,7 @@ export function readHoliday(
 ): Found<Span> | null {
   if (isCity(canon, index)) return null;
   const generic = canon.read(HOLIDAY, index);
-  const nextHoliday = Math.min(...NATIONAL.map((day) => next(day, day, year, today).from));
+  const nextHoliday = Math.min(...NATIONAL.map(([, on]) => next(on, on, year, today).from));
   return longest([
     ...NAMED.map(([pattern, from, to = from]) => {
       const found = canon.read(pattern, index);

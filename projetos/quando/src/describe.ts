@@ -1,7 +1,7 @@
 import { civilOf, isoOf, LAST_MINUTE, parseClock, parseIso, weekdayOf } from "./calendar.ts";
 import type { Day, IsoDate, Minute, Weekday } from "./calendar.ts";
 import type { Today } from "./days.ts";
-import type { DaySpan, HourSpan, Option } from "./index.ts";
+import type { DaySpan, HourSpan, Option } from "./reading.ts";
 import type { RawDoubt } from "./options.ts";
 
 const WEEKDAYS = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];

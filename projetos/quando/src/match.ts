@@ -1,6 +1,6 @@
 import { parseClock, parseIso, weekdayOf } from "./calendar.ts";
 import type { ClockTime, IsoDate } from "./calendar.ts";
-import type { DaySpan, HourSpan, Option, Reading } from "./index.ts";
+import type { DaySpan, HourSpan, Option, Reading } from "./reading.ts";
 
 /** Um horário livre da agenda. */
 export interface Slot {
@@ -11,13 +11,13 @@ export interface Slot {
 /** Quanto "lá pelas 15h" estica para cada lado. */
 const TOLERANCE = 30;
 
-function hasDay({ from, to, weekdays }: DaySpan, date: IsoDate): boolean {
+export function hasDay({ from, to, weekdays }: DaySpan, date: IsoDate): boolean {
   // AAAA-MM-DD se compara como texto.
   if (date < from || (to !== null && date > to)) return false;
   return weekdays === null || weekdays.includes(weekdayOf(parseIso(date)));
 }
 
-function hasTime({ from, to, approximate }: HourSpan, time: ClockTime): boolean {
+export function hasTime({ from, to, approximate }: HourSpan, time: ClockTime): boolean {
   const [minute, slack] = [parseClock(time), approximate ? TOLERANCE : 0];
   return minute >= parseClock(from) - slack && minute <= parseClock(to) + slack;
 }

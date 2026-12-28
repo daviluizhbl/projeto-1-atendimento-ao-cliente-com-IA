@@ -4,6 +4,6 @@ Projetos pequenos e completos em volta do assunto do AgendaIA. Cada pasta se sus
 
 | Projeto | O que é | Estado |
 | --- | --- | --- |
-| [`quando`](quando/) | Biblioteca que lê dia e hora do jeito que se escreve no WhatsApp | em construção |
+| [`quando`](quando/) | Biblioteca que lê dia e hora do jeito que se escreve no WhatsApp | pronto |
 
 O andamento, com o que falta e o que não foi testado, está em [`ANDAMENTO.md`](ANDAMENTO.md).
