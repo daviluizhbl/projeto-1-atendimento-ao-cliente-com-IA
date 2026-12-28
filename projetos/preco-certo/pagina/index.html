@@ -1,0 +1,1173 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Preço certo</title>
+    <meta
+      name="claude:search"
+      content="Calculadora do preço da mensalidade do AgendaIA. Mostra para onde vai cada real (mensagens da Meta, IA, imposto, contas fixas e cobrança), quanto sobra de cada assinante, com quantos assinantes as contas se pagam, o que mais muda a conta e quanto cobram os concorrentes. Preços de dezembro de 2026, com as fontes. Visual de cartaz de oferta de supermercado, amarelo com o preço vermelho."
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700&family=Sansita:wght@800;900&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --poster: light-dark(#ffd500, #0d0c07);
+        --title: light-dark(#1a170b, #ffd500);
+        --paper: light-dark(#ffffff, #14130d);
+        --wash: light-dark(#fff4b8, #211f13);
+        --ink: light-dark(#1a170b, #f7f1d8);
+        --soft: light-dark(#5a5439, #bdb593);
+        --line: light-dark(#ddd6b4, #3d3a28);
+        --price: light-dark(#d0141f, #f0503c);
+        --cost: light-dark(#1d4fc4, #5b8dff);
+        --left: light-dark(#1a170b, #ffd500);
+        --bg: var(--paper);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          400 17px/1.5 Archivo,
+          "Helvetica Neue",
+          Arial,
+          sans-serif;
+        overflow-x: clip;
+      }
+      .band {
+        background: var(--bg);
+        color: var(--ink);
+        padding-block: clamp(44px, 6vw, 88px);
+        padding-inline: max(5vw, 18px);
+      }
+      .wash {
+        --bg: var(--wash);
+      }
+      .night {
+        color-scheme: dark;
+      }
+      .page {
+        max-width: 1160px;
+        margin-inline: auto;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      h1,
+      h2 {
+        font-family: Sansita, "Trebuchet MS", sans-serif;
+        font-weight: 800;
+        text-wrap: balance;
+      }
+      h2 {
+        font-size: clamp(27px, 3.4vw, 42px);
+        line-height: 1.08;
+        letter-spacing: -0.01em;
+        max-width: 22em;
+      }
+      h3 {
+        font-size: 17px;
+        line-height: 1.3;
+        font-weight: 700;
+      }
+      p {
+        max-width: 62ch;
+        text-wrap: pretty;
+      }
+      h2 + p {
+        margin-top: 14px;
+      }
+      p + p {
+        margin-top: 10px;
+      }
+      a {
+        color: inherit;
+        text-underline-offset: 3px;
+      }
+      .quiet {
+        color: var(--soft);
+        font-size: 15px;
+      }
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
+      :is(button, a, summary, svg, input):focus-visible {
+        outline: 3px solid var(--cost);
+        outline-offset: 3px;
+      }
+
+      /* ─── O cartaz ─── */
+      .poster {
+        background: var(--poster);
+        padding-block: clamp(28px, 3.6vw, 52px) clamp(30px, 4vw, 56px);
+      }
+      h1 {
+        color: var(--title);
+        font-size: clamp(31px, 4.7vw, 60px);
+        line-height: 1.04;
+        letter-spacing: -0.015em;
+        /* O preço fica parado enquanto a frase muda de tamanho. */
+        min-height: 3.12em;
+      }
+      .offer {
+        display: grid;
+        gap: 22px;
+        margin-top: clamp(14px, 2vw, 30px);
+      }
+      .price {
+        --big: clamp(130px, 46vw, 236px);
+        display: flex;
+        align-items: flex-start;
+        height: calc(var(--big) * 0.84);
+        color: var(--price);
+        font-family: Sansita, "Trebuchet MS", sans-serif;
+        font-weight: 900;
+      }
+      .price > * {
+        flex: none;
+      }
+      .price .unit {
+        font-size: calc(var(--big) * 0.24);
+        line-height: 1;
+        margin: calc(var(--big) * 0.02) 0.12em 0 0;
+      }
+      /* A cópia invisível do número dá a largura do campo. */
+      .grow {
+        position: relative;
+        display: block;
+        height: 100%;
+        font-size: calc(var(--big) * var(--shrink, 1));
+        letter-spacing: -0.03em;
+      }
+      .grow::after {
+        content: attr(data-value);
+        display: block;
+        height: 0;
+        min-width: 0.5em;
+        padding-right: 0.06em;
+        visibility: hidden;
+        white-space: pre;
+      }
+      .grow input {
+        position: absolute;
+        inset: calc(var(--big) * -0.17) 0 calc(var(--big) * -0.1);
+        width: 100%;
+        height: calc(var(--big) * 1.11);
+        padding: 0;
+        border: 0;
+        border-radius: 8px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        letter-spacing: inherit;
+      }
+      .grow input:focus-visible {
+        outline: 0;
+        text-decoration: underline;
+        text-decoration-thickness: 6px;
+        text-underline-offset: 0.06em;
+      }
+      .price .after {
+        display: flex;
+        flex-direction: column;
+        height: calc(var(--big) * 0.74);
+        margin-top: calc(var(--big) * 0.02);
+        font-size: calc(var(--big) * 0.24);
+        line-height: 1;
+      }
+      .price .per {
+        margin-top: auto;
+        color: var(--title);
+        font-size: clamp(19px, 2vw, 27px);
+        white-space: nowrap;
+      }
+      .slide {
+        position: relative;
+        height: 60px;
+      }
+      .stroke {
+        position: absolute;
+        inset: 17px 0;
+        background: linear-gradient(
+          90deg,
+          var(--price) var(--at, 20%),
+          color-mix(in srgb, var(--title) 24%, transparent) 0
+        );
+        mask: var(--brush) center / 100% 100% no-repeat;
+      }
+      :root {
+        --brush: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 26' preserveAspectRatio='none'%3E%3Cpath d='M3 14C40 6 120 5 210 7c120 2 200-3 330-3 160 0 260 4 370 2 40-1 70 0 87 4-9 6-31 8-52 9-110 5-190 0-300 2-130 2-230 0-340 2-96 1-180 1-240-1-30-1-55-3-65-8z'/%3E%3C/svg%3E");
+      }
+      .slide input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 60px;
+        margin: 0;
+        appearance: none;
+        background: none;
+        cursor: grab;
+      }
+      .slide input:focus-visible {
+        outline: 0;
+      }
+      .slide input::-webkit-slider-thumb {
+        appearance: none;
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        border: 5px solid var(--poster);
+        background: var(--title);
+        box-shadow: 0 0 0 2px var(--title);
+      }
+      .slide input::-moz-range-thumb {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        border: 5px solid var(--poster);
+        background: var(--title);
+        box-shadow: 0 0 0 2px var(--title);
+      }
+      .slide input:focus-visible::-webkit-slider-thumb {
+        box-shadow: 0 0 0 5px var(--cost);
+      }
+      .slide input:focus-visible::-moz-range-thumb {
+        box-shadow: 0 0 0 5px var(--cost);
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+      .tag {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 52px;
+        padding: 6px 16px 6px 12px;
+        border: 0;
+        border-radius: 4px;
+        background: light-dark(#fff, #2a271a);
+        color: var(--ink);
+        text-align: left;
+        box-shadow: 0 1px 0 light-dark(#b98f00, #000);
+      }
+      .tag b {
+        color: var(--price);
+        font:
+          900 26px/1 Sansita,
+          "Trebuchet MS",
+          sans-serif;
+        white-space: nowrap;
+      }
+      .tag:hover,
+      .tag[aria-pressed="true"] {
+        background: var(--title);
+        color: var(--poster);
+      }
+      .tag:hover b,
+      .tag[aria-pressed="true"] b {
+        color: inherit;
+      }
+      .alert {
+        font-weight: 700;
+      }
+      .alert:empty {
+        display: none;
+      }
+
+      /* ─── Botões e campos ─── */
+      button {
+        font: inherit;
+        font-weight: 600;
+        font-size: 16px;
+        line-height: 1.2;
+        color: var(--ink);
+        background: none;
+        border: 1.5px solid var(--soft);
+        border-radius: 4px;
+        min-height: 44px;
+        padding: 6px 14px;
+        cursor: pointer;
+      }
+      button:hover {
+        border-color: var(--ink);
+      }
+      button[aria-pressed="true"] {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--bg);
+      }
+      fieldset {
+        border: 0;
+        margin: 0;
+        padding: 0;
+      }
+      legend {
+        padding: 0 0 8px;
+        font-weight: 700;
+      }
+      .choices {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .choice {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 6px 14px;
+        border: 1.5px solid var(--soft);
+        border-radius: 4px;
+        font-weight: 600;
+        font-size: 16px;
+        line-height: 1.2;
+        cursor: pointer;
+      }
+      .choice input {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        opacity: 0;
+        cursor: pointer;
+      }
+      .choice:hover {
+        border-color: var(--ink);
+      }
+      .choice:has(:checked) {
+        background: var(--ink);
+        border-color: var(--ink);
+        color: var(--bg);
+      }
+      .choice:has(:focus-visible) {
+        outline: 3px solid var(--cost);
+        outline-offset: 3px;
+      }
+      form {
+        display: grid;
+        gap: 22px;
+        margin: 0;
+      }
+      .fields {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px 14px;
+      }
+      .field {
+        display: grid;
+        grid-template-rows: 1fr auto;
+        gap: 6px;
+      }
+      .field label {
+        font-size: 15px;
+        line-height: 1.25;
+        font-weight: 600;
+        align-self: end;
+      }
+      .field div {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding-inline: 12px;
+        border: 1.5px solid var(--soft);
+        border-radius: 4px;
+        color: var(--soft);
+        background: light-dark(#fff, #0d0c07);
+      }
+      .field div:focus-within {
+        outline: 3px solid var(--cost);
+        outline-offset: 1px;
+      }
+      .field input {
+        flex: 1;
+        width: 100%;
+        height: 45px;
+        padding: 0;
+        border: 0;
+        outline: 0;
+        background: none;
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+        font-size: 19px;
+        font-variant-numeric: tabular-nums;
+      }
+      .field div:has([aria-invalid="true"]) {
+        border: 3px solid var(--price);
+      }
+      details > summary {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        cursor: pointer;
+        font-weight: 600;
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+      details[open] > summary {
+        margin-bottom: 12px;
+      }
+
+      /* ─── Linhas com barra ─── */
+      .desk {
+        display: grid;
+        gap: clamp(40px, 5vw, 72px);
+        align-items: start;
+      }
+      .rows {
+        --what: minmax(0, 1fr);
+        margin: 26px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 2px 16px;
+        padding-block: 11px;
+        width: 100%;
+      }
+      .row .value {
+        margin: 0;
+        font-weight: 700;
+        text-align: right;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .more {
+        display: block;
+        color: var(--soft);
+        font-size: 15px;
+        line-height: 1.35;
+        font-weight: 400;
+      }
+      .track {
+        grid-column: 1 / -1;
+        position: relative;
+        display: block;
+        height: 16px;
+        margin: 5px 0 0;
+      }
+      .track i {
+        position: absolute;
+        inset-block: 0;
+        left: calc(var(--from, 0) * 1%);
+        width: max(2px, calc(var(--size, 0) * 1%));
+        background: var(--cost);
+        border-radius: 0 4px 4px 0;
+        transition:
+          left 0.35s cubic-bezier(0.2, 0.7, 0.2, 1),
+          width 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      .track i[hidden] {
+        display: none;
+      }
+      .track .hatched {
+        background: repeating-linear-gradient(-45deg, var(--left) 0 3px, transparent 3px 7px);
+        box-shadow: inset 0 0 0 2px var(--left);
+        border-radius: 4px 0 0 4px;
+      }
+      .fall .track::before {
+        content: "";
+        position: absolute;
+        left: calc(var(--zero, 0) * 1%);
+        inset-block: -4px;
+        width: 1.5px;
+        margin-left: -0.75px;
+        background: var(--soft);
+      }
+      .fall .track i {
+        border-radius: 4px 0 0 4px;
+      }
+      .fall [data-part="revenue"] i {
+        background: var(--price);
+        border-radius: 0 4px 4px 0;
+      }
+      .fall [data-part="left"] i:not(.hatched) {
+        background: var(--left);
+        border-radius: 0 4px 4px 0;
+      }
+      .fall [data-part="left"] {
+        border-top: 2px solid var(--ink);
+        margin-top: 6px;
+        padding-top: 14px;
+        font-weight: 700;
+      }
+      .fall dt {
+        font-weight: 600;
+      }
+      .fall [data-part="left"] .value,
+      .fall [data-part="revenue"] .value {
+        font-size: 20px;
+      }
+
+      /* ─── O que muda a conta ─── */
+      .levers li + li {
+        border-top: 1px solid var(--line);
+      }
+      .lever {
+        border: 0;
+        border-radius: 4px;
+        text-align: left;
+        font-weight: 400;
+        font-size: 17px;
+        padding: 12px 0;
+      }
+      .lever:hover .name {
+        text-decoration: underline;
+        text-underline-offset: 4px;
+      }
+      .lever .track::before {
+        content: "";
+        position: absolute;
+        left: 50%;
+        inset-block: -3px;
+        width: 1.5px;
+        margin-left: -0.75px;
+        background: var(--soft);
+      }
+      .lever .track i {
+        background: var(--left);
+      }
+      .lever .track .hatched {
+        background: repeating-linear-gradient(-45deg, var(--left) 0 3px, transparent 3px 7px);
+      }
+
+      /* ─── Gráficos ─── */
+      figure {
+        margin: 26px 0 0;
+        position: relative;
+      }
+      figcaption {
+        color: var(--soft);
+        font-size: 15px;
+        margin-top: 10px;
+        max-width: 62ch;
+      }
+      svg {
+        display: block;
+        width: 100%;
+        overflow: visible;
+      }
+      svg text {
+        font:
+          400 14px Archivo,
+          Arial,
+          sans-serif;
+        fill: var(--soft);
+        font-variant-numeric: tabular-nums;
+      }
+      svg text.strong {
+        font-weight: 700;
+        font-size: 15px;
+        fill: var(--ink);
+        paint-order: stroke;
+        stroke: var(--bg);
+        stroke-width: 5px;
+        stroke-linejoin: round;
+      }
+      .tip {
+        position: absolute;
+        left: 0;
+        top: 0;
+        z-index: 2;
+        max-width: 230px;
+        padding: 7px 11px;
+        border-radius: 4px;
+        background: var(--ink);
+        color: var(--bg);
+        font-size: 14px;
+        line-height: 1.35;
+        opacity: 0;
+        pointer-events: none;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 16px;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 10px 16px 10px 0;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      th {
+        font-weight: 600;
+        line-height: 1.25;
+      }
+      thead th {
+        vertical-align: bottom;
+        color: var(--soft);
+        font-size: 15px;
+      }
+      .big {
+        font:
+          900 25px/1.1 Sansita,
+          "Trebuchet MS",
+          sans-serif;
+        color: var(--price);
+        white-space: nowrap;
+      }
+
+      /* ─── A IA ─── */
+      .models .row {
+        position: relative;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      .models li + li .row {
+        border-top: 1px solid var(--line);
+      }
+      .models .name {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .models input {
+        width: 22px;
+        height: 22px;
+        margin: 0;
+        flex: none;
+        accent-color: var(--price);
+      }
+      .models .row:has(:checked) .name {
+        font-weight: 700;
+      }
+
+      /* ─── Quem já vende ─── */
+      .market {
+        margin-top: 26px;
+      }
+      .market h3 {
+        margin-top: 26px;
+        padding-bottom: 4px;
+      }
+      .market .rows {
+        margin-top: 0;
+      }
+      .market .row {
+        padding-block: 7px;
+      }
+      .market .track {
+        margin-block: 2px 0;
+        height: 14px;
+      }
+      .market .track i {
+        background: var(--soft);
+      }
+      .market .track::after {
+        content: "";
+        position: absolute;
+        left: calc(var(--mine) * 1%);
+        inset-block: -4px;
+        width: 3px;
+        margin-left: -1.5px;
+        background: var(--price);
+      }
+      .market .key {
+        display: inline-flex;
+        align-items: center;
+        gap: 9px;
+        margin-top: 18px;
+        font-weight: 600;
+      }
+      .market .key::before {
+        content: "";
+        width: 3px;
+        height: 20px;
+        background: var(--price);
+      }
+
+      /* ─── Fontes e limites ─── */
+      .sources {
+        display: grid;
+        gap: 26px clamp(28px, 5vw, 64px);
+        margin: 28px 0 0;
+        padding: 0;
+        list-style: none;
+      }
+      .sources .value {
+        font-weight: 600;
+        margin-top: 3px;
+      }
+      .sources p {
+        font-size: 16px;
+      }
+      ul.limits {
+        margin: 18px 0 0;
+        padding-left: 20px;
+        max-width: 68ch;
+      }
+      ul.limits li {
+        margin-top: 10px;
+      }
+      ul.limits li::marker {
+        color: var(--price);
+      }
+      .copy {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        margin-top: 30px;
+      }
+
+      @media (max-width: 520px) {
+        #sizes-table .big {
+          font-size: 21px;
+        }
+        #sizes-table :is(th, td) {
+          padding-right: 10px;
+        }
+      }
+      @media (min-width: 640px) {
+        .sources {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        h1 {
+          min-height: 2.08em;
+        }
+        .row {
+          grid-template-columns: minmax(0, 270px) minmax(0, 1fr) 96px;
+          align-items: center;
+        }
+        .row .what {
+          grid-row: 1;
+        }
+        .row .track {
+          grid-area: 1 / 2;
+          margin: 0;
+        }
+        .row .value {
+          grid-area: 1 / 3;
+        }
+        .lever.row {
+          grid-template-columns: minmax(0, 330px) minmax(0, 1fr) 96px;
+        }
+        .market .row {
+          padding-block: 0;
+          min-height: 38px;
+        }
+        .market .track {
+          align-self: stretch;
+          height: auto;
+          margin: 0;
+        }
+        .market .track i {
+          inset-block: calc(50% - 7px);
+        }
+        .market .track::after {
+          inset-block: 0;
+        }
+      }
+      @media (min-width: 980px) {
+        .offer {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 330px);
+          gap: 6px 48px;
+        }
+        .price {
+          --big: 290px;
+        }
+        .slide {
+          grid-column: 1 / -1;
+        }
+        .beside {
+          grid-area: 1 / 2;
+          align-self: end;
+          padding-bottom: 30px;
+          font-size: 19px;
+        }
+        .tags,
+        #price-problem {
+          grid-column: 1 / -1;
+        }
+        .desk {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 340px);
+        }
+        .desk.even {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .desk.lead {
+          grid-template-columns: minmax(0, 340px) minmax(0, 1fr);
+        }
+        .desk.lead .rows {
+          margin-top: 0;
+        }
+        .sources {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .track i {
+          transition: none;
+        }
+      }
+      @media (forced-colors: active) {
+        .track i,
+        .stroke {
+          forced-color-adjust: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="band poster" aria-label="O preço">
+        <div class="page">
+          <h1 id="finding">Por este preço, cada assinante dá prejuízo</h1>
+          <p class="sr" role="status" id="spoken"></p>
+          <div class="offer">
+            <div class="price" id="price-tag">
+              <span class="unit" aria-hidden="true">R$</span>
+              <label class="sr" for="price">Preço da mensalidade, em reais</label>
+              <span class="grow" id="grow" data-value="89"
+                ><input id="price" inputmode="decimal" value="89" autocomplete="off"
+              /></span>
+              <span class="after">
+                <span id="cents" aria-hidden="true">,00</span>
+                <span class="per">por mês</span>
+              </span>
+            </div>
+            <div class="slide">
+              <div class="stroke" id="stroke"></div>
+              <input
+                type="range"
+                id="slide"
+                min="10"
+                max="400"
+                step="1"
+                value="89"
+                aria-label="Arraste para mudar o preço"
+              />
+            </div>
+            <p class="alert" id="price-problem" role="alert"></p>
+            <div class="tags" id="tags"></div>
+            <p class="beside" id="deck"></p>
+          </div>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="page desk">
+          <div>
+            <h2 id="fall-title">Para onde vai a mensalidade</h2>
+            <dl class="rows fall" id="fall"></dl>
+          </div>
+          <form id="form" autocomplete="off" aria-label="Quem assina">
+            <fieldset>
+              <legend>Tamanho do assinante</legend>
+              <div class="choices" id="sizes"></div>
+            </fieldset>
+            <div class="fields">
+              <div class="field">
+                <label for="team">Profissionais</label>
+                <div><input id="team" inputmode="numeric" /></div>
+              </div>
+              <div class="field">
+                <label for="bookings">Horários marcados por mês</label>
+                <div><input id="bookings" inputmode="numeric" /></div>
+              </div>
+              <div class="field">
+                <label for="clients">Assinantes que você tem</label>
+                <div><input id="clients" inputmode="numeric" /></div>
+              </div>
+              <div class="field">
+                <label for="goal">Quanto quer que sobre por mês</label>
+                <div>R$<input id="goal" inputmode="decimal" /></div>
+              </div>
+            </div>
+            <fieldset>
+              <legend>Quem paga as mensagens à Meta</legend>
+              <div class="choices">
+                <label class="choice"
+                  ><input type="radio" name="payer" id="payer-me" value="me" checked />Você</label
+                >
+                <label class="choice"
+                  ><input type="radio" name="payer" id="payer-client" value="client" />O
+                  assinante</label
+                >
+              </div>
+            </fieldset>
+            <p class="alert" id="problem" role="alert"></p>
+            <details id="more">
+              <summary>Mudar o resto da conta</summary>
+              <fieldset>
+                <legend>Como você recebe</legend>
+                <div class="choices" id="receiving"></div>
+              </fieldset>
+              <div class="fields" style="margin-top: 20px">
+                <div class="field">
+                  <label for="byRobot">Marcados pelo robô</label>
+                  <div><input id="byRobot" inputmode="numeric" />%</div>
+                </div>
+                <div class="field">
+                  <label for="messages">Mensagens do robô até marcar</label>
+                  <div><input id="messages" inputmode="decimal" /></div>
+                </div>
+                <div class="field">
+                  <label for="questions">Só perguntam, a cada 100 marcados</label>
+                  <div><input id="questions" inputmode="decimal" /></div>
+                </div>
+                <div class="field">
+                  <label for="reminders">Lembretes por horário</label>
+                  <div><input id="reminders" inputmode="numeric" /></div>
+                </div>
+                <div class="field">
+                  <label for="tokensIn">Tokens que a IA lê por mensagem</label>
+                  <div><input id="tokensIn" inputmode="numeric" /></div>
+                </div>
+                <div class="field">
+                  <label for="tokensOut">Tokens que ela escreve</label>
+                  <div><input id="tokensOut" inputmode="numeric" /></div>
+                </div>
+                <div class="field">
+                  <label for="dollar">Dólar</label>
+                  <div>R$<input id="dollar" inputmode="decimal" /></div>
+                </div>
+                <div class="field">
+                  <label for="server">Servidor, por mês</label>
+                  <div>R$<input id="server" inputmode="decimal" /></div>
+                </div>
+                <div class="field">
+                  <label for="accountant">Contador, por mês</label>
+                  <div>R$<input id="accountant" inputmode="decimal" /></div>
+                </div>
+                <div class="field">
+                  <label for="others">Outras contas fixas</label>
+                  <div>R$<input id="others" inputmode="decimal" /></div>
+                </div>
+              </div>
+              <p style="margin-top: 18px">
+                <button type="button" id="reset">Voltar aos números do começo</button>
+              </p>
+            </details>
+          </form>
+        </div>
+      </section>
+
+      <section class="band wash">
+        <div class="page desk lead">
+          <div>
+            <h2 id="levers-title"></h2>
+            <p>
+              Uma mudança por vez, com o resto igual. O número é o que muda no que sobra de cada
+              assinante. Toque em uma para aplicar.
+            </p>
+          </div>
+          <ol class="rows levers" id="levers"></ol>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="page">
+          <h2 id="sizes-title"></h2>
+          <p>
+            <span id="sizes-text"></span>
+          </p>
+          <p id="sizes-ways">
+            Dá para cobrar por tamanho ou deixar as mensagens por conta do assinante, como faz o
+            <a href="https://barbeiro.app/">Barbeiro.app</a>. No AgendaIA, cada negócio tem a
+            própria conta no WhatsApp, e o cartão posto nela pode ser o dele.
+          </p>
+          <div class="desk even">
+            <figure>
+              <svg id="sizes-chart" role="img" tabindex="0"></svg>
+              <div class="tip"></div>
+              <figcaption>
+                O que sobra de um assinante, conforme os horários que ele marca por mês.
+              </figcaption>
+            </figure>
+            <div>
+              <div class="scroll"><table class="sizes-table" id="sizes-table"></table></div>
+              <p class="quiet" style="margin-top: 12px">
+                Os três tamanhos são exemplo, com uns seis horários por profissional em cada dia de
+                trabalho.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band wash">
+        <div class="page">
+          <h2 id="clients-title"></h2>
+          <p id="clients-text"></p>
+          <figure>
+            <svg id="clients-chart" role="img" tabindex="0"></svg>
+            <div class="tip"></div>
+            <figcaption>O que sobra no mês inteiro, conforme o número de assinantes.</figcaption>
+          </figure>
+          <details>
+            <summary>Ver em tabela</summary>
+            <div class="scroll"><table id="clients-table"></table></div>
+          </details>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="page desk lead">
+          <div>
+            <h2 id="ai-title"></h2>
+            <p>
+              A lista compara só o preço. Nenhum destes modelos foi avaliado no AgendaIA: antes de
+              ligar um, rode <code>npm run eval</code> e veja se ele entende as mensagens.
+            </p>
+          </div>
+          <ul class="rows models" id="models" aria-label="Escolha o modelo de IA"></ul>
+        </div>
+      </section>
+
+      <section class="band night">
+        <div class="page">
+          <h2 id="market-title"></h2>
+          <p>
+            <span id="market-text"></span> Agenda Fácil e Agendali ligam o WhatsApp do negócio por
+            QR Code, sem pagar a Meta. O WhatsApp
+            <a href="https://faq.whatsapp.com/5957850900902049">proíbe a mensagem automática</a>
+            fora da ferramenta oficial e pode banir o número.
+          </p>
+          <div class="market" id="market"></div>
+          <details style="margin-top: 20px">
+            <summary>Ver em tabela, com os endereços</summary>
+            <div class="scroll"><table id="market-table"></table></div>
+          </details>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="page">
+          <h2>De onde veio cada número</h2>
+          <p id="read-on"></p>
+          <ul class="sources" id="sources"></ul>
+        </div>
+      </section>
+
+      <section class="band wash">
+        <div class="page">
+          <h2>O que esta conta não sabe</h2>
+          <ul class="limits">
+            <li>
+              Quanto o robô conversa com gente de verdade. As mensagens até marcar foram medidas na
+              demonstração do AgendaIA, que nunca atendeu um negócio.
+            </li>
+            <li>
+              Quantos assinantes cabem em um servidor. A conta usa um só, para qualquer número.
+            </li>
+            <li>
+              O seu trabalho. Vender, instalar e tirar dúvida tomam horas que não estão aqui, e o
+              que sobra é o que paga por elas.
+            </li>
+            <li>
+              O imposto de renda sobre a sua retirada. Até R$ 5.000 por mês ela é
+              <a href="https://www.planalto.gov.br/CCivil_03/_Ato2023-2026/2025/Lei/L15270.htm"
+                >isenta desde 2026</a
+              >. Como a conta retira 28% da receita, isso vale até uns R$ 17 mil de mensalidades por
+              mês.
+            </li>
+            <li>Quem atrasa, quem cancela no segundo mês e quanto custa trazer outro no lugar.</li>
+          </ul>
+          <p class="copy">
+            <button type="button" id="copy">Copiar o resumo</button>
+            <span id="copied" role="status" class="quiet"></span>
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      /* página */
+    </script>
+    <script type="module">
+      const h = self.claude?.hot,
+        $ = (i) => document.getElementById(i),
+        v = (e) => (/checkbox|radio/.test(e.type) ? e.checked : e.value),
+        was = {},
+        t = {},
+        L = new Promise((r) => addEventListener("DOMContentLoaded", r)).then(() =>
+          document.querySelectorAll("input,textarea,select").forEach((e) => {
+            if (
+              /^[cr]|-o/.test(e.type) ||
+              !/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(
+                [
+                  "",
+                  e.type,
+                  e.id,
+                  e.name,
+                  e.autocomplete,
+                  e.ariaLabel,
+                  e.placeholder,
+                  e.labels?.[0]?.textContent,
+                  "",
+                ]
+                  .join()
+                  .replace(/[A-Z]+/g, (c) => " " + c),
+              )
+            )
+              was[e.id] = v(e);
+          }),
+        );
+      let n = 0;
+      for (const x of ["keydown", "pointerdown"])
+        addEventListener(x, (e) => e.isTrusted && (n = 0), true);
+      addEventListener(
+        "input",
+        (e) => {
+          t[e.target.id] = 1;
+          h?.snapshot(() => ({
+            _: Object.keys(t)
+              .filter((i) => i in was && $(i))
+              .map((i) => [i, was[i], v($(i))]),
+            n: n + 1,
+          }));
+        },
+        true,
+      );
+      h?.ready(async (d) => {
+        await L;
+        if ((n = d.n | 0) < 9)
+          d._?.forEach(([i, a, b]) => {
+            const e = $(i),
+              c = e && v(e);
+            if (e && was[i] === a && c !== b)
+              if (b === !!b) e.click();
+              else if (((e.value = b), e.value !== b)) e.value = c;
+              else
+                for (const x of ["input", "change"])
+                  e.dispatchEvent(new Event(x, { bubbles: true }));
+          });
+      });
+    </script>
+  </body>
+</html>

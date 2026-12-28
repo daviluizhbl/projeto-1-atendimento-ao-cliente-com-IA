@@ -32,8 +32,13 @@ Falta o dono decidir: o contato (`CONTACT`, em `pagina/page.ts`), o endereço e 
 
 Se um teste daqui quebrar depois de uma mudança no produto, é porque a demonstração não conhece a novidade: ver "Como a conversa funciona sem servidor" no README.
 
+## 4. Preço certo (`projetos/preco-certo`): pronto
+
+Conta do custo e do preço da mensalidade, com página (`npm run page`), 26 testes e fontes. O resultado principal: a R$ 89, um negócio de 3 pessoas dá prejuízo se o AgendaIA pagar as mensagens à Meta, e dá lucro se o assinante pagar.
+
+Não testado: celular e leitor de tela de verdade. Não medido: quanto o robô conversa com gente real e quantos assinantes cabem em um servidor.
+
 ## Próximos
 
-4. `preco-certo`: quanto custa atender um negócio e quanto cobrar.
 5. `encaixe`: quebra-cabeça diário de agenda.
 6. `mes-cheio`: milhares de clientes simulados contra o AgendaIA de verdade.

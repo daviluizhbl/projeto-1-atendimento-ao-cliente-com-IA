@@ -1,0 +1,14 @@
+{
+  "name": "preco-certo",
+  "version": "0.1.0",
+  "description": "Quanto custa atender um negócio com o AgendaIA, e quanto cobrar por mês, com os preços de dezembro de 2026.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "page": "node ../montar.ts"
+  }
+}
