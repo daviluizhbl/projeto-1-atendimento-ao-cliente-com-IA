@@ -259,6 +259,54 @@ describe("o sim que autoriza a gravar", () => {
     expect(await storedAppointments(tenantId)).toMatchObject([{ startsAt: at("16:00") }]);
   });
 
+  it.each([
+    ["Outro horário no mesmo dia", "Horários livres em quinta-feira, 04/03:"],
+    ["quero outro horario, por favor", "Horários livres em quinta-feira, 04/03:"],
+    ["outro dia", "Para que dia?"],
+    ["prefiro outra data", "Para que dia?"],
+    // Já diz o que quer: nada do que tinha escolhido se perde.
+    ["às 16h", "Corte com Rita, quinta-feira, 04/03, às 16:00"],
+    ["sexta às 10h", "Corte com Rita, sexta-feira, 05/03, às 10:00"],
+    ["sexta", "Horários livres em sexta-feira, 05/03:"],
+  ])("não, e em vez do número escreve %s: continua o mesmo pedido", async (text, reply) => {
+    const { chat } = await atTheSummary();
+    await chat.say("não");
+    expect(await chat.say(text)).toContain(reply);
+  });
+
+  it("não, e escreve outro nome: troca só quem atende", async () => {
+    const chat = startChat(await createOpenBusiness({ professionals: 2 }));
+    await chat.say("agendar");
+    await chat.say("com a Rita");
+    expect(await chat.say("quinta às 15:30")).toContain(SUMMARY);
+    await chat.say("não");
+    expect(await chat.say("com o profissional 2")).toContain(
+      "Horários livres em quinta-feira, 04/03:",
+    );
+    expect(await chat.say("15:30")).toContain("Corte com Profissional 2, quinta-feira, 04/03");
+  });
+
+  it.each([
+    ["outro horário", "Horários livres em quinta-feira, 04/03:"],
+    ["outro dia", "Para que dia?"],
+  ])("diante do resumo, %s também é não", async (text, reply) => {
+    const { tenantId, chat } = await atTheSummary();
+    expect(await chat.say(text)).toContain(reply);
+    expect(await storedAppointments(tenantId)).toEqual([]);
+  });
+
+  it("com os horários na tela, outro dia volta aos dias, e outro horário não diz nada", async () => {
+    const business = await createOpenBusiness();
+    const chat = startChat(business);
+    expect(await chat.say("agendar", "quinta")).toContain(
+      "Horários livres em quinta-feira, 04/03:",
+    );
+    expect(await chat.say("outro horário")).toContain("Desculpe, não entendi.");
+    const reply = await chat.say("outro dia");
+    expect(reply).toContain("Para que dia?");
+    expect(reply).not.toContain("não entendi");
+  });
+
   it("um sim escrito antes de o resumo chegar não vale", async () => {
     const business = await createOpenBusiness();
     const chat = startChat(business);
@@ -452,6 +500,22 @@ describe("remarcar e cancelar", () => {
     ]);
   });
 
+  it("não ao resumo e, por escrito, outro dia: continua sendo uma troca", async () => {
+    const { tenantId, chat } = await withAppointment();
+    await chat.say("remarcar");
+    await chat.say("sexta às 14h");
+    expect(await chat.say("não")).toContain("Tudo bem, seu horário continua como estava.");
+    expect(await chat.say("outro dia")).toContain("Para que dia?");
+    expect(await chat.say("sábado às 9h")).toContain(
+      "Mudar Corte com Rita, quinta-feira, 04/03, às 10:00\npara sábado, 06/03, às 09:00",
+    );
+    await chat.say("sim");
+    expect(await storedAppointments(tenantId)).toMatchObject([
+      { status: "rescheduled" },
+      { startsAt: at("09:00", "2027-03-06"), status: "confirmed" },
+    ]);
+  });
+
   it("empurra 15 minutos: o próprio horário não conta como ocupado", async () => {
     const { tenantId, chat } = await withAppointment();
     await chat.say("remarcar");
@@ -524,7 +588,8 @@ describe("remarcar e cancelar", () => {
 
   it("a equipe cancelou enquanto o cliente remarcava: o sim não ressuscita o horário", async () => {
     const { tenantId, booked, chat } = await withAppointment();
-    await chat.say("remarcar", "sexta às 14h");
+    await chat.say("remarcar");
+    expect(await chat.say("sexta às 14h")).toContain("Responda SIM ou NÃO.");
     await cancelAppointment(
       { tenantId, appointmentId: booked.id, actor: staffActor(), authorize: allowed },
       chat.now(),

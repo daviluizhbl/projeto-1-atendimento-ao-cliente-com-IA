@@ -149,6 +149,8 @@ export function turnDown(pending: Exclude<Pending, Offered>, plan: Plan): Reply 
           ["Outro dia", { ...plan, date: undefined, time: undefined }],
           HUMAN,
         ],
+        // Quem escreve em vez de escolher o número continua de onde estava.
+        { ...plan, time: undefined },
       );
     case "cancel":
       return { text: "Tudo bem, seu horário continua marcado.", next: {} };

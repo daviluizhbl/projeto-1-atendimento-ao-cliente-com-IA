@@ -11,7 +11,7 @@ import {
 import type { ConversationCategory } from "@/generated/prisma/enums";
 import type { Interpretation } from "@/server/modules/ai/output";
 import type { PublicCatalog } from "@/server/modules/catalog/public-catalog";
-import { isAnyone, isCommand, readNumber, readTopic, type Topic } from "./keywords";
+import { isAnyone, isCommand, readNumber, readRethink, readTopic, type Topic } from "./keywords";
 import type { Goal, Option, Plan } from "./state";
 
 /** O que o cliente quer agora, venha de palavra-chave, de número de lista ou da IA. */
@@ -75,6 +75,10 @@ function refine(setting: Setting, plan: Plan, line: string): Plan | null {
 
   const { catalog, today } = setting;
   const clues = cluesOf(setting, plan.date);
+  const rethought = plan.date ? readRethink(line) : null;
+  if (rethought === "date") return { ...plan, date: undefined, time: undefined };
+  // Com os horários do dia na tela, "outro horário" não diz nada de novo.
+  if (rethought === "time" && clues.offered?.length === 0) return { ...plan, time: undefined };
   const when = readWhen(line, today, clues);
   if (when) return { ...plan, ...when };
   if (!plan.date) {

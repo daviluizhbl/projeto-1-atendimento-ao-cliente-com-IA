@@ -7,6 +7,7 @@ import {
   readAnswer,
   readCourtesy,
   readNumber,
+  readRethink,
   readSensitive,
   readTopic,
   type Command,
@@ -86,7 +87,10 @@ describe("sim e não", () => {
 });
 
 it("uma frase repetida para confundir não prende o worker", () => {
-  const phrases = ["não obrigado", "vou sim", "quero", "sim", "ok", "oi", "tudo bem", "um", "ha"];
+  const phrases = [
+    ...["não obrigado", "vou sim", "quero", "sim", "ok", "oi", "tudo bem", "um", "ha"],
+    ...["para um outro", "outro dia"],
+  ];
   const startedAt = performance.now();
   for (const phrase of phrases) {
     // O "x" do fim obriga a tentar todas as maneiras de dividir a frase.
@@ -95,6 +99,7 @@ it("uma frase repetida para confundir não prende o worker", () => {
     expect([readCourtesy(text), readTopic(text), isCommand("human", text)]).toEqual([
       ...[null, null, false],
     ]);
+    expect(readRethink(text)).toBeNull();
   }
   expect(guessTopic("mudar ".repeat(20_000))).toBeNull();
   expect(performance.now() - startedAt).toBeLessThan(500);
@@ -200,6 +205,29 @@ it.each([
   ["quero marcar um corte", null],
 ])("assunto delicado: %s é %s", (text, category) => {
   expect(readSensitive(text)).toBe(category);
+});
+
+describe("escolher de novo", () => {
+  it.each([
+    ["Outro dia", "date"],
+    ["outra data, por favor", "date"],
+    ["tem outro dia?", "date"],
+    ["pode ser em outro dia e horário", "date"],
+    ["outro horário no mesmo dia", "time"],
+    ["Queria outra hora", "time"],
+    ["prefiro um outro horário nesse dia", "time"],
+    ["no mesmo dia", "time"],
+  ])("%s: %s", (line, choice) => {
+    expect(readRethink(line)).toBe(choice);
+  });
+
+  // Já dizem qual, ou falam de outra coisa: precisam ser entendidas inteiras.
+  it.each([
+    ...["outro dia às 15h", "outro horário na sexta", "outro", "outro profissional"],
+    ...["quero marcar outro horário", "não quero outro dia", "outro dia eu volto"],
+  ])("%s: não", (line) => {
+    expect(readRethink(line)).toBeNull();
+  });
 });
 
 it("número de lista e tanto faz", () => {

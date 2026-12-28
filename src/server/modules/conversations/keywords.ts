@@ -175,6 +175,22 @@ export function readSensitive(text: string): "suporte" | "financeiro" | "reclama
   return matches(COMPLAINT, text) ? "reclamacoes" : null;
 }
 
+const PREFER =
+  "(?:(?:(?:eu )?(?:quero|queria|prefiro|preferia)|pode ser|tem|teria) )?(?:(?:em|para|pra) )?(?:(?:um|uma) )?";
+const RETHINK = {
+  date: whole(
+    `${PREFER}outr[oa] (?:dia|data)(?: e (?:outr[oa] )?(?:horario|hora))?(?: por favor)?`,
+  ),
+  time: whole(
+    `${PREFER}outr[oa] (?:horario|hora)(?: (?:no|do|nesse|neste) (?:mesmo )?dia)?(?: por favor)?`,
+    "(?:(?:no|nesse|neste) )?mesmo dia",
+  ),
+};
+
+/** "Outro dia" ou "outro horário", sem dizer qual: o que ela quer escolher de novo. */
+export const readRethink = (line: string): "date" | "time" | null =>
+  (["date", "time"] as const).find((choice) => matches(RETHINK[choice], line)) ?? null;
+
 /** O número escolhido em uma lista: "2", "opção 2". */
 export function readNumber(line: string): number | null {
   const [, number] = /^(?:(?:opcao|numero|a|o) )?(\d{1,2})$/.exec(plain(line)) ?? [];
