@@ -1,0 +1,14 @@
+{
+  "name": "site-agendaia",
+  "version": "0.1.0",
+  "description": "Página de apresentação do AgendaIA, com o atendimento de verdade rodando no navegador.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.ts\"",
+    "page": "node montar.ts"
+  }
+}
