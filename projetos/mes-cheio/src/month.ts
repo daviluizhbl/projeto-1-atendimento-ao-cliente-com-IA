@@ -26,6 +26,7 @@ import { streamOf } from "./streams.ts";
 import { Team } from "./team.ts";
 import { DAY, HOUR, Timeline } from "./timeline.ts";
 import { setClock } from "./virtual-date.ts";
+import { Waitlist } from "./waitlist.ts";
 import { seedIds } from "./virtual-random.ts";
 import { Worker } from "./worker.ts";
 
@@ -87,6 +88,7 @@ export async function runMonth({
     },
   });
   const promises = new Promises({ admin, shop, rules, agenda, people, timeline, log });
+  const waitlist = new Waitlist({ admin, shop, rules, agenda, timeline, log });
   const worker = new Worker({
     timeline,
     random: stream("worker"),
@@ -98,8 +100,10 @@ export async function runMonth({
     onCrash: (eventId) => network.interrupt(eventId),
     onProcessed: async ({ type, payload }) => {
       await ledger.check(type === "conversation.received" ? "chat" : "system");
-      const received = type === "conversation.received" ? receivedSchema.parse(payload) : null;
-      if (received) await promises.check(received.conversationId);
+      if (type === "agenda.released" || type === "waitlist.returned") await waitlist.check();
+      if (type !== "conversation.received") return;
+      const { conversationId } = receivedSchema.parse(payload);
+      await promises.check(conversationId);
     },
   });
   const wake = () => worker.wake();
@@ -165,6 +169,14 @@ export async function runMonth({
     });
   };
   everyNight();
+  const everyMorning = (): void => {
+    const { date } = localOf(timeline.now);
+    timeline.at(instantOf(addDays(date, 1), 11 * 60 + 40), "conferência da espera", async () => {
+      await waitlist.audit();
+      everyMorning();
+    });
+  };
+  everyMorning();
 
   // Um dia a mais, para as conversas do último terminarem.
   await play(timeline, until + DAY, log);

@@ -111,6 +111,13 @@ export class Team {
     );
     if ("refused" in booked) {
       log.count("chegou sem hora e não coube");
+      // Uns esperam para ver se alguém falta.
+      if (person.hasWhatsapp && chance(this.#setup.random, 0.4)) {
+        const { date } = localOf(now);
+        const until = instantOf(addDays(date, 1), 0);
+        const waiting = { name: person.name, phone: `+${person.digits}` };
+        await this.#putOnWaitlist(person, waiting, service, null, { from: now, until });
+      }
       return;
     }
     log.count("chegou sem hora e foi atendido");
@@ -218,15 +225,19 @@ export class Team {
     return mine.find((row) => isSame(agenda.visitOf(row), visit)) ?? null;
   }
 
+  #firstDayOf({ date }: Wish): string {
+    const today = localOf(this.#setup.timeline.now).date;
+    return date && date > today ? date : today;
+  }
+
   /** O livre mais perto do que ela queria, ou nulo se não há nada em uma semana. */
   async #choose(
     service: Service,
     professional: Professional | null,
-    { date, minute }: Wish,
+    wish: Wish,
   ): Promise<{ at: number; professional: Professional } | null> {
-    const { shop, timeline, random, desk } = this.#setup;
-    const today = localOf(timeline.now).date;
-    const from = date && date > today ? date : today;
+    const { shop, random, desk } = this.#setup;
+    const from = this.#firstDayOf(wish);
     const openings = await searchOpenings(
       shop.id,
       {
@@ -239,7 +250,7 @@ export class Team {
       desk.now,
     );
     if (openings.length === 0) return null;
-    const wanted = instantOf(from, minute ?? 15 * 60);
+    const wanted = instantOf(from, wish.minute ?? 15 * 60);
     const distance = ({ startsAt }: { startsAt: Date }) => Math.abs(startsAt.getTime() - wanted);
     const opening = openings.reduce((best, each) =>
       distance(each) < distance(best) ? each : best,
@@ -260,7 +271,15 @@ export class Team {
   ): Promise<string> {
     const { desk } = this.#setup;
     const slot = await this.#choose(service, professional, wish);
-    if (!slot) return this.#putOnWaitlist(person, customer, service, professional, wish);
+    const from = this.#firstDayOf(wish);
+    const wait = (days: number): Promise<string> => {
+      const window = { from: instantOf(from, 0), until: instantOf(addDays(from, days), 0) };
+      return this.#putOnWaitlist(person, customer, service, professional, window);
+    };
+    if (!slot) return wait(7);
+    // Uns fazem questão do dia, mesmo cheio.
+    const isOtherDay = localOf(slot.at).date !== from;
+    if (isOtherDay && attempts === 0 && chance(this.#setup.random, 0.5)) return wait(1);
     const booked = await desk.book(
       { service, ...slot },
       { actor: this.#actor, source: "panel", customer },
@@ -279,11 +298,9 @@ export class Team {
     customer: Customer,
     service: Service,
     professional: Professional | null,
-    { date }: Wish,
+    { from, until }: { from: number; until: number },
   ): Promise<string> {
     const { shop, timeline, desk } = this.#setup;
-    const today = localOf(timeline.now).date;
-    const from = date && date > today ? date : today;
     const joined = await desk.attempt("staff", () =>
       joinWaitlist(
         {
@@ -291,8 +308,8 @@ export class Team {
           actor: this.#actor,
           serviceId: service.id,
           professionalId: professional?.id ?? null,
-          from: new Date(Math.max(instantOf(from, 0), timeline.now)),
-          until: new Date(instantOf(addDays(from, 7), 0)),
+          from: new Date(Math.max(from, timeline.now)),
+          until: new Date(until),
           customer,
         },
         desk.key("esperar"),
