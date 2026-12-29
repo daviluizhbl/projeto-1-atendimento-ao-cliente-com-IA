@@ -6,7 +6,7 @@ const NIGHT = Date.UTC(2027, 2, 3, 0, 38, 26);
 const before = new Date(0);
 
 installVirtualDate();
-setClock(NIGHT);
+setClock(() => NIGHT);
 
 void test("sem argumento, a data é a do simulador", () => {
   assert.equal(Date.now(), NIGHT);

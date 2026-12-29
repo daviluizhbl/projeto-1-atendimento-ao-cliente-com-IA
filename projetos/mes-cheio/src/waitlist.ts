@@ -72,17 +72,19 @@ export class Waitlist {
     this.#setup = setup;
   }
 
-  /** Confere as ofertas que acabaram de nascer. */
-  async check(): Promise<void> {
+  /** Confere as ofertas que acabaram de nascer. `isQuiet`: a agenda ainda é a que elas viram. */
+  async check(isQuiet: boolean): Promise<void> {
     const { log } = this.#setup;
     const { waits, offers } = await this.#read();
-    for (const offer of offers) {
-      if (this.#checked.has(offer.id)) continue;
+    const born = offers.filter(({ id }) => !this.#checked.has(id));
+    for (const offer of born) {
       this.#checked.add(offer.id);
       const wait = waits.find(({ id }) => id === offer.waitId);
       if (!wait) throw new Error("Uma oferta de uma espera que não existe.");
       log.count("vaga oferecida a quem esperava");
-      this.#checkOffer(offer, wait, waits, offers);
+      this.#checkTerms(offer, wait);
+      if (isQuiet && born.length === 1) this.#checkTurn(offer, wait, waits, offers);
+      else log.count("sem conferir, porque a agenda mudou junto: de quem era a vez");
     }
   }
 
@@ -124,13 +126,16 @@ export class Waitlist {
     log.report({ at: timeline.now, level: "broken", rule, detail });
   }
 
-  #checkOffer(offer: Offer, wait: Wait, waits: readonly Wait[], offers: readonly Offer[]): void {
-    const { timeline, shop } = this.#setup;
-    const { service } = wait;
-    const host = shop.team.find(({ id }) => id === offer.professionalId)?.name;
-    const what = `${service.name} com ${host}, ${stamp(offer.startsAt)}`;
+  #describe({ professionalId, startsAt }: Offer, { service }: Wait): string {
+    const host = this.#setup.shop.team.find(({ id }) => id === professionalId)?.name;
+    return `${service.name} com ${host}, ${stamp(startsAt)}`;
+  }
 
-    const { minute } = localOf(timeline.now);
+  /** O que a oferta diz: a hora de mandar, a duração, e se serve a quem a recebeu. */
+  #checkTerms(offer: Offer, wait: Wait): void {
+    const { service } = wait;
+    const what = this.#describe(offer, wait);
+    const { minute } = localOf(this.#setup.timeline.now);
     if (minute >= QUIET.from || minute < QUIET.until) {
       this.#complain("ofereceu vaga na hora de dormir", what);
     }
@@ -142,6 +147,12 @@ export class Waitlist {
       offer.endsAt <= wait.until &&
       (wait.professionalId ?? offer.professionalId) === offer.professionalId;
     if (!isWanted) this.#complain("ofereceu vaga que não serve à pessoa", what);
+  }
+
+  /** A vaga estava livre, ainda não tinha sido recusada, e era a vez desta pessoa. */
+  #checkTurn(offer: Offer, wait: Wait, waits: readonly Wait[], offers: readonly Offer[]): void {
+    const { service } = wait;
+    const what = this.#describe(offer, wait);
     const others = offers.filter(({ id }) => id !== offer.id);
     if (!this.#isFree(offer, service, waits, others)) {
       this.#complain("ofereceu vaga que não está livre", what);

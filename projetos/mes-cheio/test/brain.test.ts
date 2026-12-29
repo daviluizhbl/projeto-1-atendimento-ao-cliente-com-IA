@@ -33,6 +33,7 @@ const contextWith = (traits: Partial<Traits> = {}, seed = 1): Context => ({
   random: randomFrom(seed),
   traits: { ...PLAIN, ...traits },
   isOpen: (instant) => instant >= at(THURSDAY, 9) && instant < at(THURSDAY, 20),
+  shop,
 });
 
 const wanting = (goal: Goal | null, others: Partial<Mind> = {}): Mind => ({
@@ -200,6 +201,86 @@ void test("o lembrete de um horário que ela não conhece é estranho", () => {
   assert.equal(react(wanting(null, { visits: [visit] }), asked, contextWith()).odd.length, 0);
 });
 
+void test("o lembrete antigo de um horário que já mudou não a engana", () => {
+  const [old, moved] = [visitAt(at(THURSDAY, 15)), visitAt(at("2027-03-05", 10))];
+  const asked: Saying = { kind: "attendance", visit: old, sentAt: now - 60_000 };
+  const notice: Saying = { kind: "notice", change: "rescheduled", visit: moved, sentAt: now };
+
+  // Contaram por telefone depois que ele saiu.
+  const phoned = wanting(null, { visits: [moved], told: [{ gone: old, gained: moved, at: now }] });
+  const quiet = react(phoned, [asked], contextWith());
+  assert.deepEqual([quiet.says, quiet.odd, phoned.visits], [[], [], [moved]]);
+
+  // Leu os dois avisos juntos: vale o último.
+  for (let seed = 1; seed <= 40; seed += 1) {
+    const mind = wanting(null, { visits: [old] });
+    const { accepts, odd } = react(mind, [asked, notice], contextWith({}, seed));
+    assert.deepEqual([mind.visits, accepts, odd], [[moved], undefined, []]);
+  }
+});
+
+/** O que cem pessoas fazem ao ler este aviso. */
+const crowdReading = (notice: Saying, others: Partial<Mind> = {}) =>
+  Array.from({ length: 100 }, (_, seed) => {
+    const mind = wanting(null, { ...others });
+    return { mind, ...react(mind, [notice], contextWith({}, seed)) };
+  });
+
+void test("a um aviso, a maioria não responde; uns agradecem, e uns poucos não podem", () => {
+  const [old, moved] = [visitAt(at(THURSDAY, 15)), visitAt(at("2027-03-05", 10))];
+  const rescheduled: Saying = { kind: "notice", change: "rescheduled", visit: moved, sentAt: now };
+  const crowd = crowdReading(rescheduled, { visits: [old] });
+  const silent = crowd.filter(({ says }) => says.length === 0);
+  const refusing = crowd.filter(({ mind }) => mind.goal !== null);
+  assert.ok(silent.length > 40 && refusing.length > 5);
+  for (const { mind, expects } of refusing) {
+    assert.ok(expects && (mind.goal?.kind === "cancel" || mind.goal?.kind === "reschedule"));
+    assert.deepEqual(mind.goal.visit, moved);
+  }
+
+  // Já tinham combinado por telefone: ninguém volta atrás.
+  const told = [{ gone: old, gained: moved, at: now }];
+  const agreed = crowdReading(rescheduled, { visits: [moved], told });
+  assert.ok(agreed.every(({ mind }) => mind.goal === null));
+
+  // O cancelamento convida a marcar outro.
+  const cancelled: Saying = { kind: "notice", change: "cancelled", visit: old, sentAt: now };
+  const again = crowdReading(cancelled, { visits: [old] }).filter(({ mind }) => mind.goal);
+  assert.ok(again.length > 5);
+  assert.ok(again.every(({ mind }) => mind.goal?.kind === "book"));
+});
+
+void test("com dois horários do mesmo serviço, o aviso de mudança obriga a adivinhar", () => {
+  const [first, second, moved] = [at(THURSDAY, 15), at("2027-03-08", 10), at("2027-03-09", 10)];
+  const notice: Saying = { kind: "notice", change: "rescheduled", visit: visitAt(moved) };
+  const mind = wanting(null, { visits: [visitAt(first), visitAt(second)] });
+  const { odd } = react(mind, [notice], contextWith());
+  assert.equal(odd[0]?.rule, "aviso de mudança não diz qual horário mudou");
+  assert.ok(mind.isGuessing);
+  // Supõe que foi o mais perto do novo, e pode não ter sido.
+  assert.deepEqual(mind.visits, [visitAt(first), visitAt(moved)]);
+
+  const single = wanting(null, { visits: [visitAt(first)] });
+  assert.deepEqual(react(single, [notice], contextWith()).odd, []);
+  assert.equal(single.isGuessing, false);
+});
+
+void test("o robô que devolve o menu a quem respondia a um aviso não ouviu", () => {
+  const rule = "o robô não entendeu a resposta a um aviso";
+  const answering = (sayings: Saying[], others: Partial<Mind> = {}) =>
+    react(wanting(null, { replied: "não posso", ...others }), sayings, contextWith()).odd;
+  assert.equal(answering([MENU])[0]?.rule, rule);
+  assert.equal(answering([{ kind: "misunderstood" }, MENU])[0]?.rule, rule);
+  assert.deepEqual(answering([{ kind: "goodbye" }]), []);
+  // Escreveu com erro, ou começou outro assunto.
+  assert.deepEqual(answering([MENU], { isExcused: true }), []);
+  // Respondeu com um áudio.
+  assert.deepEqual(answering([{ kind: "unreadable" }, MENU]), []);
+  const mind = wanting(toBook(), { replied: "ok" });
+  open(mind, contextWith());
+  assert.deepEqual(react(mind, [MENU], contextWith()).odd, []);
+});
+
 void test("sem paciência, liga ou larga, e nunca continua no robô", () => {
   for (let seed = 1; seed <= 40; seed += 1) {
     const mind = wanting(toBook(), { patience: 0.5 });
@@ -231,21 +312,21 @@ void test("o que ela quer acompanha o horário que a equipe mudou", () => {
   const cancel: Goal = { kind: "cancel", visit: old };
 
   const mind = wanting(cancel, { visits: [old, other] });
-  hear(mind, { gone: old, gained: moved });
+  hear(mind, { gone: old, gained: moved }, now);
   assert.deepEqual([mind.visits, mind.goal], [[moved, other], { kind: "cancel", visit: moved }]);
 
   // Se o horário sumiu, não há mais o que cancelar.
-  hear(mind, { gone: moved });
+  hear(mind, { gone: moved }, now);
   assert.deepEqual([mind.visits, mind.goal], [[other], null]);
 
   // O que ela queria era sobre outro horário: nada muda.
   const elsewhere = wanting({ kind: "cancel", visit: other }, { visits: [old, other] });
-  hear(elsewhere, { gone: old });
+  hear(elsewhere, { gone: old }, now);
   assert.deepEqual(elsewhere.goal, { kind: "cancel", visit: other });
 
   // Ganhou um horário no balcão: não deixa de querer o que queria.
   const booking = wanting(toBook());
-  hear(booking, { gained: moved });
+  hear(booking, { gained: moved }, now);
   assert.deepEqual([booking.visits, booking.goal], [[moved], toBook()]);
 });
 

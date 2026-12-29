@@ -8,7 +8,8 @@ import {
   replyToCustomer,
   takeConversation,
 } from "@/server/modules/conversations/staff-actions";
-import { createClosure } from "@/server/modules/business/opening-hours";
+import { createClosure, deleteClosure } from "@/server/modules/business/opening-hours";
+import type { AppointmentSummary } from "@/server/modules/scheduling/appointments";
 import { completeAppointment, markNoShow } from "@/server/modules/scheduling/outcome";
 import { searchOpenings } from "@/server/modules/scheduling/search-openings";
 import { createTimeBlock, deleteTimeBlock } from "@/server/modules/scheduling/time-blocks";
@@ -18,8 +19,9 @@ import { between, pick, type Random } from "../../comum/sorteio.ts";
 import { isActive, type Agenda, type Booked } from "./agenda.ts";
 import { isSame } from "./beliefs.ts";
 import type { Wish } from "./brain.ts";
-import type { Desk } from "./desk.ts";
+import type { Desk, Outcome, Slot } from "./desk.ts";
 import type { Network } from "./network.ts";
+import type { Gather } from "./pace.ts";
 import { addDays, clockOf, instantOf, localOf, shortDate } from "./local.ts";
 import type { People } from "./people.ts";
 import { FROM_TEAM, type Person } from "./person.ts";
@@ -29,6 +31,7 @@ import { professionalNamed, serviceNamed, type Rules } from "./rules.ts";
 import type { Professional, Service, Shop, Weekly } from "./shop.ts";
 import { chance, wait } from "./streams.ts";
 import { DAY, HOUR, MINUTE, type Timeline } from "./timeline.ts";
+import type { Verdicts } from "./verdicts.ts";
 
 interface Setup {
   shop: Shop;
@@ -41,10 +44,24 @@ interface Setup {
   log: Log;
   random: Random;
   wake: () => void;
+  verdicts: Verdicts;
+  /** Quantas pessoas olham o painel. */
+  attendants: number;
+  gather: Gather;
+}
+
+/** Uma conversa que alguém da equipe já respondeu e ainda não devolveu. */
+interface Attended {
+  person: Person;
+  /** A última mensagem dela que a resposta levou em conta. */
+  answered: string | null;
+  target: { tenantId: string; conversationId: string; actor: { type: "user"; id: string } };
 }
 
 /** Quem é, para um cadastro: o que a conversa já conhece ou o telefone que ditou. */
 type Customer = { id: string } | { name: string; phone: string };
+
+const byPhone = ({ name, digits }: Person): Customer => ({ name, phone: `+${digits}` });
 
 const tell = ({ service, professional, at }: Visit): string => {
   const { date, minute } = localOf(at);
@@ -75,12 +92,16 @@ export class Team {
     return isOpen && rules.capacityOf(date, timeline.now) > 0;
   }
 
-  /** De tempos em tempos, alguém olha o painel. */
   start(): void {
+    for (let index = 0; index < this.#setup.attendants; index += 1) this.#keepLooking();
+  }
+
+  /** De tempos em tempos, alguém olha o painel. */
+  #keepLooking(): void {
     const { timeline, random } = this.#setup;
     timeline.after(wait(random, 3 * MINUTE, 15 * MINUTE), "a equipe olha o painel", async () => {
       if (this.isOpen) await this.#lookAtInbox();
-      this.start();
+      this.#keepLooking();
     });
   }
 
@@ -93,7 +114,7 @@ export class Team {
         return;
       }
       log.count("telefonema");
-      const news = await this.#serve(person, { name: person.name, phone: `+${person.digits}` });
+      const news = await this.#serve(person, byPhone(person));
       log.say({ at: timeline.now, who: person.name, voice: "telefone", text: news });
       person.settle();
     });
@@ -101,37 +122,53 @@ export class Team {
 
   /** Quem chega sem hora marcada: se alguém puder atender agora, senta. */
   async welcome(person: Person, service: Service, now: number): Promise<void> {
-    const { desk, log, timeline } = this.#setup;
+    const { log, random } = this.#setup;
     const at = Math.ceil(now / MINUTE) * MINUTE;
-    const booked = await desk.book(
-      { service, professional: null, at },
-      {
-        actor: this.#actor,
-        source: "panel",
-        customer: { name: person.name, phone: `+${person.digits}` },
-      },
-    );
-    if ("refused" in booked) {
-      log.count("chegou sem hora e não coube");
-      // Uns esperam para ver se alguém falta.
-      if (person.hasWhatsapp && chance(this.#setup.random, 0.4)) {
-        const { date } = localOf(now);
-        const until = instantOf(addDays(date, 1), 0);
-        const waiting = { name: person.name, phone: `+${person.digits}` };
-        await this.#putOnWaitlist(person, waiting, service, null, { from: now, until });
-      }
+    if (await this.bookAt(person, { service, professional: null, at })) {
+      log.count("chegou sem hora e foi atendido");
       return;
     }
-    log.count("chegou sem hora e foi atendido");
-    const { professional } = booked.done;
-    const visit = { service: service.name, professional: professional.name, at };
-    person.hear({ gained: visit });
-    log.say({
-      at: timeline.now,
-      who: person.name,
-      voice: "telefone",
-      text: `No balcão: ${tell(visit)}.`,
-    });
+    log.count("chegou sem hora e não coube");
+    // Uns esperam para ver se alguém falta.
+    if (!person.hasWhatsapp || !chance(random, 0.4)) return;
+    const until = instantOf(addDays(localOf(now).date, 1), 0);
+    await this.#putOnWaitlist(person, byPhone(person), service, null, { from: now, until });
+  }
+
+  /** Para quem já sabe o horário que quer. Devolve se deu. */
+  async bookAt(person: Person, slot: Slot): Promise<boolean> {
+    const request = { actor: this.#actor, source: "panel" as const, customer: byPhone(person) };
+    return this.#tellOutcome(person, slot, await this.#setup.desk.book(slot, request));
+  }
+
+  /** Troca pelo horário que a pessoa pediu. Devolve se deu. */
+  async moveTo(person: Person, row: Booked, slot: Slot): Promise<boolean> {
+    const { desk, agenda } = this.#setup;
+    const gone = agenda.visitOf(row);
+    return this.#tellOutcome(person, slot, await desk.reschedule(row, slot, this.#actor), gone);
+  }
+
+  #tellOutcome(
+    person: Person,
+    { service }: Slot,
+    outcome: Outcome<AppointmentSummary>,
+    gone?: Visit,
+  ): boolean {
+    if ("refused" in outcome) return false;
+    const { log, timeline } = this.#setup;
+    const { professional, startsAt } = outcome.done;
+    const at = startsAt.getTime();
+    const gained = { service: service.name, professional: professional.name, at };
+    person.hear({ gone, gained });
+    const text = `Marcado pela equipe: ${tell(gained)}.`;
+    log.say({ at: timeline.now, who: person.name, voice: "telefone", text });
+    return true;
+  }
+
+  /** Perdeu o horário por pouco: fica esperando por ele, ou por um colado. */
+  async waitFor(person: Person, { service, professional, at }: Slot): Promise<void> {
+    const window = { from: at - 30 * MINUTE, until: at + service.minutes * MINUTE + 30 * MINUTE };
+    await this.#putOnWaitlist(person, byPhone(person), service, professional, window);
   }
 
   async #lookAtInbox(): Promise<void> {
@@ -159,9 +196,13 @@ export class Team {
     const news = await this.#serve(person, { id: seen.customer.id });
     const target = { tenantId: shop.id, conversationId, actor };
     const text = `${FROM_TEAM} ${news}`;
+    person.isAttended = true;
     const { lastReceivedId } = seen;
-    const sent = await desk.attempt("staff", () =>
-      replyToCustomer({ ...target, lastReceivedId, text }, desk.key("responder"), desk.now),
+    const [key, now] = [desk.key("responder"), desk.now];
+    const sent = await desk.attempt(
+      "staff",
+      () => replyToCustomer({ ...target, lastReceivedId, text }, key, now),
+      String,
     );
     if ("refused" in sent) {
       if (sent.refused.code === "unseen_message") {
@@ -174,23 +215,32 @@ export class Team {
       log.say({ at: timeline.now, who: person.name, voice: "telefone", text: news });
     }
     person.settle();
-    timeline.after(wait(random, MINUTE, 20 * MINUTE), "a equipe encerra", () =>
-      this.#finish(conversationId, actor),
-    );
+    this.#finishLater(wait(random, MINUTE, 20 * MINUTE), {
+      person,
+      answered: lastReceivedId,
+      target,
+    });
   }
 
-  /** Devolve ao robô ou encerra, a não ser que tenha chegado mensagem nova. */
-  async #finish(conversationId: string, actor: { type: "user"; id: string }): Promise<void> {
-    const { shop, timeline, random, desk } = this.#setup;
+  #finishLater(delay: number, open: Attended): void {
+    this.#setup.timeline.after(delay, "a equipe encerra", () => this.#finish(open));
+  }
+
+  /** Devolve ao robô ou encerra, a não ser que ela tenha escrito de novo e queira alguma coisa. */
+  async #finish(open: Attended): Promise<void> {
+    const { shop, random, desk } = this.#setup;
+    const { person, answered } = open;
+    const { conversationId, actor } = open.target;
     const { lastReceivedId } = await readConversation(shop.id, conversationId);
-    const target = { tenantId: shop.id, conversationId, actor, lastReceivedId };
+    if (lastReceivedId !== answered && person.mind.goal !== null) {
+      return this.#respond(conversationId, actor);
+    }
+    const target = { ...open.target, lastReceivedId };
     const finished = await desk.attempt("staff", () =>
       chance(random, 0.6) ? releaseConversation(target, desk.now) : closeConversation(target),
     );
-    if ("refused" in finished) {
-      timeline.after(MINUTE, "a equipe encerra", () => this.#finish(conversationId, actor));
-      return;
-    }
+    if ("refused" in finished) return this.#finishLater(MINUTE, open);
+    person.isAttended = false;
     this.#attending.delete(conversationId);
   }
 
@@ -322,21 +372,17 @@ export class Team {
     { from, until }: { from: number; until: number },
   ): Promise<string> {
     const { shop, timeline, desk } = this.#setup;
-    const joined = await desk.attempt("staff", () =>
-      joinWaitlist(
-        {
-          tenantId: shop.id,
-          actor: this.#actor,
-          serviceId: service.id,
-          professionalId: professional?.id ?? null,
-          from: new Date(Math.max(from, timeline.now)),
-          until: new Date(until),
-          customer,
-        },
-        desk.key("esperar"),
-        desk.now,
-      ),
-    );
+    const [key, now] = [desk.key("esperar"), desk.now];
+    const waiting = {
+      tenantId: shop.id,
+      actor: this.#actor,
+      serviceId: service.id,
+      professionalId: professional?.id ?? null,
+      from: new Date(Math.max(from, timeline.now)),
+      until: new Date(until),
+      customer,
+    };
+    const joined = await desk.attempt("staff", () => joinWaitlist(waiting, key, now));
     if ("refused" in joined) return `Está tudo cheio por aqui. ${joined.refused.publicMessage}`;
     this.#setup.log.count("entrou na lista de espera");
     return `Está tudo cheio, mas ${person.name} já está na lista de espera.`;
@@ -352,6 +398,15 @@ export class Team {
   }
 
   async #moveFor(person: Person, row: Booked, wish: Wish): Promise<string> {
+    const gone = this.#setup.agenda.visitOf(row);
+    const moved = await this.#move(row, wish);
+    if ("reason" in moved) return `Deixei como estava. ${moved.reason}`;
+    person.hear({ gone, gained: moved });
+    return `Mudei para ${tell(moved)}.`;
+  }
+
+  /** Passa para o livre mais perto do desejado. Quem conta à pessoa é quem chama, ou o robô. */
+  async #move(row: Booked, wish: Wish): Promise<Visit | { reason: string }> {
     const { desk, agenda, shop } = this.#setup;
     const old = agenda.visitOf(row);
     const [service, professional] = [
@@ -360,12 +415,10 @@ export class Team {
     ];
     if (!service || !professional) throw new Error("Um horário de um serviço que não existe.");
     const slot = await this.#choose(service, professional, wish);
-    if (!slot) return "Não há outro horário esta semana. Deixei como estava.";
+    if (!slot) return { reason: "Não há outro horário esta semana." };
     const moved = await desk.reschedule(row, { service, ...slot }, this.#actor);
-    if ("refused" in moved) return `Deixei como estava. ${moved.refused.publicMessage}`;
-    const visit = { service: service.name, professional: slot.professional.name, at: slot.at };
-    person.hear({ gone: old, gained: visit });
-    return `Mudei para ${tell(visit)}.`;
+    if ("refused" in moved) return { reason: moved.refused.publicMessage };
+    return { service: service.name, professional: slot.professional.name, at: slot.at };
   }
 
   /** Chamado a cada horário marcado: no fim dele, alguém diz se a pessoa veio. */
@@ -409,46 +462,45 @@ export class Team {
     await desk.attempt("staff", () => completeAppointment({ ...change, endedAt }, desk.now));
   }
 
-  /** Alguém não vai poder atender. Devolve quantos clientes ficaram no caminho. */
+  /** Alguém não vai poder atender. Devolve o ID do bloqueio, ou nulo se não deu. */
   async block(
     professional: Professional | null,
     from: number,
     to: number,
     reason: string,
-  ): Promise<number> {
+  ): Promise<string | null> {
     const { shop, rules, desk, log } = this.#setup;
-    const outcome = await desk.attempt("staff", () =>
-      createTimeBlock(
-        {
-          tenantId: shop.id,
-          actor: this.#actor,
-          professionalId: professional?.id ?? null,
-          startsAt: new Date(from),
-          endsAt: new Date(to),
-          reason,
-        },
-        desk.key("bloquear"),
-        desk.now,
-      ),
+    const [key, now] = [desk.key("bloquear"), desk.now];
+    const wanted = {
+      tenantId: shop.id,
+      actor: this.#actor,
+      professionalId: professional?.id ?? null,
+      startsAt: new Date(from),
+      endsAt: new Date(to),
+      reason,
+    };
+    const outcome = await desk.attempt(
+      "staff",
+      () => createTimeBlock(wanted, key, now),
+      ({ block }) => block.id,
     );
-    if ("refused" in outcome) return 0;
+    if ("refused" in outcome) return null;
     const { block, affected } = outcome.done;
     const ids = affected.map(({ id }) => id);
     rules.block(
       { id: block.id, professionalId: professional?.id ?? null, from, to, affected: new Set(ids) },
-      desk.now.getTime(),
+      now.getTime(),
     );
     log.count("bloqueio");
-    this.#checkAffected(
+    await this.#checkAffected(
       ids,
       (row) =>
         (professional?.id ?? row.professionalId) === row.professionalId &&
         row.blockedFrom < to &&
-        from < row.blockedUntil &&
-        isActive(row),
+        from < row.blockedUntil,
     );
     this.#treat(ids);
-    return ids.length;
+    return block.id;
   }
 
   async unblock(id: string): Promise<void> {
@@ -459,8 +511,8 @@ export class Team {
     if ("done" in outcome) rules.unblock(id, desk.now.getTime());
   }
 
-  /** O dia em que ninguém lembrou que era feriado. */
-  async closeOn(date: string, name: string): Promise<void> {
+  /** O dia em que ninguém lembrou que era feriado. Devolve o ID, ou nulo se não deu. */
+  async closeOn(date: string, name: string): Promise<string | null> {
     const { shop, rules, desk, log } = this.#setup;
     const outcome = await desk.attempt("staff", () =>
       createClosure(
@@ -471,12 +523,24 @@ export class Team {
         desk.now,
       ),
     );
-    if ("refused" in outcome) return;
+    if ("refused" in outcome) return null;
     const { closure, affected } = outcome.done;
     const ids = affected.map(({ id }) => id);
     rules.close({ id: closure.id, date, affected: new Set(ids) }, desk.now.getTime());
     log.count("dia fechado de última hora");
+    const [opens, closes] = [instantOf(date, 0), instantOf(addDays(date, 1), 0)];
+    await this.#checkAffected(ids, (row) => row.blockedFrom < closes && opens < row.blockedUntil);
     this.#treat(ids);
+    return closure.id;
+  }
+
+  /** Não era feriado: o dia volta a abrir. */
+  async reopen(id: string): Promise<void> {
+    const { shop, rules, desk } = this.#setup;
+    const outcome = await desk.attempt("staff", () =>
+      deleteClosure(shop.id, id, this.#actor, desk.now),
+    );
+    if ("done" in outcome) rules.reopen(id, desk.now.getTime());
   }
 
   /** Muda os turnos de alguém. */
@@ -510,21 +574,34 @@ export class Team {
       desk.now.getTime(),
     );
     log.count("mudança de turno");
+    const { now } = this.#setup.timeline;
+    await this.#checkAffected(ids, (row) => {
+      const occupied = { from: row.blockedFrom, to: row.blockedUntil };
+      const isTheirs = row.professionalId === professional.id && row.startsAt > now;
+      return isTheirs && !rules.works(professional.id, occupied, now);
+    });
     this.#treat(ids);
   }
 
   /** A lista de atingidos é a mesma que se tira da agenda. */
-  #checkAffected(ids: readonly string[], isAffected: (row: Booked) => boolean): void {
-    const { agenda, log, timeline } = this.#setup;
-    const expected = [...agenda.rows.values()].filter(isAffected).map(({ id }) => id);
-    const missing = expected.filter((id) => !ids.includes(id));
-    const extra = ids.filter((id) => !expected.includes(id));
-    if (missing.length + extra.length === 0) return;
-    const detail = `faltaram ${missing.length} e sobraram ${extra.length}`;
-    log.report({ at: timeline.now, level: "broken", rule: "lista de atingidos errada", detail });
+  #checkAffected(ids: readonly string[], isAffected: (row: Booked) => boolean): Promise<void> {
+    const { agenda, log, timeline, verdicts } = this.#setup;
+    return verdicts.soon(() => {
+      const expected = [...agenda.rows.values()].filter((row) => isActive(row) && isAffected(row));
+      const missing = expected.filter(({ id }) => !ids.includes(id));
+      const extra = ids.filter((id) => {
+        const row = agenda.rows.get(id);
+        // Quem saiu da agenda neste instante ainda estava nela quando a lista foi feita.
+        const hasJustLeft = row && !isActive(row) && (row.closedAt ?? 0) >= timeline.now;
+        return !hasJustLeft && !expected.some((each) => each.id === id);
+      });
+      if (missing.length + extra.length === 0) return;
+      const detail = `faltaram ${missing.length} e sobraram ${extra.length}`;
+      log.report({ at: timeline.now, level: "broken", rule: "lista de atingidos errada", detail });
+    });
   }
 
-  /** Avisa quem ficou no caminho: liga e remarca, ou cancela e confia no aviso do WhatsApp. */
+  /** Trata com quem ficou no caminho: liga e remarca, ou muda sozinha e confia no aviso do robô. */
   #treat(ids: readonly string[]): void {
     const { agenda, people, timeline, random, log, desk } = this.#setup;
     ids.forEach((id, index) => {
@@ -538,18 +615,19 @@ export class Team {
           if (!row || !isActive(row) || row.startsAt < timeline.now) return;
           const person = await people.ofCustomer(row.customerId);
           if (!person) throw new Error("Um horário sem dono.");
-          const reliesOnNotice = person.hasWhatsapp && chance(random, 0.4);
-          if (reliesOnNotice) {
-            log.count("atingido avisado só pelo WhatsApp");
-            await desk.cancel(row, this.#actor);
-            return;
-          }
           const wish = {
             date: addDays(localOf(row.startsAt).date, 1),
             minute: localOf(row.startsAt).minute,
           };
-          const news = await this.#moveFor(person, row, wish);
-          log.say({ at: timeline.now, who: person.name, voice: "telefone", text: news });
+          const reliesOnNotice = person.hasWhatsapp && chance(random, 0.5);
+          if (!reliesOnNotice) {
+            const news = await this.#moveFor(person, row, wish);
+            log.say({ at: timeline.now, who: person.name, voice: "telefone", text: news });
+            return;
+          }
+          log.count("atingido avisado só pelo WhatsApp");
+          if (chance(random, 0.5)) await desk.cancel(row, this.#actor);
+          else await this.#move(row, wish);
         },
       );
     });
@@ -557,16 +635,18 @@ export class Team {
 
   /** O que dá errado em uma semana: gente doente, compromisso, manutenção. */
   planWeek(): void {
-    const { shop, timeline, random, rules } = this.#setup;
+    const { shop, timeline, random, rules, gather } = this.#setup;
     const { now } = timeline;
     const sick = pick(random, shop.team);
-    timeline.after(between(random, 1, 5) * DAY + 8 * HOUR, "alguém adoece", async () => {
+    const sickAt = now + between(random, 1, 5) * DAY + 8 * HOUR;
+    timeline.at(gather(sickAt, now), "alguém adoece", async () => {
       const { date } = localOf(timeline.now);
       await this.block(sick, timeline.now, instantOf(date, 24 * 60), "Doente");
     });
     for (let index = 0; index < 2; index += 1) {
       const professional = pick(random, shop.team);
-      timeline.after(between(random, 1, 6 * 24) * HOUR, "compromisso", async () => {
+      const plannedAt = now + between(random, 1, 6 * 24) * HOUR;
+      timeline.at(gather(plannedAt, now), "compromisso", async () => {
         const date = addDays(localOf(timeline.now).date, between(random, 1, 4));
         const from = instantOf(date, between(random, 36, 68) * 15);
         await this.block(

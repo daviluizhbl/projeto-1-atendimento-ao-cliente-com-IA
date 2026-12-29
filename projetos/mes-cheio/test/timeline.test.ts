@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { randomFrom } from "../../comum/sorteio.ts";
-import { Timeline } from "../src/timeline.ts";
+import { Timeline, type Task } from "../src/timeline.ts";
 
 const drain = (timeline: Timeline): string[] => {
   const labels: string[] = [];
@@ -42,13 +42,37 @@ void test("o que se marca para o passado acontece agora: o relógio não volta",
   assert.equal(timeline.now, 100);
 });
 
-void test("uma janela leva o relógio até o fim dela", () => {
+const labelsOf = (tasks: readonly Task[]): string[] => tasks.map(({ label }) => label);
+
+void test("uma janela leva o que cabe nela", () => {
   const timeline = new Timeline(0);
-  for (const at of [10, 12, 14, 30]) timeline.at(at, String(at), () => {});
-  assert.deepEqual(
-    timeline.takeWindow(5).map(({ label }) => label),
-    ["10", "12", "14"],
-  );
+  for (const at of [10, 12, 15, 30]) timeline.at(at, String(at), () => {});
+  assert.deepEqual(labelsOf(timeline.takeWindow(5)), ["10", "12", "15"]);
+  assert.deepEqual([timeline.now, timeline.next], [15, 30]);
+});
+
+void test("quem precisa do mundo parado não corre junto de ninguém", () => {
+  const timeline = new Timeline(0);
+  timeline.at(10, "antes", () => {});
+  timeline.alone(11, "conferência", () => {});
+  timeline.at(12, "depois", () => {});
+  const windows = [timeline.takeWindow(5), timeline.takeWindow(5), timeline.takeWindow(5)];
+  assert.deepEqual(windows.map(labelsOf), [["antes"], ["conferência"], ["depois"]]);
+});
+
+void test("cada tarefa de uma janela vê a sua hora, mesmo depois de esperar", async () => {
+  const timeline = new Timeline(0);
+  const seen: number[] = [];
+  const look = async (): Promise<void> => {
+    await new Promise((resolve) => setImmediate(resolve));
+    seen.push(timeline.now);
+    timeline.after(1, "seguinte", () => {});
+  };
+  for (const at of [10, 14]) timeline.at(at, String(at), look);
+  await Promise.all(timeline.takeWindow(5).map(async (task) => timeline.run(task)));
+  assert.deepEqual(seen, [10, 14]);
+  // O que a primeira marcou cai no meio da janela: é o próximo, e o relógio de fora não volta.
+  assert.equal(timeline.next, 11);
+  assert.deepEqual(labelsOf(timeline.takeWindow(5)), ["seguinte", "seguinte"]);
   assert.equal(timeline.now, 15);
-  assert.equal(timeline.next, 30);
 });

@@ -114,6 +114,56 @@ void test("feriado, bloqueio e turno novo valem a partir de quando foram feitos"
   assert.equal(ask("2027-03-04", later), 3);
 });
 
+void test("quem já estava marcado quando a regra mudou continua valendo", () => {
+  const { rules, person, service } = open("barbearia");
+  const rafael = person("Rafael Costa");
+  const [later, tuesday] = [now + HOUR, "2027-03-02"];
+  const asked = (id?: string) => ({
+    id,
+    professionalId: rafael,
+    service: service("Corte masculino"),
+    at: instantOf(tuesday, 15 * 60),
+  });
+  const problems = (id?: string) => rules.problems(asked(id), "staff", later);
+  assert.deepEqual(problems(), []);
+
+  const affected = new Set(["antigo"]);
+  const afternoon = { from: instantOf(tuesday, 14 * 60), to: instantOf(tuesday, 18 * 60) };
+  rules.block({ id: "b", professionalId: rafael, ...afternoon, affected }, later);
+  assert.deepEqual(problems("antigo"), []);
+  assert.deepEqual(problems("novo"), ["em horário bloqueado"]);
+  rules.unblock("b", later);
+
+  rules.close({ id: "f", date: tuesday, affected }, later);
+  assert.deepEqual(problems("antigo"), []);
+  assert.deepEqual(problems("novo"), ["fora do expediente"]);
+  rules.reopen("f", later);
+
+  const shifts = [{ weekday: 2, from: 9 * 60, to: 12 * 60 }];
+  rules.changeRota({ professionalId: rafael, shifts, breaks: [], affected }, later);
+  assert.deepEqual(problems("antigo"), []);
+  assert.deepEqual(problems("novo"), ["fora do expediente"]);
+  assert.deepEqual(problems(), ["fora do expediente"]);
+});
+
+void test("na correria, vale a regra lida no começo, e o relógio de quem grava", () => {
+  const { rules, person, service } = open("barbearia");
+  const rafael = person("Rafael Costa");
+  const tuesday = "2027-03-02";
+  const asked = {
+    professionalId: rafael,
+    service: service("Corte masculino"),
+    at: instantOf(tuesday, 15 * 60),
+  };
+  const closedAt = now + 500;
+  rules.close({ id: "f", date: tuesday, affected: new Set() }, closedAt);
+  assert.deepEqual(rules.problems(asked, "staff", now + 900), ["fora do expediente"]);
+  // A transação começou antes de o dia fechar, e o turno que ela leu ainda valia.
+  assert.deepEqual(rules.problems(asked, "staff", now + 900, now + 400), []);
+  // Já o passado se mede por quem grava.
+  assert.deepEqual(rules.problems(asked, "staff", asked.at + HOUR, now + 400), ["no passado"]);
+});
+
 void test("cada regra do cliente é cobrada, e a equipe só responde ao expediente", () => {
   const { rules, person, service } = open("clinica");
   const helena = person("Helena Prado");

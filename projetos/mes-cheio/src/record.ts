@@ -55,7 +55,7 @@ export class Record {
   }
 
   /** O que se dizia quando o achado apareceu. */
-  aroundOf({ who, at }: Finding, before = 8, after = 3): string {
+  aroundOf({ who, at }: Finding, before = 24, after = 4): string {
     const mine = this.lines.filter((line) => line.who === who);
     const next = mine.findIndex((line) => line.at > at);
     const middle = next < 0 ? mine.length : next;

@@ -60,15 +60,23 @@ export class Audit {
       const { ghosts, surprises } = compare(believed, actual);
       log.count("pessoa conferida");
       log.count("horário conferido", actual.length);
+      const hadToGuess = person.mind.isGuessing;
+      person.mind.isGuessing = false;
+      if (ghosts.length + surprises.length === 0) continue;
+      // Uma queixa por erro: dali em diante, ela já sabe.
+      person.mind.visits = [...actual].sort((a, b) => a.at - b.at);
+      if (hadToGuess) {
+        const rule = "o aviso não disse qual horário mudou, e a pessoa entendeu o errado";
+        const detail = surprises.map(tell).join("; ");
+        log.report({ at: timeline.now, level: "odd", rule, detail, who: person.name });
+        continue;
+      }
       for (const visit of ghosts) {
         this.#complain("a pessoa acha que tem um horário que não existe", tell(visit), person.name);
       }
       for (const visit of surprises) {
         this.#complain("há um horário que a pessoa não sabe que tem", tell(visit), person.name);
       }
-      // Uma queixa por erro: dali em diante, ela já sabe.
-      if (ghosts.length + surprises.length > 0)
-        person.mind.visits = [...actual].sort((a, b) => a.at - b.at);
     }
   }
 

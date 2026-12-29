@@ -1,8 +1,10 @@
 // `npm start -- --plano barbearia --semente 1 --dias 31 --rede ruim`
+// `npm start -- --plano barbearia --ritmo correria --dias 3`
 
 import { parseArgs } from "node:util";
 import { runMonth } from "./month.ts";
 import { CALM, ROUGH } from "./network.ts";
+import { isRush, PACES, type PaceName } from "./pace.ts";
 import { PLANS, type PlanName } from "./plans.ts";
 import { stamp } from "./record.ts";
 
@@ -10,8 +12,10 @@ const { values } = parseArgs({
   options: {
     plano: { type: "string", default: "barbearia" },
     semente: { type: "string", default: "1" },
-    dias: { type: "string", default: "31" },
+    dias: { type: "string" },
     rede: { type: "string", default: "ruim" },
+    /** `lotado`: gente demais. `correria`: tudo ao mesmo tempo, e o mês não se repete igual. */
+    ritmo: { type: "string", default: "normal" },
     /** Mostra a conversa destas pessoas, separadas por vírgula. */
     conversa: { type: "string" },
     /** Mostra o que se dizia em volta de cada achado. */
@@ -23,12 +27,19 @@ const isPlan = (name: string): name is PlanName => name in PLANS;
 const { plano: plan } = values;
 if (!isPlan(plan)) throw new Error(`Os planos são: ${Object.keys(PLANS).join(", ")}.`);
 
+const isPace = (name: string): name is PaceName => name in PACES;
+if (!isPace(values.ritmo)) {
+  throw new Error(`Ritmo desconhecido. Use ${Object.keys(PACES).join(", ")}.`);
+}
+const pace = PACES[values.ritmo];
+const isCrowded = isRush(pace);
 const started = performance.now();
-const { log, digest } = await runMonth({
+const { log, digest, contended } = await runMonth({
   plan,
   seed: Number(values.semente),
-  days: Number(values.dias),
+  days: Number(values.dias ?? (isCrowded ? 5 : 31)),
   faults: values.rede === "boa" ? CALM : ROUGH,
+  pace,
   onDay: (date, { findings }) => {
     const broken = findings.filter(({ level }) => level === "broken").length;
     console.error(
@@ -60,5 +71,13 @@ for (const finding of values.trechos ? log.findings : []) {
 for (const name of values.conversa?.split(",") ?? []) {
   console.log(`\n== ${name}\n${log.transcriptOf(name)}`);
 }
-console.log(`\nResumo ${digest}, em ${((performance.now() - started) / 1000).toFixed(1)} s`);
+if (contended) {
+  const { peak, waiting, waits, samples, deadlocks } = contended;
+  console.log(
+    `\nAté ${peak} transações ao mesmo tempo. Em ${waits} de ${samples} olhadas havia alguma ` +
+      `esperando outra, até ${waiting} de uma vez. Impasses: ${deadlocks}.`,
+  );
+}
+const seconds = ((performance.now() - started) / 1000).toFixed(1);
+console.log(isCrowded ? `\nEm ${seconds} s` : `\nResumo ${digest}, em ${seconds} s`);
 process.exit(log.findings.some(({ level }) => level === "broken") ? 1 : 0);

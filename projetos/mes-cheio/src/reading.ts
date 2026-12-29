@@ -22,7 +22,12 @@ export type Change =
   | { kind: "cancel"; visit: Visit };
 
 /** Um parágrafo do robô, com a lista que vier junto dele. */
-export type Saying =
+export type Saying = Said & {
+  /** Quando a mensagem saiu, se importa: ela pode ser lida horas depois. */
+  sentAt?: number;
+};
+
+type Said =
   | { kind: "greeting"; business: string; assistant: string }
   /** Uma lista de caminhos: o menu, ou o que fazer depois de um "não". */
   | { kind: "paths"; intro: string; choices: Choice<Path>[] }

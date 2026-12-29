@@ -19,6 +19,36 @@ export const THANKS = [
 export const NUDGES = ["?", "oi?", "alguém?", "e aí?", "Oi"];
 export const GIVE_UP = ["deixa pra lá", "desisto", "sair", "voltar"];
 export const NO_THANKS = ["não, obrigado", "Não, obrigada!", "agora não, valeu"];
+/** Ao aviso de uma mudança, quando ela não atrapalha. */
+export const NOTED = [
+  "ok",
+  "Ok, obrigada",
+  "beleza",
+  "tá bom",
+  "tudo bem",
+  "combinado",
+  "sem problemas",
+  "obrigado por avisar",
+  "Obrigada pelo aviso!",
+  "👍",
+];
+/** Ao aviso de um horário novo que não serve. */
+export const CANNOT = [
+  "não posso",
+  "não vou poder ir",
+  "não vou conseguir",
+  "nesse horário não consigo",
+  "esse horário não dá pra mim",
+  "infelizmente não posso",
+];
+/** Ao aviso de cancelamento, que convida a marcar outro. */
+export const ANOTHER = [
+  "sim",
+  "quero marcar outro",
+  "quero outro horário",
+  "sim, quero marcar outro",
+  "quero remarcar",
+];
 export const WANT_PERSON = [
   "atendente",
   "quero falar com uma pessoa",

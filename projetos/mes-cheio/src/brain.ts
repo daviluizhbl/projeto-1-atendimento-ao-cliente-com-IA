@@ -2,14 +2,25 @@
 // a cada frase do robô. Aqui não há rede nem relógio: quem demora e escreve é `person.ts`.
 
 import { pick, type Random } from "../../comum/sorteio.ts";
-import { isSame, learn } from "./beliefs.ts";
+import {
+  isSame,
+  keepWhatWasTold,
+  learn,
+  revise,
+  wasTold,
+  type News,
+  type Told,
+} from "./beliefs.ts";
 import { addDays, daysBetween, instantOf, localOf } from "./local.ts";
 import {
+  ANOTHER,
+  CANNOT,
   COMPLAINTS,
   dayWords,
   GIVE_UP,
   GREETINGS,
   NO_THANKS,
+  NOTED,
   noTo,
   QUESTIONS,
   THANKS,
@@ -20,7 +31,8 @@ import {
   yesTo,
 } from "./phrases.ts";
 import type { Change, Choice, Path, Saying, Subject, Visit } from "./reading.ts";
-import type { Professional, Service } from "./shop.ts";
+import { professionalNamed, serviceNamed } from "./rules.ts";
+import type { Professional, Service, Shop } from "./shop.ts";
 import { chance } from "./streams.ts";
 import { HOUR } from "./timeline.ts";
 
@@ -55,6 +67,8 @@ export interface Traits {
 
 export interface Mind {
   visits: Visit[];
+  /** O que ouviu de alguém, e não leu. */
+  told: Told[];
   goal: Goal | null;
   /** O dia e o horário que escolheu ou escreveu: é o que espera ver em seguida. */
   chosen: { date?: string; at?: number };
@@ -68,8 +82,12 @@ export interface Mind {
    * não entendeu. Aí ninguém estranha o que vier.
    */
   isExcused: boolean;
+  /** Teve de adivinhar qual dos horários dela a equipe mudou: o aviso só diz o novo. */
+  isGuessing: boolean;
   /** Acabou de dizer que não quer mais nada. */
   isLeaving: boolean;
+  /** O que acabou de responder a um aviso que não perguntava nada. */
+  replied: string | null;
   /** Falaram que alguém da equipe continua por ali. */
   withTeam: boolean;
   optedOut: boolean;
@@ -79,40 +97,34 @@ export interface Mind {
 
 export const freshMind = (): Mind => ({
   visits: [],
+  told: [],
   goal: null,
   chosen: {},
   moving: null,
   correction: null,
   isExcused: false,
+  isGuessing: false,
   isLeaving: false,
+  replied: null,
   withTeam: false,
   optedOut: false,
   patience: 4,
 });
 
-/** O que alguém do negócio conta na hora: sai um horário, entra outro, ou as duas coisas. */
-export interface News {
-  gone?: Visit;
-  gained?: Visit;
+/** Soube por telefone, no balcão ou pela tela da página: não precisa ler nada para acreditar. */
+export function hear(mind: Mind, news: News, now: number): void {
+  mind.visits = revise(mind.visits, news);
+  mind.told.push({ ...news, at: now });
+  const goal = follow(mind.goal, news);
+  if (mind.goal && !goal) mind.chosen = {};
+  mind.goal = goal;
 }
 
-/** Soube por telefone, no balcão ou pela tela da página: não precisa ler nada para acreditar. */
-export function hear(mind: Mind, { gone, gained }: News): void {
-  const isOld = (visit: Visit) =>
-    [gone, gained].some((each) => each !== undefined && isSame(each, visit));
-  const others = mind.visits.filter((visit) => !isOld(visit));
-  mind.visits = (gained ? [...others, gained] : others).sort((a, b) => a.at - b.at);
-
-  const { goal } = mind;
+/** O que ela ia fazer com um horário que mudou passa a ser com o novo. Se ele sumiu, com nenhum. */
+export function follow(goal: Goal | null, { gone, gained }: News): Goal | null {
   const isAbout = (goal?.kind === "cancel" || goal?.kind === "reschedule") && gone !== undefined;
-  if (!isAbout || !isSame(goal.visit, gone)) return;
-  // O que ela ia fazer com o horário antigo passa a ser com o novo.
-  if (gained) {
-    goal.visit = gained;
-    return;
-  }
-  mind.goal = null;
-  mind.chosen = {};
+  if (!isAbout || !isSame(goal.visit, gone)) return goal;
+  return gained ? { ...goal, visit: gained } : null;
 }
 
 /** Uma pergunta de sim ou não que a pessoa respondeu com "sim". */
@@ -137,6 +149,7 @@ export interface Context {
   traits: Traits;
   /** Se o negócio costuma estar aberto nessa hora. Todo mundo sabe, mais ou menos. */
   isOpen: (at: number) => boolean;
+  shop: Shop;
 }
 
 /** "Às 8h30", onde só se abre às 18, é da noite: quem quer de manhã precisa dizer. */
@@ -154,6 +167,7 @@ export function open(mind: Mind, context: Context): Reaction {
   const reaction = { ...silence(), expects: true };
   mind.chosen = {};
   mind.correction = null;
+  mind.replied = null;
   mind.patience = 4;
   if (!goal) return silence();
   const say = (text: string) => ({ ...reaction, says: [text] });
@@ -201,25 +215,47 @@ const firstName = (name: string): string => name.split(" ")[0] ?? name;
 export function react(mind: Mind, sayings: readonly Saying[], context: Context): Reaction {
   const reaction = silence();
   const hadGoal = mind.goal !== null;
+  // Escreveu com erro, por exemplo: aí é natural que ele não tenha entendido.
+  const hasTripped = mind.isExcused;
   if (sayings.some(({ kind }) => EXPLAINS.has(kind))) mind.isExcused = true;
   catchUp(mind, context.now);
   for (const saying of sayings) absorb(mind, saying, reaction);
-  if (mind.isLeaving && sayings.some(({ kind }) => kind === "misunderstood")) {
-    const detail = "ela disse que não queria mais nada";
-    reaction.odd.push({ rule: "o robô não a deixou ir embora", detail });
-  }
+  if (!hasTripped) reaction.odd.push(...findDeafness(mind, sayings));
   mind.isLeaving = false;
+  mind.replied = null;
   if (mind.withTeam) return reaction;
   // Uma pergunta que já teve desfecho, na mesma leva de mensagens, não espera resposta.
   const settled = sayings.findLastIndex(({ kind }) => SETTLED.has(kind));
-  const question = sayings.slice(settled + 1).findLast(isQuestion);
+  const recent = sayings.slice(settled + 1);
+  const question = recent
+    .filter((saying, index) => !isOldNews(mind, saying, recent.slice(index + 1)))
+    .findLast(isQuestion);
   if (question) answer(mind, question, context, reaction);
   const isDone = hadGoal && mind.goal === null && reaction.says.length === 0;
   if (isDone && chance(context.random, context.traits.polite)) {
     reaction.says.push(pick(context.random, THANKS));
   }
+  const notice = recent.findLast(isNotice);
+  const isFree = !question && !hadGoal && mind.goal === null;
+  if (notice && isFree) answerNotice(mind, notice, context, reaction);
   if (mind.patience <= 0 && mind.goal) return giveUp(mind, context, reaction);
   return reaction;
+}
+
+/** O que ela disse foi claro, e a resposta do robô mostra que ele não ouviu. */
+function findDeafness({ isLeaving, replied }: Mind, sayings: readonly Saying[]): Reaction["odd"] {
+  // Mandou áudio, e o robô avisou que não ouve áudio.
+  if (sayings.some(({ kind }) => kind === "unreadable")) return [];
+  const isLost = sayings.some(({ kind }) => kind === "misunderstood");
+  const showsMenu = sayings.some(
+    (saying) => saying.kind === "paths" && saying.intro === "Como posso ajudar?",
+  );
+  if (isLeaving && isLost) {
+    const detail = "ela disse que não queria mais nada";
+    return [{ rule: "o robô não a deixou ir embora", detail }];
+  }
+  if (replied === null || !(isLost || showsMenu)) return [];
+  return [{ rule: "o robô não entendeu a resposta a um aviso", detail: `ela disse "${replied}"` }];
 }
 
 /** O tempo passou enquanto ela pensava: o que era ontem passa a ser hoje, e o que passou, passou. */
@@ -274,11 +310,25 @@ const ASKS: ReadonlySet<Saying["kind"]> = new Set<Question["kind"]>([
 
 export const isQuestion = (saying: Saying): saying is Question => ASKS.has(saying.kind);
 
+type Notice = Extract<Saying, { kind: "notice" }>;
+const isNotice = (saying: Saying): saying is Notice => saying.kind === "notice";
+
+/** O lembrete de um horário que, ela já sabe, mudou depois que a mensagem saiu. */
+function isOldNews(mind: Mind, saying: Saying, later: readonly Saying[]): boolean {
+  if (saying.kind !== "attendance") return false;
+  const { visit } = saying;
+  if (mind.visits.some((each) => isSame(each, visit))) return false;
+  return wasTold(mind.told, saying, visit) || later.some(isNotice);
+}
+
 /** O que a frase muda no que ela sabe, antes de pensar em responder. */
 function absorb(mind: Mind, saying: Saying, reaction: Reaction): void {
-  const { visits, isAmbiguous } = learn(mind.visits, saying, mind.moving);
-  mind.visits = visits;
+  // Mesmo que o "sim" fosse a outra pergunta, ela sabe o que tinha pedido para mudar.
+  const moving = mind.moving ?? (mind.goal?.kind === "reschedule" ? mind.goal.visit : null);
+  const { visits, isAmbiguous } = learn(mind.visits, saying, moving);
+  mind.visits = keepWhatWasTold(visits, mind.told, saying);
   if (isAmbiguous) {
+    mind.isGuessing = true;
     reaction.odd.push({
       rule: "aviso de mudança não diz qual horário mudou",
       detail: "a pessoa tinha mais de um horário do mesmo serviço",
@@ -588,6 +638,48 @@ function mismatch(
   return change.cents === goal.service.cents ? null : { detail: "o preço não é o da tabela" };
 }
 
+/** Um aviso que não pergunta nada. A maioria só lê; uns agradecem, e uns poucos não podem. */
+function answerNotice(
+  mind: Mind,
+  notice: Notice,
+  { random, shop, now }: Context,
+  reaction: Reaction,
+): void {
+  const { change, visit } = notice;
+  const mood = random();
+  const say = (text: string): void => {
+    mind.replied = text;
+    reaction.says.push(text);
+  };
+  if (mood < 0.2) return say(pick(random, NOTED));
+  // O que já se combinou por telefone não tem o que discutir.
+  const isSettled = change === "booked" || wasTold(mind.told, notice, visit);
+  if (isSettled || mood > 0.4 || visit.at <= now) return;
+  if (change === "rescheduled") {
+    mind.goal = backOutOf(visit, random);
+    reaction.expects = true;
+    return say(pick(random, CANNOT));
+  }
+  const service = serviceNamed(shop, visit.service);
+  if (!service) return;
+  const wish = { date: addDays(localOf(visit.at).date, pick(random, [0, 1, 2, 3])), minute: null };
+  const professional = professionalNamed(shop, visit.professional) ?? null;
+  mind.goal = { kind: "book", service, professional, wish };
+  mind.patience = 4;
+  reaction.expects = true;
+  say(pick(random, ANOTHER));
+}
+
+/** Não vai poder ir: desiste do horário ou pede outro. */
+const backOutOf = (visit: Visit, random: Random): Goal =>
+  chance(random, 0.5)
+    ? { kind: "cancel", visit }
+    : {
+        kind: "reschedule",
+        visit,
+        wish: { date: addDays(localOf(visit.at).date, pick(random, [1, 2, 3])), minute: null },
+      };
+
 function answerAttendance(mind: Mind, visit: Visit, context: Context, reaction: Reaction): void {
   const { random, traits } = context;
   if (!mind.visits.some((each) => isSame(each, visit))) {
@@ -606,14 +698,7 @@ function answerAttendance(mind: Mind, visit: Visit, context: Context, reaction: 
     reaction.says.push(yesTo(random, "attendance"));
     return;
   }
-  const { date } = localOf(visit.at);
-  mind.goal = chance(random, 0.5)
-    ? { kind: "cancel", visit }
-    : {
-        kind: "reschedule",
-        visit,
-        wish: { date: addDays(date, pick(random, [1, 2, 3])), minute: null },
-      };
+  mind.goal = backOutOf(visit, random);
   mind.chosen = {};
   mind.patience = 4;
   reaction.says.push(noTo(random, "attendance"));

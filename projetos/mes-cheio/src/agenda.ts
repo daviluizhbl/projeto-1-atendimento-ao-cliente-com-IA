@@ -39,18 +39,23 @@ const OCCUPYING: ReadonlySet<AppointmentStatus> = new Set([
 ]);
 const ACTIVE: ReadonlySet<AppointmentStatus> = new Set(["pending_confirmation", "confirmed"]);
 export const isActive = ({ status }: Booked): boolean => ACTIVE.has(status);
+/** Ninguém mais pode ficar com esse horário. */
+export const isOccupying = ({ status }: Booked): boolean => OCCUPYING.has(status);
 
 export class Agenda {
   readonly rows = new Map<string, Booked>();
   readonly #admin: Admin;
   readonly #shop: Shop;
   readonly #timeline: Timeline;
+  readonly #slack: number;
   #since = 0;
 
-  constructor(admin: Admin, shop: Shop, timeline: Timeline) {
+  /** `slack`: quanto uma mudança pode trazer de atraso no relógio, por ter corrido junto de outras. */
+  constructor(admin: Admin, shop: Shop, timeline: Timeline, slack: number) {
     this.#admin = admin;
     this.#shop = shop;
     this.#timeline = timeline;
+    this.#slack = slack;
   }
 
   /** Lê o que foi gravado desde a última vez. */
@@ -59,7 +64,7 @@ export class Agenda {
       where: { tenantId: this.#shop.id, updatedAt: { gte: new Date(this.#since) } },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
-    this.#since = this.#timeline.now;
+    this.#since = this.#timeline.now - this.#slack;
     return rows.flatMap((row) => {
       const after: Booked = {
         id: row.id,
@@ -85,10 +90,11 @@ export class Agenda {
     });
   }
 
-  /** O que ocupa a agenda, fora o agendamento `except`. */
-  busy(except?: string): Busy[] {
+  /** O que ocupa a agenda, fora o agendamento `except`. Com `since`, também o que saiu dela depois. */
+  busy(except?: string, since = Infinity): Busy[] {
     return [...this.rows.values()]
-      .filter((row) => OCCUPYING.has(row.status) && row.id !== except)
+      .filter((row) => isOccupying(row) || (row.closedAt ?? -Infinity) >= since)
+      .filter(({ id }) => id !== except)
       .map(({ professionalId, blockedFrom, blockedUntil }) => ({
         professionalId,
         from: blockedFrom,

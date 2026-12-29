@@ -3,6 +3,7 @@
 
 import { between, pick, type Random } from "../../comum/sorteio.ts";
 import {
+  follow,
   freshMind,
   hear,
   isQuestion,
@@ -11,14 +12,15 @@ import {
   type Accepted,
   type Goal,
   type Mind,
-  type News,
   type Reaction,
   type Traits,
 } from "./brain.ts";
+import type { News } from "./beliefs.ts";
 import type { Network, Phone, Shown } from "./network.ts";
 import { GREETINGS, isYes, noTo, NUDGES, withTypo } from "./phrases.ts";
 import { read, type Saying } from "./reading.ts";
 import type { Record as Log } from "./record.ts";
+import type { Shop } from "./shop.ts";
 import { chance, wait } from "./streams.ts";
 import { HOUR, MINUTE, SECOND, type Timeline } from "./timeline.ts";
 
@@ -37,6 +39,7 @@ export interface Surroundings {
   isCalm: boolean;
   /** Se o negócio costuma estar aberto nessa hora. */
   isOpen: (at: number) => boolean;
+  shop: Shop;
 }
 
 export interface Identity {
@@ -49,15 +52,26 @@ export interface Identity {
   traits: Traits;
 }
 
+/** O que ela queria e esperava ver antes de ler as mensagens a que responde. */
+type Before = Pick<Mind, "goal" | "chosen">;
+
 /** O que está sendo digitado. */
 interface Draft {
   /** A que responde. */
   to: Shown[];
-  /** O que ela esperava ver antes de escrever isto. */
-  chosen: Mind["chosen"];
+  before: Before;
   /** Quantas mensagens faltam mandar. */
   left: number;
   isDropped: boolean;
+  /** Chegou outra mensagem enquanto digitava, e ela não viu. */
+  isBlind: boolean;
+}
+
+/** Um "sim", e se ela o mandou sem ver a última mensagem que tinha chegado. */
+export interface Yes {
+  accepted: Accepted;
+  at: number;
+  isBlind: boolean;
 }
 
 /** Sem resposta por este tempo, há algo errado do lado de lá. */
@@ -79,8 +93,12 @@ export class Person implements Phone {
   readonly traits: Traits;
   readonly mind: Mind = freshMind();
   /** Os "sim" que deu, e que ninguém usou ainda. */
-  readonly yeses: { accepted: Accepted; at: number }[] = [];
+  readonly yeses: Yes[] = [];
   offlineUntil = 0;
+  /** Na disputa por um horário: o "sim" ao resumo sai nesta hora, junto com o de todo mundo. */
+  confirmsAt = -Infinity;
+  /** Alguém da equipe está com a conversa dela aberta: quem responde é essa pessoa, e não o robô. */
+  isAttended = false;
   /** Disse "não" logo depois do "sim": se marcarem, vai cancelar. */
   #regrets = false;
   #unread: Shown[] = [];
@@ -123,9 +141,10 @@ export class Person implements Phone {
 
   /** Quer alguma coisa e pega o celular. Falso se já estava ocupada com outra. */
   want(goal: Goal): boolean {
+    if (!this.hasWhatsapp) throw new Error("Quem não tem WhatsApp não escreve por ele.");
     if (this.isBusy) return false;
     this.mind.goal = goal;
-    this.#write(open(this.mind, this.#context()), []);
+    this.#write(open(this.mind, this.#context()), [], this.#before());
     return true;
   }
 
@@ -162,7 +181,10 @@ export class Person implements Phone {
     // Com a conversa aberta, quase sempre se vê que chegou outra, e se lê antes de mandar.
     if (this.#draft) {
       if (chance(this.#random, 0.85)) this.#dropDraft(this.#draft);
-      else this.#trippedAt = timeline.now;
+      else {
+        this.#trippedAt = timeline.now;
+        this.#draft.isBlind = true;
+      }
     }
     if (this.#lookAt !== null) return;
     // Às vezes a mensagem chega e só é vista, ou respondida, horas depois.
@@ -182,7 +204,9 @@ export class Person implements Phone {
 
   /** Alguém do negócio falou com ela, por telefone ou no balcão, ou ela viu na página. */
   hear(news: News): void {
-    hear(this.mind, news);
+    hear(this.mind, news, this.#around.timeline.now);
+    const before = this.#draft?.before;
+    if (before) before.goal = follow(before.goal, news);
   }
 
   /** O assunto foi resolvido por uma pessoa. */
@@ -192,7 +216,9 @@ export class Person implements Phone {
     this.mind.chosen = {};
     this.mind.moving = null;
     this.#waitingSince = null;
-    if (this.#draft) this.#dropDraft(this.#draft);
+    // O que ia escrever perdeu a graça.
+    if (this.#draft) this.#draft.isDropped = true;
+    this.#draft = null;
   }
 
   get #lastSentAt(): number {
@@ -204,7 +230,15 @@ export class Person implements Phone {
     random: this.#random,
     traits: this.traits,
     isOpen: this.#around.isOpen,
+    shop: this.#around.shop,
   });
+
+  #before(): Before {
+    const { goal, chosen } = this.mind;
+    // O desejo muda aos poucos, no lugar: guarda uma cópia.
+    const isTimed = goal?.kind === "book" || goal?.kind === "reschedule";
+    return { goal: isTimed ? { ...goal, wish: { ...goal.wish } } : goal, chosen };
+  }
 
   #look(): void {
     const { network, log, timeline, call } = this.#around;
@@ -217,6 +251,7 @@ export class Person implements Phone {
     const lastSentAt = messages.at(-1)?.sentAt ?? timeline.now;
     const isMissingOne = network.missedSince(this) !== null;
     this.mind.isExcused = isMissingOne || lastSentAt - this.#trippedAt < EXCUSE;
+    const before = this.#before();
     const reaction = react(this.mind, sayings, this.#context());
     const isScrambled = network.wasScrambled(this, lastSentAt);
     for (const { rule, detail } of reaction.odd) {
@@ -234,7 +269,8 @@ export class Person implements Phone {
       return;
     }
     if (reaction.calls) call(this);
-    this.#write(reaction, sayings.some(isQuestion) ? messages : []);
+    const isAnswering = sayings.some(isQuestion) || this.mind.replied !== null;
+    this.#write(reaction, isAnswering ? messages : [], before);
   }
 
   #read({ text, sentAt }: Shown): Saying[] {
@@ -243,7 +279,7 @@ export class Person implements Phone {
       if (saying.kind === "stopped" || saying.kind === "resumed") {
         this.#muting.push({ at: sentAt, isMuted: saying.kind === "stopped" });
       }
-      if (saying.kind !== "unknown") return saying;
+      if (saying.kind !== "unknown") return { ...saying, sentAt };
       // O que não se reconhece ou é da equipe, ou é um texto que ninguém previu.
       const isKnown = knownTexts.has(saying.text) || saying.text.startsWith(FROM_TEAM);
       if (!isKnown) {
@@ -260,16 +296,17 @@ export class Person implements Phone {
     });
   }
 
-  #write({ says, expects, accepts }: Reaction, to: Shown[]): void {
+  #write({ says, expects, accepts }: Reaction, to: Shown[], before: Before): void {
     if (says.length === 0) return;
     const { timeline } = this.#around;
     const random = this.#random;
     const isAnswering = to.length > 0;
     const texts = this.#phrase(says, isAnswering);
     const hasTypo = !says.every((text) => texts.includes(text));
-    const draft: Draft = { to, chosen: this.mind.chosen, left: texts.length, isDropped: false };
+    const draft: Draft = { to, before, left: texts.length, isDropped: false, isBlind: false };
     this.#draft = draft;
     let delay = wait(random, 2 * SECOND, 25 * SECOND);
+    if (accepts?.kind === "book") delay = Math.max(delay, this.confirmsAt - timeline.now);
     for (const [index, text] of texts.entries()) {
       if (index > 0) delay += wait(random, SECOND, 6 * SECOND);
       timeline.after(delay, "escreve", () => {
@@ -277,7 +314,7 @@ export class Person implements Phone {
         draft.left -= 1;
         if (draft.left === 0) {
           this.#draft = null;
-          if (accepts) this.#accept(accepts);
+          if (accepts) this.#accept(accepts, draft.isBlind);
         }
         this.#send(text, isAnswering);
         const isLate = isAnswering && timeline.now - this.#lastSentAt > PATIENCE_OF_ROBOT;
@@ -291,7 +328,8 @@ export class Person implements Phone {
   #dropDraft(draft: Draft): void {
     draft.isDropped = true;
     this.#draft = null;
-    this.mind.chosen = draft.chosen;
+    if (draft.to.length === 0) return;
+    Object.assign(this.mind, draft.before);
     this.#unread.unshift(...draft.to);
   }
 
@@ -327,10 +365,10 @@ export class Person implements Phone {
   }
 
   /** Disse "sim". Há quem repita, e quem mude de ideia no segundo seguinte. */
-  #accept(accepted: Accepted): void {
+  #accept(accepted: Accepted, isBlind: boolean): void {
     const { timeline } = this.#around;
     const random = this.#random;
-    this.yeses.push({ accepted, at: timeline.now });
+    this.yeses.push({ accepted, at: timeline.now, isBlind });
     const next = between(random, SECOND, 6 * SECOND);
     if (chance(random, 0.02)) {
       timeline.after(next, "repete o sim", () => this.#send("sim", false));
@@ -344,7 +382,8 @@ export class Person implements Phone {
     const { timeline, log, isCalm } = this.#around;
     const since = Math.max(timeline.now, this.offlineUntil);
     this.#waitingSince = since;
-    const isStillWaiting = () => this.#waitingSince === since && !this.mind.withTeam;
+    const isStillWaiting = () =>
+      this.#waitingSince === since && !this.mind.withTeam && !this.isAttended;
     timeline.at(since + TOO_LONG, "estranha o silêncio", () => {
       if (!isStillWaiting()) return;
       const rule = "ficou dois minutos sem resposta";

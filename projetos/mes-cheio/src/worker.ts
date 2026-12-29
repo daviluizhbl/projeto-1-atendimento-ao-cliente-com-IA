@@ -5,8 +5,9 @@ import type { MessagingProvider } from "@/server/modules/messaging/provider";
 import { findDueEvents, type EventRef } from "@/server/modules/outbox/due-events";
 import { processEvent, type EventHandlers } from "@/server/modules/outbox/process-event";
 import { cleanUp } from "@/server/modules/privacy/clean-up";
-import { between, type Random } from "../../comum/sorteio.ts";
+import type { Random } from "../../comum/sorteio.ts";
 import type { Admin } from "./database.ts";
+import { inPool } from "./pace.ts";
 import type { Record as Log } from "./record.ts";
 import { chance } from "./streams.ts";
 import { DAY, SECOND, type Timeline } from "./timeline.ts";
@@ -30,6 +31,10 @@ interface Setup {
   log: Log;
   handlers: EventHandlers;
   provider: MessagingProvider;
+  /** Quantos eventos trata ao mesmo tempo. */
+  hands: number;
+  /** O que já foi tratado, e em que tentativa: com dois workers, só um conta a história. */
+  done: Set<string>;
   /** A chance de morrer no meio de um evento. */
   crash: number;
   /** Avisa que uma mensagem saiu e o worker morreu antes de anotar. */
@@ -48,16 +53,10 @@ export class Worker {
   constructor(setup: Setup) {
     this.#setup = setup;
     this.#handlers = this.#withCrashes(setup.handlers);
-    this.#tidyUp();
   }
 
-  /** Há o que fazer: a varredura seguinte vem em até um segundo, como na vida. */
-  wake(): void {
-    const { timeline, random } = this.#setup;
-    this.#plan(timeline.now + between(random, 300, 1_300));
-  }
-
-  #plan(at: number): void {
+  /** Marca a varredura seguinte, se não houver outra mais cedo. */
+  wakeAt(at: number): void {
     if (this.#sweepAt !== null && this.#sweepAt <= at) return;
     this.#sweepAt = at;
     this.#setup.timeline.at(at, "varredura", async () => {
@@ -69,15 +68,15 @@ export class Worker {
   }
 
   async #sweep(): Promise<void> {
-    const { timeline, admin } = this.#setup;
+    const { timeline, admin, hands } = this.#setup;
     for (;;) {
       const due = await findDueEvents(BATCH, new Date(timeline.now));
       if (due.length === 0) break;
-      for (const event of await this.#inOrder(due)) await this.#process(event);
+      await inPool(await this.#inOrder(due), hands, (event) => this.#process(event));
     }
     const [next] = await admin.$queryRaw<{ at: Date | null }[]>`
       SELECT min(available_at) AS at FROM outbox_events WHERE status IN ('pending', 'processing')`;
-    if (next?.at) this.#plan(Math.max(next.at.getTime(), timeline.now + SECOND));
+    if (next?.at) this.wakeAt(Math.max(next.at.getTime(), timeline.now + SECOND));
   }
 
   /**
@@ -95,7 +94,7 @@ export class Worker {
   }
 
   async #process(ref: EventRef): Promise<void> {
-    const { timeline, admin, log, provider, onProcessed } = this.#setup;
+    const { timeline, admin, log, provider, done, onProcessed } = this.#setup;
     await processEvent(ref, {
       handlers: this.#handlers,
       resolveProvider: () => ({
@@ -117,6 +116,9 @@ export class Worker {
       });
     }
     const event = await admin.outboxEvent.findUniqueOrThrow({ where: { id: ref.id } });
+    const attempt = `${event.id} ${event.attempts}`;
+    if (done.has(attempt)) return;
+    done.add(attempt);
     log.count(`evento ${event.type}`);
     await onProcessed({ ...event, tenantId: ref.tenantId });
   }
@@ -150,13 +152,12 @@ export class Worker {
       },
     };
   }
+}
 
-  /** A limpeza diária do que venceu. */
-  #tidyUp(): void {
-    const { timeline } = this.#setup;
-    timeline.after(DAY, "limpeza", async () => {
-      await cleanUp({ now: new Date(timeline.now), signal: new AbortController().signal });
-      this.#tidyUp();
-    });
-  }
+/** A limpeza diária do que venceu. */
+export function keepTidy(timeline: Timeline): void {
+  timeline.after(DAY, "limpeza", async () => {
+    await cleanUp({ now: new Date(timeline.now), signal: new AbortController().signal });
+    keepTidy(timeline);
+  });
 }

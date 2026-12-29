@@ -1,5 +1,7 @@
 // A fila do que ainda vai acontecer, em tempo virtual. Nada espera: o relógio salta para a hora da
-// próxima tarefa. Com a mesma semente, a ordem é sempre a mesma.
+// próxima tarefa. Com a mesma semente, e uma tarefa de cada vez, a ordem é sempre a mesma.
+
+import { AsyncLocalStorage } from "node:async_hooks";
 
 export const SECOND = 1_000;
 export const MINUTE = 60 * SECOND;
@@ -11,6 +13,8 @@ export interface Task {
   /** O que é, para o relatório e para quem depura. */
   label: string;
   run: () => void | Promise<void>;
+  /** Precisa do mundo parado: não corre junto de nenhuma outra. */
+  isAlone: boolean;
 }
 
 interface Entry extends Task {
@@ -25,13 +29,15 @@ export class Timeline {
   #heap: Entry[] = [];
   #scheduled = 0;
   #now: number;
+  /** As que correm juntas não têm todas a mesma hora: cada uma vê a sua. */
+  readonly #mine = new AsyncLocalStorage<number>();
 
   constructor(start: number) {
     this.#now = start;
   }
 
   get now(): number {
-    return this.#now;
+    return this.#mine.getStore() ?? this.#now;
   }
 
   get size(): number {
@@ -40,13 +46,27 @@ export class Timeline {
 
   /** Marca para uma hora. No passado, vira "agora": o relógio não volta. */
   at(instant: number, label: string, run: Task["run"]): void {
-    const entry = { at: Math.max(instant, this.#now), label, run, order: this.#scheduled++ };
-    this.#heap.push(entry);
-    this.#rise(this.#heap.length - 1);
+    this.#push({ at: instant, label, run, isAlone: false });
   }
 
   after(wait: number, label: string, run: Task["run"]): void {
-    this.at(this.#now + wait, label, run);
+    this.at(this.now + wait, label, run);
+  }
+
+  /** O mesmo que `at`, para quem olha o conjunto e não pode ver nada pela metade. */
+  alone(instant: number, label: string, run: Task["run"]): void {
+    this.#push({ at: instant, label, run, isAlone: true });
+  }
+
+  /** Faz a tarefa na hora dela, por mais que as outras já tenham andado. */
+  run({ at, run }: Pick<Task, "at" | "run">): void | Promise<void> {
+    return this.#mine.run(at, run);
+  }
+
+  #push(task: Task): void {
+    const at = Math.max(task.at, this.now);
+    this.#heap.push({ ...task, at, order: this.#scheduled++ });
+    this.#rise(this.#heap.length - 1);
   }
 
   /** A hora da próxima tarefa, ou nulo se não há nenhuma. */
@@ -63,20 +83,25 @@ export class Timeline {
       this.#heap[0] = last;
       this.#sink(0);
     }
-    this.#now = first.at;
+    this.#now = Math.max(this.#now, first.at);
     return first;
   }
 
-  /** Tudo o que cai entre a próxima tarefa e `width` depois dela. O relógio vai para o fim. */
+  /**
+   * A próxima tarefa e as que vêm até `width` depois dela, para correrem juntas. O que elas marcarem
+   * para dentro desse tempo fica para a vez seguinte: ninguém se adianta mais do que isso.
+   */
   takeWindow(width: number): Task[] {
-    const start = this.next;
-    if (start === null) return [];
+    const [first] = this.#heap;
+    if (!first) return [];
+    const until = first.at + width;
     const tasks: Task[] = [];
-    while (this.next !== null && this.next <= start + width) {
+    for (let next = this.#heap[0]; next && next.at <= until; next = this.#heap[0]) {
+      if (next.isAlone && tasks.length > 0) break;
       const task = this.take();
       if (task) tasks.push(task);
+      if (next.isAlone) break;
     }
-    this.#now = start + width;
     return tasks;
   }
 

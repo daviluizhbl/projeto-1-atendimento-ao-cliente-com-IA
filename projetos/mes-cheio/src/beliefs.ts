@@ -2,6 +2,7 @@
 // igual à agenda: é a conferência que mais importa, porque é por ela que a pessoa sai de casa.
 
 import type { Saying, Visit } from "./reading.ts";
+import { MINUTE } from "./timeline.ts";
 
 export const isSame = (a: Visit, b: Visit): boolean =>
   a.at === b.at && a.service === b.service && a.professional === b.professional;
@@ -50,6 +51,44 @@ function learnNotice(
   );
   return { visits: withOne(without(visits, nearest), visit), isAmbiguous: same.length > 1 };
 }
+
+/** O que alguém do negócio conta na hora: sai um horário, entra outro, ou as duas coisas. */
+export interface News {
+  gone?: Visit;
+  gained?: Visit;
+}
+
+/** O que ela soube por telefone, no balcão ou pela página, e quando. */
+export interface Told extends News {
+  at: number;
+}
+
+export const revise = (visits: readonly Visit[], { gone, gained }: News): Visit[] => {
+  const left = gone ? without(visits, gone) : [...visits];
+  return gained ? withOne(left, gained) : left;
+};
+
+/** O aviso do que se combinou ao telefone sai logo depois, e conta a mesma coisa. */
+const ECHO = MINUTE;
+
+/** O que alguém disse a ela depois de a mensagem ter saído. */
+const toldSince = (told: readonly Told[], { kind, sentAt = Infinity }: Saying): Told[] => {
+  const since = kind === "notice" ? sentAt - ECHO : sentAt;
+  return told.filter(({ at }) => at >= since);
+};
+
+/** Uma mensagem lida só agora não desfaz o que ela soube depois de a mensagem ter saído. */
+export const keepWhatWasTold = (
+  visits: readonly Visit[],
+  told: readonly Told[],
+  saying: Saying,
+): Visit[] => toldSince(told, saying).reduce<Visit[]>(revise, [...visits]);
+
+/** Se já lhe tinham contado, por telefone, o que aconteceu com este horário. */
+export const wasTold = (told: readonly Told[], saying: Saying, visit: Visit): boolean =>
+  toldSince(told, saying).some(({ gone, gained }) =>
+    [gone, gained].some((each) => each !== undefined && isSame(each, visit)),
+  );
 
 /** O que a pessoa acha que tem e não tem, e o que tem sem saber. */
 export function compare(believed: readonly Visit[], actual: readonly Visit[]) {

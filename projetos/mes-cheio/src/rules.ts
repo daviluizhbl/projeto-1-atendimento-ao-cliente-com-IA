@@ -45,9 +45,20 @@ export interface Busy extends Span {
 
 export type Who = "customer" | "staff";
 
+/** Um horário pedido, ou já marcado, com o ID que ganhou. */
+interface Asked {
+  id?: string;
+  professionalId: string;
+  service: Service;
+  at: number;
+}
+
 const DAY_MINUTES = 1440;
 const ALWAYS = { since: -Infinity, until: Infinity, affected: new Set<string>() };
 const isOn = ({ since, until }: Dated, at: number): boolean => since <= at && at < until;
+/** A mudança encontrou este agendamento já marcado: para ele, vale o que valia antes. */
+const spares = ({ affected }: Affecting, id?: string): boolean =>
+  id !== undefined && affected.has(id);
 
 /** O que o atendimento toma da agenda, com os intervalos de antes e de depois. */
 export const rangeOf = (at: number, { minutes, before, after }: Service): Span => ({
@@ -63,6 +74,8 @@ export class Rules {
   readonly closures: Closure[];
   readonly rotas: Rota[];
   readonly shop: Shop;
+  /** Quantas vezes a equipe mudou alguma coisa. */
+  changes = 0;
   readonly #painted = new Map<string, Uint8Array>();
 
   constructor(shop: Shop) {
@@ -84,32 +97,44 @@ export class Rules {
     if (current) current.until = at;
     this.rotas.push({ ...change, since: at, until: Infinity });
     this.#painted.clear();
+    this.changes += 1;
   }
 
   close(closure: Omit<Closure, keyof Dated>, at: number): void {
     this.closures.push({ ...closure, since: at, until: Infinity });
     this.#painted.clear();
+    this.changes += 1;
   }
 
   reopen(id: string, at: number): void {
     for (const closure of this.closures) if (closure.id === id) closure.until = at;
     this.#painted.clear();
+    this.changes += 1;
   }
 
   block(block: Omit<Block, keyof Dated>, at: number): void {
     this.blocks.push({ ...block, since: at, until: Infinity });
+    this.changes += 1;
   }
 
   unblock(id: string, at: number): void {
     for (const block of this.blocks) if (block.id === id) block.until = at;
+    this.changes += 1;
+  }
+
+  /** Os turnos que valem para o agendamento `id`, ou para quem ainda vai marcar. */
+  #rotaOf(professionalId: string, at: number, id?: string): Rota | undefined {
+    const mine = this.rotas.filter((each) => each.professionalId === professionalId);
+    const current = mine.findIndex((each) => isOn(each, at));
+    return mine.slice(0, current + 1).findLast((each) => !spares(each, id));
   }
 
   /** Um byte por minuto do dia: 1 se a pessoa trabalha nele, sem olhar bloqueio nem cliente. */
-  dayOf(professionalId: string, date: string, at: number): Uint8Array {
-    const rota = this.rotas.find(
-      (each) => each.professionalId === professionalId && isOn(each, at),
+  dayOf(professionalId: string, date: string, at: number, id?: string): Uint8Array {
+    const rota = this.#rotaOf(professionalId, at, id);
+    const isClosed = this.closures.some(
+      (closure) => closure.date === date && isOn(closure, at) && !spares(closure, id),
     );
-    const isClosed = this.closures.some((closure) => closure.date === date && isOn(closure, at));
     const key = `${professionalId} ${date} ${rota?.since} ${isClosed}`;
     const known = this.#painted.get(key);
     if (known) return known;
@@ -132,13 +157,13 @@ export class Rules {
   }
 
   /** Se a pessoa trabalha em todos os minutos da faixa. */
-  works(professionalId: string, { from, to }: Span, at: number): boolean {
+  works(professionalId: string, { from, to }: Span, at: number, id?: string): boolean {
     let { date, minute } = localOf(from);
-    let day = this.dayOf(professionalId, date, at);
+    let day = this.dayOf(professionalId, date, at, id);
     for (let left = Math.ceil((to - from) / MINUTE); left > 0; left -= 1) {
       if (minute === DAY_MINUTES) {
         date = addDays(date, 1);
-        day = this.dayOf(professionalId, date, at);
+        day = this.dayOf(professionalId, date, at, id);
         minute = 0;
       }
       if (day[minute] !== 1) return false;
@@ -147,18 +172,19 @@ export class Rules {
     return true;
   }
 
-  blockedBy(professionalId: string, range: Span, at: number): Block[] {
+  blockedBy(professionalId: string, range: Span, at: number, id?: string): Block[] {
     return this.blocks.filter(
       (block) =>
         isOn(block, at) &&
+        !spares(block, id) &&
         (block.professionalId ?? professionalId) === professionalId &&
         overlaps(block, range),
     );
   }
 
   /** Os inícios que a grade do cliente tem no dia: de 15 em 15 a cada volta ao trabalho. */
-  gridOf(professionalId: string, date: string, at: number): number[] {
-    const day = this.dayOf(professionalId, date, at);
+  gridOf(professionalId: string, date: string, at: number, id?: string): number[] {
+    const day = this.dayOf(professionalId, date, at, id);
     const starts: number[] = [];
     let since = -1;
     for (let minute = 0; minute < DAY_MINUTES; minute += 1) {
@@ -169,19 +195,23 @@ export class Rules {
     return starts;
   }
 
-  /** Por que este horário não poderia ter sido marcado, sem olhar os outros clientes. */
+  /**
+   * Por que este horário não poderia ter sido marcado em `now`, sem olhar os outros clientes.
+   * `rulesAt`: o instante em que se leem os turnos, os dias fechados e os bloqueios.
+   */
   problems(
-    { professionalId, service, at }: { professionalId: string; service: Service; at: number },
+    { id, professionalId, service, at }: Asked,
     who: Who,
     now: number,
+    rulesAt = now,
   ): string[] {
     const range = rangeOf(at, service);
     const problems: string[] = [];
     if (!this.professional(professionalId)?.does.has(service.id)) {
       problems.push("com quem não faz o serviço");
     }
-    if (!this.works(professionalId, range, now)) problems.push("fora do expediente");
-    if (this.blockedBy(professionalId, range, now).length > 0)
+    if (!this.works(professionalId, range, rulesAt, id)) problems.push("fora do expediente");
+    if (this.blockedBy(professionalId, range, rulesAt, id).length > 0)
       problems.push("em horário bloqueado");
     if (who === "staff") {
       if (at + service.minutes * MINUTE <= now) problems.push("no passado");
@@ -190,7 +220,8 @@ export class Rules {
     const { date } = localOf(at);
     if (at < now + service.notice * MINUTE) problems.push("sem a antecedência mínima");
     if (daysBetween(localOf(now).date, date) > service.reach) problems.push("longe demais");
-    if (!this.gridOf(professionalId, date, now).includes(at)) problems.push("fora da grade");
+    if (!this.gridOf(professionalId, date, rulesAt, id).includes(at))
+      problems.push("fora da grade");
     return problems;
   }
 

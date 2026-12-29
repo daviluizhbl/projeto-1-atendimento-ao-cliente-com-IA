@@ -11,6 +11,7 @@ import { isActive, type Agenda, type Booked } from "./agenda.ts";
 import type { Goal, Wish } from "./brain.ts";
 import type { Desk } from "./desk.ts";
 import { addDays, clockOf, instantOf, localOf, shortDate } from "./local.ts";
+import type { Gather, Pace } from "./pace.ts";
 import type { Page } from "./page.ts";
 import type { People } from "./people.ts";
 import { Person, type Surroundings } from "./person.ts";
@@ -22,6 +23,7 @@ import type { Professional, Service, Shop } from "./shop.ts";
 import { chance, streamOf, wait } from "./streams.ts";
 import type { Team } from "./team.ts";
 import { HOUR, MINUTE, SECOND, type Timeline } from "./timeline.ts";
+import type { Verdicts } from "./verdicts.ts";
 
 const FIRST = [
   "Ana",
@@ -93,6 +95,9 @@ interface Setup {
   surroundings: Surroundings;
   /** Depois disto, ninguém tem ideia nova. */
   until: number;
+  verdicts: Verdicts;
+  pace: Pace;
+  gather: Gather;
 }
 
 export class Clientele {
@@ -106,7 +111,7 @@ export class Clientele {
 
   /** Cria as pessoas e marca os pedidos de cada dia. */
   start(): void {
-    const { rules, timeline, shop } = this.#setup;
+    const { rules, timeline, shop, pace } = this.#setup;
     const { date } = localOf(timeline.now);
     const week = Array.from({ length: 7 }, (_, index) =>
       rules.capacityOf(addDays(date, index), timeline.now),
@@ -118,7 +123,8 @@ export class Clientele {
         sum + ((weights[index] ?? 0) / total) * (length + before + after),
       0,
     );
-    const perWeek = (week.reduce((sum, each) => sum + each, 0) * shop.demand) / minutes;
+    const demand = shop.demand * pace.demand;
+    const perWeek = (week.reduce((sum, each) => sum + each, 0) * demand) / minutes;
     this.#createPeople(Math.ceil((perWeek * 4.3) / VISITS));
     this.#planDay(perWeek / 7);
   }
@@ -158,20 +164,21 @@ export class Clientele {
   }
 
   #planDay(perDay: number): void {
-    const { timeline, until } = this.#setup;
+    const { timeline, until, gather } = this.#setup;
+    const { now } = timeline;
     const random = this.#random;
     const count = Math.floor(perDay * (0.7 + random() * 0.6) + random());
-    const { date } = localOf(timeline.now);
+    const { date } = localOf(now);
     for (let index = 0; index < count; index += 1) {
-      const at =
-        instantOf(date, this.#hour() * 60 + between(random, 0, 59)) +
-        between(random, 0, 59) * SECOND;
-      if (at >= timeline.now && at < until)
-        timeline.at(at, "alguém quer marcar", () => this.#wantBooking());
+      const second = between(random, 0, 59) * SECOND;
+      const at = instantOf(date, this.#hour() * 60 + between(random, 0, 59)) + second;
+      if (at >= now && at < until) {
+        timeline.at(gather(at, now), "alguém quer marcar", () => this.#wantBooking());
+      }
     }
     for (const [name, wish] of this.#extras) {
       const at = instantOf(date, between(random, 9 * 60, 21 * 60));
-      if (at >= timeline.now && at < until) timeline.at(at, name, wish);
+      if (at >= now && at < until) timeline.at(gather(at, now), name, wish);
     }
     const tomorrow = instantOf(addDays(date, 1), 0);
     if (tomorrow < until) timeline.at(tomorrow, "dia novo", () => this.#planDay(perDay));
@@ -312,7 +319,7 @@ export class Clientele {
     professional: Professional | null,
     wish: Wish,
   ): Promise<void> {
-    const { shop, timeline, desk, page, log } = this.#setup;
+    const { shop, timeline, desk, page, log, verdicts } = this.#setup;
     const today = localOf(timeline.now).date;
     const date = wish.date ?? addDays(today, 1);
     const choice = { serviceId: service.id, professionalId: professional?.id ?? null };
@@ -321,7 +328,9 @@ export class Clientele {
       { ...choice, bookedBy: "customer", from: date, to: addDays(date, 6) },
       desk.now,
     );
-    this.#comparePage(service, professional, date, openings);
+    await verdicts.ifQuiet("os horários da página", () =>
+      this.#comparePage(service, professional, date, openings),
+    );
     const chosen = nearest(openings, instantOf(date, wish.minute ?? 14 * 60));
     if (!chosen) {
       log.count("página sem horário");
@@ -384,13 +393,14 @@ export class Clientele {
 
   /** Chamado a cada horário marcado: uma parte muda de ideia antes de chegar o dia. */
   async expectChange({ id }: Booked): Promise<void> {
-    const { agenda, people, page, timeline } = this.#setup;
+    const { agenda, people, page, timeline, gather } = this.#setup;
     const random = this.#random;
     const row = agenda.rows.get(id);
     if (!row || !chance(random, 0.2)) return;
-    const lead = row.startsAt - timeline.now;
+    const { now } = timeline;
+    const lead = row.startsAt - now;
     if (lead < 2 * HOUR) return;
-    const at = timeline.now + HOUR + random() * (lead - HOUR);
+    const at = gather(now + HOUR + random() * (lead - HOUR), now + HOUR, row.startsAt);
     const isCancelling = chance(random, 0.45);
     timeline.at(at, "muda de ideia", async () => {
       const current = agenda.rows.get(id);
@@ -415,16 +425,18 @@ export class Clientele {
 
   /** "Meus horários": o que a página mostra a quem entrou é o que está na agenda. */
   async #seesOwn(person: Person, { customerId }: Visitor, row: Booked): Promise<boolean> {
-    const { shop, desk, log, timeline, agenda } = this.#setup;
+    const { shop, desk, log, timeline, agenda, verdicts } = this.#setup;
     const shown = customerId ? await listUpcomingAppointments(shop.id, customerId, desk.now) : [];
-    const mine = customerId ? agenda.upcomingOf([customerId], timeline.now) : [];
-    const [seen, right] = [shown, mine].map((list) => list.map(({ id }) => id).sort());
-    if (String(seen) !== String(right)) {
+    const seen = shown.map(({ id }) => id);
+    await verdicts.ifQuiet('"Meus horários"', () => {
+      const mine = customerId ? agenda.upcomingOf([customerId], timeline.now) : [];
+      const right = mine.map(({ id }) => id).sort();
+      if (String(seen.toSorted()) === String(right)) return;
       const rule = '"Meus horários" não mostra o que está na agenda';
-      const detail = `mostrou ${seen?.length}, e são ${right?.length}`;
+      const detail = `mostrou ${seen.length}, e são ${right.length}`;
       log.report({ at: timeline.now, level: "broken", rule, detail, who: person.name });
-    }
-    if (seen?.includes(row.id)) return true;
+    });
+    if (seen.includes(row.id)) return true;
     log.report({
       at: timeline.now,
       level: "odd",
