@@ -351,7 +351,14 @@ describe("resposta a um aviso que não pergunta nada", () => {
     return { ...business, chat };
   }
 
-  it.each(["Não posso", "não vou poder ir", "não", "não posso, obrigada", "Não, obrigada"])(
+  it.each([
+    ...["Não posso", "não vou poder ir", "não", "não posso, obrigada", "Não, obrigada"],
+    ...[
+      "não vou conseguir",
+      "Infelizmente nesse horário não consigo",
+      "esse horário não dá pra mim",
+    ],
+  ])(
     "a equipe mudou o horário e a pessoa responde %s: mostra o que dá para fazer",
     async (refusal) => {
       const { chat } = await changedByStaff("rescheduled");
@@ -361,6 +368,24 @@ describe("resposta a um aviso que não pergunta nada", () => {
       );
     },
   );
+
+  it.each<[StaffChange, string]>([
+    ["rescheduled", "sem problemas"],
+    ["rescheduled", "Obrigada pelo aviso!"],
+    ["rescheduled", "tudo bem"],
+    ["cancelled", "Tudo bem, obrigado por avisar"],
+    ["cancelled", "poxa, que pena"],
+  ])("aviso: %s. Quem só agradece (%s) não recebe outra mensagem", async (change, thanks) => {
+    const { chat } = await changedByStaff(change);
+    // Responde no dia seguinte.
+    chat.wait(20 * 60);
+    expect(await chat.say(thanks)).toBe("");
+  });
+
+  it("tudo bem?, com interrogação, é um cumprimento", async () => {
+    const { chat } = await changedByStaff("rescheduled");
+    expect(await chat.say("tudo bem?")).toContain("Como posso ajudar?");
+  });
 
   it("quem não pode vir e não respondeu ao lembrete simples também é atendido", async () => {
     const business = await createOpenBusiness();
@@ -431,6 +456,20 @@ describe("resposta a um aviso que não pergunta nada", () => {
       expect(await chat.say(answer)).toMatch(reply);
     });
   });
+});
+
+it("tudo bem, diante do que o robô acabou de dizer, é um ok, e não um cumprimento", async () => {
+  const { chat, statuses } = await beforeReminder();
+  await chat.say("agendar", "dia 10/03 às 11h");
+  const reply = await chat.say("tudo bem");
+  expect(reply).toMatch(/^Ainda falta a sua confirmação\./);
+  expect(reply).toContain("Corte com Rita, quarta-feira, 10/03, às 11:00, R$ 50,00.");
+  expect(await chat.say("sim")).toContain("Marcado: Corte com Rita");
+  expect(await chat.say("Tudo bem!")).toBe("");
+  expect(await statuses()).toEqual(["confirmed", "confirmed"]);
+  // Horas depois, é alguém começando outra conversa.
+  chat.wait(5 * 60);
+  expect(await chat.say("tudo bem")).toContain("Como posso ajudar?");
 });
 
 it("não vou poder ir, diante de cancelar?, não é não: pergunta de novo", async () => {

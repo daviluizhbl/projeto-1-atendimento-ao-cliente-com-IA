@@ -26,6 +26,7 @@ import type { Handoff } from "./handoff";
 import {
   guessTopic,
   isAnswer,
+  isFine,
   isMenuWord,
   isNoThanks,
   readAnswers,
@@ -185,13 +186,20 @@ async function standBy(turn: Turn, save: Save): Promise<Outcome> {
 
 /** Quem agradece não espera resposta, a não ser que tenha ficado uma pergunta no ar. */
 async function returnCourtesy(turn: Turn): Promise<Outcome> {
-  const isGreeting = turn.lines.some(({ text }) => readCourtesy(text) === "greeting");
+  const greetings = turn.lines.filter(({ text }) => readCourtesy(text) === "greeting");
+  const isGreeting =
+    greetings.length > 0 &&
+    !(greetings.every(({ text }) => isFine(text)) && (await hasJustRead(turn)));
   if (!isGreeting && !turn.pending) return SILENCE;
   const open = await reopen(turn);
   if (isGreeting) return open ? introduce("Olá!", open) : { ...menu(HOW), greets: true };
   // "Ok" não confirma nada, e quem escreveu isso pode achar que sim.
   return open ? introduce("Ainda falta a sua confirmação.", open) : SILENCE;
 }
+
+/** Um aviso não vence: dá para responder a ele no dia seguinte. */
+const hasJustRead = async (turn: Turn): Promise<boolean> =>
+  turn.pending !== undefined || turn.justRead !== "" || (await readAnswered(turn)) !== null;
 
 const answerTo = ({ spoken }: Turn, kind: Pending["kind"]): "yes" | "no" | null =>
   readAnswers(
@@ -235,8 +243,8 @@ async function recallNotice(turn: Turn, said: string): Promise<Outcome | null> {
 }
 
 /** O aviso que ela tinha acabado de ler, se foi um. */
-const readAnswered = async ({ desk, spoken }: Turn): ReturnType<typeof readNotice> => {
-  const answered = spoken.at(-1)?.answering;
+const readAnswered = async ({ desk, lines, spoken }: Turn): ReturnType<typeof readNotice> => {
+  const answered = (spoken.at(-1) ?? lines.at(-1))?.answering;
   return answered ? readNotice(desk.tenantId, answered.id) : null;
 };
 

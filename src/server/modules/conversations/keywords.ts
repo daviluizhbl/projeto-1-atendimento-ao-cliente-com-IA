@@ -38,7 +38,16 @@ const FILLER =
 const YES =
   "s+i+m+|s|ss|confirmo|confirmad[oa]|confirma|pode confirmar|isso mesmo|com certeza|pode sim";
 const NO = "n|nn|nao|negativo|agora nao|melhor nao|infelizmente nao";
-const UNABLE = "nao (?:quero|posso|vou|consigo|da|vai dar)(?: mais)?(?: poder)?(?: ir)?";
+const THEN = "(?:n?ess[ea] (?:horario|hora|dia|data)|hoje|amanha|ai)";
+/** "Não vou conseguir ir", "infelizmente nesse horário não posso", "não dá pra mim amanhã". */
+const UNABLE = [
+  `(?:(?:infelizmente )?(?:${THEN} )?|${THEN} infelizmente )`,
+  "nao (?:quero|posso|poderei|irei|vou|consigo|da|vai dar(?: tempo)?)(?: mais)?",
+  "(?: (?:poder|conseguir|querer))?",
+  "(?: (?:(?:pra |para )?(?:ir|vir|comparecer)|(?:pra|para) mim))?",
+  // Em "não dá, hoje não posso", o "hoje" é do que vem depois.
+  `(?: ${THEN}(?! (?:infelizmente )?nao))?`,
+].join("");
 
 /** O que também é um "sim" claro, conforme o que se perguntou. */
 const YES_TO: Record<Pending["kind"], string> = {
@@ -82,19 +91,25 @@ export const isNoThanks = (text: string): boolean =>
   matches(answer(NO), text) && matches(/\b(?:obrigad[oa]|obg|valeu)\b/, text);
 
 const repeated = (words: string): RegExp => new RegExp(`^(?:(?:${words})(?: |$))*$`);
+const ALL_GOOD = "(?:tudo|td) (?:bem|bom|certo|joia)";
 const GREETING = repeated(
-  "oi+e*|ola+|opa|e ai|bom dia|boa tarde|boa noite|tudo (?:bem|bom|certo|joia)|td bem|como vai|pessoal|gente|amig[oa]|voces|com",
+  `oi+e*|ola+|opa|e ai|bom dia|boa tarde|boa noite|${ALL_GOOD}|como vai|pessoal|gente|amig[oa]|voces|com`,
 );
 const COURTESY = repeated(
-  "muito|obrigad[oa]|obg|valeu|vlw|ok|okay|blz|beleza|certo|perfeito|otimo|show|joia|ta|bom|combinado|isso|claro|pode ser|entendi|entendido|ate (?:la|mais|logo)|tchau|de nada|por nada|imagina|abraco|k+|(?:ha)+|(?:rs)+",
+  `muito|obrigad[oa]|obg|valeu|vlw|ok|okay|blz|beleza|certo|perfeito|otimo|show|joia|ta|bom|combinado|isso|claro|pode ser|entendi|entendido|ate (?:la|mais|logo)|tchau|de nada|por nada|imagina|abraco|k+|(?:ha)+|(?:rs)+|${ALL_GOOD}|sem problemas?|nao tem problema|tranquil[oa]|por avisar|pelo aviso|poxa|que pena`,
 );
 
 /** Quem só cumprimenta quer saber o que dá para fazer. Quem só agradece não espera resposta. */
 export function readCourtesy(line: string): "greeting" | "thanks" | null {
   // Só emoji ou pontuação vira texto vazio, e vale como um aceno.
-  if (matches(COURTESY, line)) return "thanks";
-  return matches(GREETING, line) ? "greeting" : null;
+  if (plain(line) === "") return "thanks";
+  if (matches(GREETING, line)) return "greeting";
+  return matches(COURTESY, line) ? "thanks" : null;
 }
+
+/** "Tudo bem?" cumprimenta. "Tudo bem", para quem acabou de ler alguma coisa, é um "ok". */
+export const isFine = (line: string): boolean =>
+  !line.includes("?") && matches(whole(ALL_GOOD), line);
 
 export type Topic = Goal | "prices" | "info";
 

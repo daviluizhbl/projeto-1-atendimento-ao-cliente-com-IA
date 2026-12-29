@@ -66,14 +66,18 @@ describe("sim e não", () => {
     expect(isNoThanks(text)).toBe(ends);
   });
 
-  it.each(["não vou poder ir", "não posso", "não quero mais"])(
-    "%s é não, menos a quem perguntou se é para cancelar: aí pode ser o contrário",
-    (text) => {
-      expect(KINDS.map((kind) => readAnswer(text, kind))).toEqual(
-        KINDS.map((kind) => (kind === "cancel" ? null : "no")),
-      );
-    },
-  );
+  it.each([
+    ...["não vou poder ir", "não posso", "não quero mais", "não vou conseguir ir", "não irei"],
+    ...["Infelizmente não vou conseguir.", "infelizmente não posso", "não poderei comparecer"],
+    ...["nesse horário não consigo", "não posso nesse dia", "esse horário não dá pra mim"],
+    ...["aí não dá", "não vai dar pra ir", "não vou querer, obrigada", "não vai dar tempo"],
+    ...["hoje não vou conseguir ir", "não posso amanhã", "Hoje, infelizmente, não posso"],
+    ...["não dá, hoje não posso"],
+  ])("%s é não, menos a quem perguntou se é para cancelar: aí pode ser o contrário", (text) => {
+    expect(KINDS.map((kind) => readAnswer(text, kind))).toEqual(
+      KINDS.map((kind) => (kind === "cancel" ? null : "no")),
+    );
+  });
 
   it.each([
     // Educação não autoriza escrita na agenda.
@@ -81,6 +85,8 @@ describe("sim e não", () => {
     // Diz mais do que sim: precisa ser entendido inteiro.
     ...["sim, mas às 16h", "sim não", "não sei", "sim e quero marcar outro", "sim?? quanto custa"],
     ...["acho que sim", "assim", "simone", "não, pode marcar outro dia", "nao sim"],
+    ...["não vou conseguir às 15h", "não posso nesse horário, tem às 17h?", "nesse horário"],
+    ...["não consigo marcar", "não dá pra ver o endereço", "hoje"],
   ])("%s não é resposta", (text) => {
     expect(KINDS.map((kind) => readAnswer(text, kind))).toEqual(KINDS.map(() => null));
   });
@@ -89,7 +95,8 @@ describe("sim e não", () => {
 it("uma frase repetida para confundir não prende o worker", () => {
   const phrases = [
     ...["não obrigado", "vou sim", "quero", "sim", "ok", "oi", "tudo bem", "um", "ha"],
-    ...["para um outro", "outro dia"],
+    ...["para um outro", "outro dia", "aí não dá aí", "infelizmente não posso ir nesse dia"],
+    ...["tudo bem obrigado por avisar", "sem problemas"],
   ];
   const startedAt = performance.now();
   for (const phrase of phrases) {
@@ -173,7 +180,16 @@ it.each([
   ["ok valeu", "thanks"],
   ["👍", "thanks"],
   ["kkkk", "thanks"],
+  ["sem problemas", "thanks"],
+  ["Obrigado por avisar!", "thanks"],
+  ["ok, muito obrigada pelo aviso", "thanks"],
+  ["Tudo bem, obrigada", "thanks"],
+  ["não tem problema", "thanks"],
+  ["poxa, que pena", "thanks"],
   ["oi, quero marcar", null],
+  ["tive um problema", null],
+  ["sem problemas, mas prefiro outro dia", null],
+  ["tudo bem marcar amanhã?", null],
 ])("educação: %s é %s", (text, courtesy) => {
   expect(readCourtesy(text)).toBe(courtesy);
 });
