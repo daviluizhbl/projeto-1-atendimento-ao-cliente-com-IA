@@ -3,7 +3,14 @@ import { test } from "node:test";
 import { randomFrom } from "../../comum/sorteio.ts";
 import { clockOf, instantOf, localOf } from "../src/local.ts";
 import { PLANS, shopFrom, type PlanName } from "../src/plans.ts";
-import { professionalNamed, rangeOf, Rules, serviceNamed, type Busy } from "../src/rules.ts";
+import {
+  LATEST,
+  professionalNamed,
+  rangeOf,
+  Rules,
+  serviceNamed,
+  type Busy,
+} from "../src/rules.ts";
 import { HOUR, MINUTE } from "../src/timeline.ts";
 
 const MONDAY = "2027-03-01";
@@ -162,6 +169,20 @@ void test("na correria, vale a regra lida no começo, e o relógio de quem grava
   assert.deepEqual(rules.problems(asked, "staff", now + 900, now + 400), []);
   // Já o passado se mede por quem grava.
   assert.deepEqual(rules.problems(asked, "staff", asked.at + HOUR, now + 400), ["no passado"]);
+});
+
+void test("a conferência vê o que outra tarefa gravou com o relógio logo adiante", () => {
+  const { rules, person, service } = open("barbearia");
+  const tuesday = "2027-03-02";
+  const wish = { service: service("Corte masculino"), professionalId: person("Rafael Costa") };
+  const ask = (rulesAt?: number) => rules.openings(wish, tuesday, now + 500, [], rulesAt).size;
+  rules.close({ id: "f", date: tuesday, affected: new Set() }, now);
+  assert.equal(ask(), 0);
+  assert.equal(ask(LATEST), 0);
+  // O robô respondeu às +500 na leva de depois desta, e o dia já estava aberto.
+  rules.reopen("f", now + 800);
+  assert.equal(ask(), 0);
+  assert.ok(ask(LATEST) > 0);
 });
 
 void test("cada regra do cliente é cobrada, e a equipe só responde ao expediente", () => {

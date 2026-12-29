@@ -55,6 +55,11 @@ interface Asked {
 
 const DAY_MINUTES = 1440;
 const ALWAYS = { since: -Infinity, until: Infinity, affected: new Set<string>() };
+/**
+ * As regras como ficaram depois de tudo o que já se fez. Na correria, quem corre depois pode ter o
+ * relógio um pouco atrás de quem correu antes, e vê o que ele gravou.
+ */
+export const LATEST = Number.MAX_VALUE;
 const isOn = ({ since, until }: Dated, at: number): boolean => since <= at && at < until;
 /** A mudança encontrou este agendamento já marcado: para ele, vale o que valia antes. */
 const spares = ({ affected }: Affecting, id?: string): boolean =>
@@ -231,6 +236,7 @@ export class Rules {
     date: string,
     now: number,
     busy: readonly Busy[],
+    rulesAt = now,
   ): Map<number, string[]> {
     const found = new Map<number, string[]>();
     const today = localOf(now).date;
@@ -241,11 +247,12 @@ export class Rules {
     for (const { id, does } of this.shop.team) {
       if (!does.has(service.id) || (professionalId !== null && professionalId !== id)) continue;
       const theirs = nearby.filter((each) => each.professionalId === id);
-      for (const at of this.gridOf(id, date, now)) {
+      for (const at of this.gridOf(id, date, rulesAt)) {
         const range = rangeOf(at, service);
         if (at < now + service.notice * MINUTE) continue;
         if (theirs.some((each) => overlaps(each, range))) continue;
-        if (!this.works(id, range, now) || this.blockedBy(id, range, now).length > 0) continue;
+        if (!this.works(id, range, rulesAt)) continue;
+        if (this.blockedBy(id, range, rulesAt).length > 0) continue;
         found.set(at, [...(found.get(at) ?? []), id]);
       }
     }

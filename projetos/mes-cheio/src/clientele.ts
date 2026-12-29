@@ -18,7 +18,7 @@ import { Person, type Surroundings } from "./person.ts";
 import type { Visit } from "./reading.ts";
 import type { Record as Log } from "./record.ts";
 import { stamp } from "./record.ts";
-import { professionalNamed, serviceNamed, type Rules } from "./rules.ts";
+import { LATEST, professionalNamed, serviceNamed, type Rules } from "./rules.ts";
 import type { Professional, Service, Shop } from "./shop.ts";
 import { chance, streamOf, wait } from "./streams.ts";
 import type { Team } from "./team.ts";
@@ -375,7 +375,7 @@ export class Clientele {
     const busy = agenda.busy();
     const search = { service, professionalId: professional?.id ?? null };
     const right = Array.from({ length: 7 }, (_, index) => addDays(date, index)).flatMap((each) => [
-      ...rules.openings(search, each, timeline.now, busy),
+      ...rules.openings(search, each, timeline.now, busy, LATEST),
     ]);
     const asText = (at: number, ids: readonly string[]) =>
       `${stamp(at)} ${[...ids].sort().join(" ")}`;

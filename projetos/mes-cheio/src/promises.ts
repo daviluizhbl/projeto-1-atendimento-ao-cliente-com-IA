@@ -8,7 +8,7 @@ import { addDays, datesFrom, localOf } from "./local.ts";
 import type { People } from "./people.ts";
 import { centsOf, read, type Change, type Choice, type Saying, type Visit } from "./reading.ts";
 import { type Record as Log, stamp } from "./record.ts";
-import type { Rules } from "./rules.ts";
+import { LATEST, type Rules } from "./rules.ts";
 import { CHANGE_NOTICE, type Service, type Shop } from "./shop.ts";
 import { MINUTE, type Timeline } from "./timeline.ts";
 
@@ -123,7 +123,8 @@ export class Promises {
   #openingsOn({ service, professionalId, moving }: Search, date: string): Map<number, string[]> {
     const { rules, agenda, timeline } = this.#setup;
     const busy = agenda.busy(moving?.id);
-    const openings = rules.openings({ service, professionalId }, date, timeline.now, busy);
+    const search = { service, professionalId };
+    const openings = rules.openings(search, date, timeline.now, busy, LATEST);
     if (!moving) return openings;
     // Ficar onde já está não é uma opção.
     const others = (openings.get(moving.startsAt) ?? []).filter(
@@ -202,7 +203,7 @@ export class Promises {
   }
 
   #checkSummary(change: Change, search: Search): void {
-    const { rules, agenda, timeline } = this.#setup;
+    const { rules, agenda } = this.#setup;
     if (change.kind === "cancel") {
       const { moving } = search;
       const isTheirs =
@@ -220,7 +221,7 @@ export class Promises {
     }
     // Quando tanto faz, o trabalho vai para quem tem o dia mais vazio.
     const busy = agenda.busy(search.moving?.id);
-    const loadOf = (id: string) => rules.busyOn(id, date, timeline.now, busy);
+    const loadOf = (id: string) => rules.busyOn(id, date, LATEST, busy);
     const emptiest = Math.min(...able.map(loadOf));
     if (loadOf(host.id) > emptiest) {
       this.#complain("não escolheu quem tem o dia mais vazio", `${professional}, ${stamp(at)}`);
