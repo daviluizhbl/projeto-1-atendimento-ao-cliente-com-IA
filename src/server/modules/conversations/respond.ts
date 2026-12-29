@@ -139,12 +139,25 @@ async function converse(turn: Turn, interpret: Interpret | null, save: Save): Pr
   const category = readSensitive(said);
   if (category) return handOff(turn, { reason: "sensitive", category, priority: "alta" });
   if (spoken.length === 0) return returnCourtesy(turn);
+  const current = await forgetDeadNotice(turn);
   return (
-    (await recallNotice(turn, said)) ??
-    (await answerQuestion(turn, save)) ??
-    (await answerUnasked(turn, said)) ??
-    (await followMessage(turn, said, interpret))
+    (await recallNotice(current, said)) ??
+    (await answerQuestion(current, save)) ??
+    (await answerUnasked(current, said)) ??
+    (await followMessage(current, said, interpret))
   );
+}
+
+/**
+ * O lembrete perguntou de um horário que a equipe mudou depois, ou a vaga se foi. Quem já leu
+ * outra coisa não está respondendo a ele: é como se não houvesse pergunta no ar.
+ */
+async function forgetDeadNotice(turn: Turn): Promise<Turn> {
+  const { desk, state } = turn;
+  const { pending } = state;
+  if (!pending || !isNotice(pending) || isAnswering(turn, pending)) return turn;
+  const isAlive = (await askAgain(desk, pending)) !== null;
+  return isAlive ? turn : { ...turn, pending: undefined, state: { ...state, pending: undefined } };
 }
 
 /** Com a equipe cuidando, o robô só faz o que uma palavra resolve. */
@@ -212,11 +225,23 @@ async function recallNotice(turn: Turn, said: string): Promise<Outcome | null> {
   if (pending && (isNotice(pending) || isAsked)) return null;
   // Dispensou as opções que acabou de receber. Pode ser que o aviso já tenha levado um "não".
   if (options && isNoThanks(said)) return null;
-  if (!answerTo(turn, "attendance") && !answerTo(turn, "offer")) return null;
+  const answer = answerTo(turn, "attendance");
+  if (!answer && !answerTo(turn, "offer")) return null;
+  // "Seu horário mudou. Se não puder, responda por aqui": o "não" é a isto.
+  if (answer === "no" && tellsNewTime(await readAnswered(turn))) return null;
   const notice = await findOpenNotice(desk);
   const open = notice && answerTo(turn, notice.kind) && (await reopen(turn, notice));
   return open ? introduce(TO_BE_SURE, open) : null;
 }
+
+/** O aviso que ela tinha acabado de ler, se foi um. */
+const readAnswered = async ({ desk, spoken }: Turn): ReturnType<typeof readNotice> => {
+  const answered = spoken.at(-1)?.answering;
+  return answered ? readNotice(desk.tenantId, answered.id) : null;
+};
+
+const tellsNewTime = (notice: Awaited<ReturnType<typeof readNotice>>): boolean =>
+  notice?.change === "booked" || notice?.change === "rescheduled";
 
 /** O "sim" ou o "não" a uma pergunta. Nulo se não foi isso que a pessoa escreveu. */
 async function answerQuestion(turn: Turn, save: Save): Promise<Outcome | null> {
@@ -259,14 +284,13 @@ async function answerQuestion(turn: Turn, save: Save): Promise<Outcome | null> {
 
 /** "Sim" ou "não" sem pergunta no ar: ou responde a um aviso da equipe, ou não pede resposta. */
 async function answerUnasked(turn: Turn, said: string): Promise<Outcome | null> {
-  const { desk, pending, plan, options, spoken, lastRead } = turn;
+  const { desk, pending, plan, options, lastRead } = turn;
   const answer = pending ? null : answerTo(turn, "attendance");
   if (!answer) return null;
   const { tenantId, customer, now } = desk;
-  const answered = spoken.at(-1)?.answering;
-  const notice = answered ? await readNotice(tenantId, answered.id) : null;
+  const notice = await readAnswered(turn);
   // O aviso de cancelamento convida a marcar outro.
-  if (notice?.isCancellation) {
+  if (notice?.change === "cancelled") {
     if (answer === "yes") return act(turn, { kind: "plan", plan: plan ?? { goal: "book" } });
     return isNoThanks(said) ? SILENCE : resume(turn, "Tudo bem.");
   }

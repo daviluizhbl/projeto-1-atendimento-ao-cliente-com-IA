@@ -147,11 +147,11 @@ export const isNoticeOnTheWay = (
     return found.length > 0;
   });
 
-/** Se uma mensagem foi um aviso, e não parte da conversa, e se ele contou um cancelamento. */
+/** Se uma mensagem foi um aviso, e não parte da conversa, e o que ele contou que a equipe fez. */
 export const readNotice = (
   tenantId: string,
   messageId: string,
-): Promise<{ isCancellation: boolean } | null> =>
+): Promise<{ change: "booked" | "rescheduled" | "cancelled" | null } | null> =>
   withTenant(tenantId, async (db) => {
     const event = await db.outboxEvent.findFirst({
       where: { tenantId, id: messageId },
@@ -159,5 +159,5 @@ export const readNotice = (
     });
     if (!event || event.type === "message.queued") return null;
     const { data } = EVENTS["appointment.changed"].safeParse(event.payload);
-    return { isCancellation: data?.change === "cancelled" };
+    return { change: data?.change ?? null };
   });

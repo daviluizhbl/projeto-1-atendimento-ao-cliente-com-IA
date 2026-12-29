@@ -237,7 +237,7 @@ A decisão segue esta ordem e para na primeira que servir:
 1. **PARAR e RECEBER,** que valem até com a equipe no atendimento ou com a conversa já encerrada.
 2. **A equipe está cuidando?** O robô se cala. Só responde a MENU, enquanto ninguém assumiu, e ao SIM ou NÃO de um lembrete ou de uma vaga que acabou de sair.
 3. **Assunto sensível** (saúde, cobrança, reclamação) vai para a equipe, com ou sem IA.
-4. **SIM ou NÃO** a uma pergunta. Se parece ser a um lembrete ou a uma vaga que ficou para trás, o robô mostra a pergunta de novo, com "Só para eu não errar:", e espera outra resposta.
+4. **SIM ou NÃO** a uma pergunta. Se parece ser a um lembrete ou a uma vaga que ficou para trás, o robô mostra a pergunta de novo, com "Só para eu não errar:", e espera outra resposta. Se a equipe mudou o horário depois do lembrete, a pergunta dele já não conta, e a resposta é ao aviso da mudança.
 5. **Palavras-chave:** menu, número da lista, serviço, profissional, dia e hora, e o que o negócio ensinou: endereço, pagamento e respostas prontas (`conversations/facts.ts`). "Corte amanhã às 15h" e "tem estacionamento?" se resolvem aqui.
 6. **IA,** para o que sobrou.
 7. **Sem IA,** o assunto que der para reconhecer no meio da frase.

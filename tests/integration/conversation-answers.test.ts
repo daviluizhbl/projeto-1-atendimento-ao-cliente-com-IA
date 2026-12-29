@@ -323,20 +323,29 @@ describe("a equipe mexeu na conversa com a pergunta do lembrete no ar", () => {
   });
 });
 
-describe("resposta a um aviso que não pergunta nada", () => {
-  const byStaff = { actor: staffActor(), authorize: allowed };
+type StaffChange = "rescheduled" | "cancelled";
 
+/** A equipe passa o horário de quinta para as 15h, ou o cancela. */
+async function changeByStaff(
+  change: StaffChange,
+  { tenantId, appointmentId }: { tenantId: string; appointmentId: string },
+  now: Date,
+): Promise<void> {
+  const target = { actor: staffActor(), authorize: allowed, tenantId, appointmentId };
+  if (change === "cancelled") await cancelAppointment(target, now);
+  else {
+    const move = { ...target, source: "panel" as const, startsAt: at("15:00") };
+    await rescheduleAppointment(move, newRequest(), now);
+  }
+}
+
+describe("resposta a um aviso que não pergunta nada", () => {
   /** A equipe muda o horário de quinta às 10h, e o cliente fica sabendo. */
-  async function changedByStaff(change: "rescheduled" | "cancelled") {
+  async function changedByStaff(change: StaffChange) {
     const business = await createOpenBusiness();
     const { tenantId } = business;
     const { id: appointmentId } = await bookFor(business);
-    const target = { ...byStaff, tenantId, appointmentId };
-    if (change === "cancelled") await cancelAppointment(target, NOW);
-    else {
-      const move = { ...target, source: "panel" as const, startsAt: at("15:00") };
-      await rescheduleAppointment(move, newRequest(), NOW);
-    }
+    await changeByStaff(change, { tenantId, appointmentId }, NOW);
     const chat = startChat(business, { phone: business.customer.phone });
     expect(await processEvents(tenantId, chat.now())).toMatchObject([{ content: { change } }]);
     return { ...business, chat };
@@ -385,6 +394,42 @@ describe("resposta a um aviso que não pergunta nada", () => {
   it("não, sem nenhum horário marcado, recebe o menu", async () => {
     const { chat } = await changedByStaff("cancelled");
     expect(await chat.say("não")).toContain("Como posso ajudar?\n\n1. Agendar");
+  });
+
+  describe("o lembrete do horário antigo tinha ficado sem resposta", () => {
+    async function changedAfterReminder(change: StaffChange) {
+      const { tenantId, appointmentId, chat, remind, statuses } = await beforeReminder();
+      await remind();
+      chat.wait(30);
+      await changeByStaff(change, { tenantId, appointmentId }, chat.now());
+      expect(await processEvents(tenantId, chat.now())).toMatchObject([{ content: { change } }]);
+      chat.wait(10);
+      return { chat, statuses };
+    }
+
+    it("a equipe mudou o horário, e a pessoa não pode: mostra o que dá para fazer", async () => {
+      const { chat } = await changedAfterReminder("rescheduled");
+      expect(await chat.say("não posso")).toBe(OPTIONS);
+      expect(await chat.say("2")).toContain(
+        "Cancelar Corte com Rita, quinta-feira, 04/03, às 15:00?",
+      );
+    });
+
+    it("sim ao horário novo: pergunta por ele, que ainda está a confirmar", async () => {
+      const { chat, statuses } = await changedAfterReminder("rescheduled");
+      expect(await chat.say("sim")).toBe(ASKED_AGAIN.replace("10:00", "15:00"));
+      expect(await statuses()).toEqual(["rescheduled", "pending_confirmation"]);
+      expect(await chat.say("sim")).toContain("Presença confirmada");
+      expect(await statuses()).toEqual(["rescheduled", "confirmed"]);
+    });
+
+    it.each([
+      ["sim", /^Para que dia\?/],
+      ["não, obrigada", /^$/],
+    ])("a equipe cancelou e convidou a marcar outro: %s é ao convite", async (answer, reply) => {
+      const { chat } = await changedAfterReminder("cancelled");
+      expect(await chat.say(answer)).toMatch(reply);
+    });
   });
 });
 
