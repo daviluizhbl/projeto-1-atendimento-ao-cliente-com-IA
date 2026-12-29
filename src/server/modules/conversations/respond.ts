@@ -34,7 +34,6 @@ import {
   readNumber,
   readSensitive,
 } from "./keywords";
-import { readNotice } from "./notices";
 import type { Turn } from "./open-turn";
 import type { Pending } from "./state";
 import { categoryOf, judge, meaningOf, readLine, type Meaning, type Setting } from "./understand";
@@ -188,8 +187,7 @@ async function standBy(turn: Turn, save: Save): Promise<Outcome> {
 async function returnCourtesy(turn: Turn): Promise<Outcome> {
   const greetings = turn.lines.filter(({ text }) => readCourtesy(text) === "greeting");
   const isGreeting =
-    greetings.length > 0 &&
-    !(greetings.every(({ text }) => isFine(text)) && (await hasJustRead(turn)));
+    greetings.length > 0 && !(greetings.every(({ text }) => isFine(text)) && hasJustRead(turn));
   if (!isGreeting && !turn.pending) return SILENCE;
   const open = await reopen(turn);
   if (isGreeting) return open ? introduce("Olá!", open) : { ...menu(HOW), greets: true };
@@ -198,8 +196,8 @@ async function returnCourtesy(turn: Turn): Promise<Outcome> {
 }
 
 /** Um aviso não vence: dá para responder a ele no dia seguinte. */
-const hasJustRead = async (turn: Turn): Promise<boolean> =>
-  turn.pending !== undefined || turn.justRead !== "" || (await readAnswered(turn)) !== null;
+const hasJustRead = ({ pending, justRead, notice }: Turn): boolean =>
+  pending !== undefined || justRead !== "" || notice !== null;
 
 const answerTo = ({ spoken }: Turn, kind: Pending["kind"]): "yes" | "no" | null =>
   readAnswers(
@@ -227,7 +225,7 @@ const isAnswering = ({ spoken, justSaid }: Turn, pending: Pending): boolean => {
  * ficou para trás: outra pergunta veio depois dele, ou a equipe mexeu na conversa.
  */
 async function recallNotice(turn: Turn, said: string): Promise<Outcome | null> {
-  const { state, spoken, desk, options } = turn;
+  const { state, spoken, desk, options, notice: told } = turn;
   const { pending } = state;
   const isAsked = spoken.some(({ answering }) => answering?.id === pending?.messageId);
   if (pending && (isNotice(pending) || isAsked)) return null;
@@ -236,20 +234,11 @@ async function recallNotice(turn: Turn, said: string): Promise<Outcome | null> {
   const answer = answerTo(turn, "attendance");
   if (!answer && !answerTo(turn, "offer")) return null;
   // "Seu horário mudou. Se não puder, responda por aqui": o "não" é a isto.
-  if (answer === "no" && tellsNewTime(await readAnswered(turn))) return null;
+  if (answer === "no" && (told?.change === "booked" || told?.change === "rescheduled")) return null;
   const notice = await findOpenNotice(desk);
   const open = notice && answerTo(turn, notice.kind) && (await reopen(turn, notice));
   return open ? introduce(TO_BE_SURE, open) : null;
 }
-
-/** O aviso que ela tinha acabado de ler, se foi um. */
-const readAnswered = async ({ desk, lines, spoken }: Turn): ReturnType<typeof readNotice> => {
-  const answered = (spoken.at(-1) ?? lines.at(-1))?.answering;
-  return answered ? readNotice(desk.tenantId, answered.id) : null;
-};
-
-const tellsNewTime = (notice: Awaited<ReturnType<typeof readNotice>>): boolean =>
-  notice?.change === "booked" || notice?.change === "rescheduled";
 
 /** O "sim" ou o "não" a uma pergunta. Nulo se não foi isso que a pessoa escreveu. */
 async function answerQuestion(turn: Turn, save: Save): Promise<Outcome | null> {
@@ -292,11 +281,10 @@ async function answerQuestion(turn: Turn, save: Save): Promise<Outcome | null> {
 
 /** "Sim" ou "não" sem pergunta no ar: ou responde a um aviso da equipe, ou não pede resposta. */
 async function answerUnasked(turn: Turn, said: string): Promise<Outcome | null> {
-  const { desk, pending, plan, options, lastRead } = turn;
+  const { desk, pending, plan, options, lastRead, notice } = turn;
   const answer = pending ? null : answerTo(turn, "attendance");
   if (!answer) return null;
   const { tenantId, customer, now } = desk;
-  const notice = await readAnswered(turn);
   // O aviso de cancelamento convida a marcar outro.
   if (notice?.change === "cancelled") {
     if (answer === "yes") return act(turn, { kind: "plan", plan: plan ?? { goal: "book" } });
@@ -448,7 +436,7 @@ async function interpretMessage(
     case "invalid":
       return handOff(turn, { reason: "invalid_output" });
     case "unavailable": {
-      const guess = known ?? (topic && meaningOf(topic, turn.plan));
+      const guess = known ?? (topic && meaningOf(topic, turn));
       return guess ? serve(turn, guess, facts) : miss(turn, answer);
     }
     case "understood": {

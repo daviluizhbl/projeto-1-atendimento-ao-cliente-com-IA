@@ -12,6 +12,7 @@ import type { ConversationCategory } from "@/generated/prisma/enums";
 import type { Interpretation } from "@/server/modules/ai/output";
 import type { PublicCatalog } from "@/server/modules/catalog/public-catalog";
 import { isAnyone, isCommand, readNumber, readRethink, readTopic, type Topic } from "./keywords";
+import type { ReadNotice } from "./notices";
 import type { Goal, Option, Plan } from "./state";
 
 /** O que o cliente quer agora, venha de palavra-chave, de número de lista ou da IA. */
@@ -33,6 +34,8 @@ export interface Setting {
   /** O que ele já vinha fazendo e a última lista que recebeu. */
   plan?: Plan;
   options?: Option[];
+  /** O aviso que ele tinha acabado de ler, se foi um. */
+  notice?: ReadNotice | null;
   /** Tudo o que ele escreveu, para conferir a hora que a IA leu. */
   said?: string;
 }
@@ -46,20 +49,32 @@ export function readLine(setting: Setting, line: string): Meaning | null {
   const chosen = options?.[(readNumber(line) ?? 0) - 1];
   if (chosen) return chosen.goal === "human" ? { kind: "human" } : { kind: "plan", plan: chosen };
 
-  const refined = plan && refine(setting, plan, line);
+  const refined = plan ? refine(setting, plan, line) : answerNotice(setting, line);
   if (refined) return { kind: "plan", plan: refined };
   const topic = readTopic(line);
-  return topic && meaningOf(topic, plan);
+  return topic && meaningOf(topic, setting);
 }
 
-export const meaningOf = (topic: Topic, plan: Plan | undefined): Meaning =>
+export const meaningOf = (topic: Topic, setting: Setting): Meaning =>
   topic === "prices" || topic === "info"
     ? { kind: topic }
-    : { kind: "plan", plan: continueOrRestart(topic, plan) };
+    : { kind: "plan", plan: continueOrRestart(topic, setting) };
 
 /** Quem muda de assunto começa do zero: o dia de um horário não vale para o outro. */
-const continueOrRestart = (goal: Goal, plan: Plan | undefined): Plan =>
-  plan?.goal === goal ? plan : { goal };
+const continueOrRestart = (goal: Goal, { plan, notice }: Setting): Plan =>
+  plan?.goal === goal ? plan : { goal: goalAfter(notice, goal) };
+
+/** Do que a equipe cancelou não sobrou o que mudar: remarcar é marcar outro. */
+const goalAfter = (notice: Setting["notice"], goal: Goal): Goal =>
+  goal === "reschedule" && notice?.change === "cancelled" && !notice.isSettled ? "book" : goal;
+
+/** Responde a um aviso da equipe: "outro dia" ou, depois de um cancelamento, "sexta às 14h". */
+function answerNotice(setting: Setting, line: string): Plan | null {
+  const { notice } = setting;
+  if (!notice?.change) return null;
+  const plan: Plan = { goal: goalAfter(notice, "reschedule") };
+  return readRethink(line) ? plan : refine(setting, plan, line);
+}
 
 /** O que se sabe para entender uma hora escrita: "às 7" e "1h30" não dizem a metade do dia. */
 const cluesOf = ({ openHours, options = [] }: Setting, date: string | undefined): Clues => ({
@@ -178,9 +193,9 @@ function planFrom(
   goal: Goal,
   { service_name, professional_name, date, time }: Interpretation["entities"],
 ): Plan {
-  const { catalog, plan: current } = setting;
+  const { catalog } = setting;
   const plan: Plan = {
-    ...continueOrRestart(goal, current),
+    ...continueOrRestart(goal, setting),
     ...(service_name && { serviceId: findByName(catalog.services, service_name)?.id }),
   };
   return {

@@ -340,10 +340,11 @@ async function changeByStaff(
 }
 
 describe("resposta a um aviso que não pergunta nada", () => {
-  /** A equipe muda o horário de quinta às 10h, e o cliente fica sabendo. */
-  async function changedByStaff(change: StaffChange) {
+  /** A equipe muda o horário de quinta às 10h, e o cliente fica sabendo. `others`: os que ele já tinha. */
+  async function changedByStaff(change: StaffChange, ...others: string[]) {
     const business = await createOpenBusiness();
     const { tenantId } = business;
+    for (const clock of others) await bookFor(business, { startsAt: at(clock) });
     const { id: appointmentId } = await bookFor(business);
     await changeByStaff(change, { tenantId, appointmentId }, NOW);
     const chat = startChat(business, { phone: business.customer.phone });
@@ -400,12 +401,47 @@ describe("resposta a um aviso que não pergunta nada", () => {
     expect(await chat.say("não vou poder ir")).toBe(OPTIONS);
   });
 
-  it("a equipe cancelou e convidou a marcar outro: sim começa a marcar", async () => {
-    const { chat } = await changedByStaff("cancelled");
+  it.each([
+    "sim",
+    "quero remarcar",
+    "queria remarcar, por favor",
+    "quero outro horário",
+    "outro dia",
+  ])("a equipe cancelou e convidou a marcar outro: %s começa a marcar", async (answer) => {
+    // Tem outro horário, e não é nele que ela quer mexer.
+    const { chat } = await changedByStaff("cancelled", "16:00");
     // Responde no dia seguinte: o convite não vence.
     chat.wait(20 * 60);
-    expect(await chat.say("sim")).toContain("Para que dia?");
+    expect(await chat.say(answer)).toContain("Para que dia?");
+    expect(await chat.say("05/03 às 14h")).toContain(
+      "Corte com Rita, sexta-feira, 05/03, às 14:00, R$ 50,00.\nPosso marcar?",
+    );
   });
+
+  it("quem responde ao cancelamento já com o dia e a hora vai direto ao resumo", async () => {
+    const { chat } = await changedByStaff("cancelled");
+    expect(await chat.say("pode ser 05/03 às 14h?")).toContain("Posso marcar?");
+  });
+
+  it("quem já marcou outro depois do cancelamento fala do novo", async () => {
+    const { chat, ...business } = await changedByStaff("cancelled");
+    await bookFor(business, { startsAt: at("16:00") });
+    expect(await chat.say("quero remarcar")).toContain("Para que dia?");
+    expect(await chat.say("05/03 às 14h")).toContain(
+      "Mudar Corte com Rita, quinta-feira, 04/03, às 16:00",
+    );
+  });
+
+  it.each(["quero outro horário", "outro dia"])(
+    "a equipe mudou o horário e a pessoa responde %s: é o novo que não serve",
+    async (answer) => {
+      const { chat } = await changedByStaff("rescheduled");
+      expect(await chat.say(answer)).toContain("Para que dia?");
+      expect(await chat.say("05/03 às 14h")).toContain(
+        "Mudar Corte com Rita, quinta-feira, 04/03, às 15:00\npara sexta-feira, 05/03, às 14:00",
+      );
+    },
+  );
 
   it.each([
     ["Não, obrigada", /^$/],

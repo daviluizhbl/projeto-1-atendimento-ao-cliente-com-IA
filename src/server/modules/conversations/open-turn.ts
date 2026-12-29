@@ -5,6 +5,7 @@ import { withTenant } from "@/server/platform/db";
 import { factsOf } from "./facts";
 import { ANSWER_HOURS, type Desk } from "./flow";
 import { isCommand, readCourtesy } from "./keywords";
+import { readNotice } from "./notices";
 import { findConversation } from "./open-conversation";
 import { readState } from "./state";
 
@@ -101,6 +102,8 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     return linesOf(body).map((text) => ({ text, writtenAt, answering, isQuoting, sawQuestion }));
   });
   const lines = written.filter((line) => !preferenceIn(line));
+  const spoken = lines.filter(({ text }) => readCourtesy(text) === null);
+  const answered = (spoken.at(-1) ?? lines.at(-1))?.answering;
   const writtenAt = last.createdAt;
   const state = readState(conversation.state);
   // Quem some por horas e volta recomeça. A pergunta tem o prazo dela, que pode ser outro.
@@ -116,7 +119,9 @@ export async function openTurn(tenantId: string, conversationId: string, now: Da
     /** O resto do que ela escreveu. */
     lines,
     /** Sem os cumprimentos e agradecimentos. */
-    spoken: lines.filter(({ text }) => readCourtesy(text) === null),
+    spoken,
+    /** O aviso que ela tinha acabado de ler, se foi um. */
+    notice: answered ? await readNotice(desk, answered.id) : null,
     /** O que ela tinha dito na mensagem anterior. */
     justSaid: linesOf(previous?.body ?? null),
     writtenAt,

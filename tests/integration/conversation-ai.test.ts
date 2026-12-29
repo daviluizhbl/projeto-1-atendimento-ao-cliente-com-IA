@@ -14,6 +14,7 @@ import {
   replyToCustomer,
   takeConversation,
 } from "@/server/modules/conversations/staff-actions";
+import { cancelAppointment } from "@/server/modules/scheduling/cancel";
 import { createHandlers } from "@/worker/handlers";
 import { interpretation } from "../support/ai";
 import { startChat } from "../support/conversation";
@@ -27,6 +28,7 @@ import {
 } from "../support/fixtures";
 import { processEvents } from "../support/outbox";
 import {
+  allowed,
   at,
   bookFor,
   newRequest,
@@ -157,6 +159,22 @@ describe("do que a IA entendeu ao que acontece", () => {
     expect(await chat.say("agendar", "corte", "quinta às 15h")).toContain("Corte com Rita");
     expect(await chat.say("na verdade eu queria mesmo era fazer luzes")).toContain(
       "Qual serviço você quer?",
+    );
+  });
+
+  it("quer remarcar o que a equipe acabou de cancelar: é marcar outro", async () => {
+    const business = await createOpenBusiness();
+    const { tenantId, customer } = business;
+    await bookFor(business, { startsAt: at("16:00") });
+    const { id: appointmentId } = await bookFor(business);
+    const actor = staffActor();
+    await cancelAppointment({ tenantId, appointmentId, actor, authorize: allowed }, NOW);
+    const entities = { date: "2027-03-05", time: "14:00" };
+    const interpret = scripted(understood({ intent: "reschedule", entities }));
+    const chat = startChat(business, { phone: customer.phone, interpret });
+    await processEvents(tenantId, chat.now());
+    expect(await chat.say("será que dá pra passar pra sexta, lá pelas duas da tarde?")).toContain(
+      "sexta-feira, 05/03, às 14:00, R$ 50,00.\nPosso marcar?",
     );
   });
 

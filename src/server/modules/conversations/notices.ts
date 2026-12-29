@@ -1,4 +1,5 @@
 import { addMilliseconds } from "date-fns";
+import type { AppointmentChangeKind } from "@/server/modules/messaging/provider";
 import { wordingOf } from "@/server/modules/messaging/wording";
 import { EVENTS } from "@/server/modules/outbox/events";
 import {
@@ -6,7 +7,9 @@ import {
   type Delivery,
   type ReceivedEvent,
 } from "@/server/modules/outbox/process-event";
+import { ACTIVE } from "@/server/modules/scheduling/appointments";
 import { withTenant, type TenantDb } from "@/server/platform/db";
+import type { Desk } from "./flow";
 import { lockOpenConversation } from "./open-conversation";
 import { readState, writeState, type Pending } from "./state";
 
@@ -147,17 +150,36 @@ export const isNoticeOnTheWay = (
     return found.length > 0;
   });
 
-/** Se uma mensagem foi um aviso, e não parte da conversa, e o que ele contou que a equipe fez. */
+/** Um aviso que a pessoa leu. */
+export interface ReadNotice {
+  /** O que ele contou que a equipe fez. Nulo no lembrete e na vaga. */
+  change: AppointmentChangeKind | null;
+  /** Depois dele, ela já marcou outro horário. */
+  isSettled: boolean;
+}
+
+/** O aviso que uma mensagem foi, ou nulo se ela é parte da conversa. */
 export const readNotice = (
-  tenantId: string,
+  { tenantId, customer, now }: Desk,
   messageId: string,
-): Promise<{ change: "booked" | "rescheduled" | "cancelled" | null } | null> =>
+): Promise<ReadNotice | null> =>
   withTenant(tenantId, async (db) => {
     const event = await db.outboxEvent.findFirst({
       where: { tenantId, id: messageId },
-      select: { type: true, payload: true },
+      select: { type: true, payload: true, createdAt: true },
     });
     if (!event || event.type === "message.queued") return null;
     const { data } = EVENTS["appointment.changed"].safeParse(event.payload);
-    return { change: data?.change ?? null };
+    if (!data) return { change: null, isSettled: false };
+    const newer = await db.appointment.count({
+      where: {
+        tenantId,
+        customerId: customer.id,
+        id: { not: data.appointmentId },
+        status: { in: ACTIVE },
+        startsAt: { gt: now },
+        createdAt: { gt: event.createdAt },
+      },
+    });
+    return { change: data.change, isSettled: newer > 0 };
   });
